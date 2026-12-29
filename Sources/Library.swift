@@ -23,6 +23,7 @@ final class Library {
     private let staging: URL
     private let deleting: URL   // never cleaned up on its own: a failed delete may leave an item here
     private let discard: (URL) throws -> Void
+    private let posts: PostSaver
     private let work = OperationQueue()
     private var failures: [(name: String, error: Error)] = []
     private var lastStamp = Date.distantPast
@@ -33,12 +34,13 @@ final class Library {
         URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "local.gist.mac", directoryHint: .isDirectory)
     }
 
-    init(root: URL = Library.defaultRoot,
+    init(root: URL = Library.defaultRoot, posts: PostSaver = PostSaver(),
          discard: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         itemsFolder = root.appending(path: "Items", directoryHint: .isDirectory)
         staging = root.appending(path: "Staging", directoryHint: .isDirectory)
         deleting = root.appending(path: "Deleting", directoryHint: .isDirectory)
         self.discard = discard
+        self.posts = posts
         work.maxConcurrentOperationCount = 3
         work.qualityOfService = .userInitiated
         try? fm.removeItem(at: staging)   // leftovers of a save that never finished
@@ -52,8 +54,11 @@ final class Library {
             .sorted { $0.created > $1.created }
     }
 
-    func fileURL(of item: Item) -> URL? {
-        item.file.map { folder(of: item).appending(path: "Content").appending(path: $0) }
+    func fileURL(of item: Item) -> URL? { item.file.map { content(of: item).appending(path: $0) } }
+    func content(of item: Item) -> URL { folder(of: item).appending(path: "Content", directoryHint: .isDirectory) }
+    func post(of item: Item) -> Post? {
+        guard item.post != nil, let data = try? Data(contentsOf: content(of: item).appending(path: Post.fileName)) else { return nil }
+        return try? JSONDecoder().decode(Post.self, from: data)
     }
 
     private func folder(of item: Item) -> URL { itemsFolder.appending(path: item.id.uuidString, directoryHint: .isDirectory) }
@@ -151,6 +156,10 @@ final class Library {
                 }
             case .link(let url, let title):
                 item = Item(id: id, created: stamp, kind: .link, title: title ?? url.host() ?? url.absoluteString, url: url.absoluteString)
+            case .post(let dragged):
+                let post = try posts.save(dragged, in: content)
+                item = Item(id: id, created: stamp, kind: .link, title: String(post.headline.prefix(200)), file: post.main.media.lazy.compactMap(\.file).first,
+                            url: post.url, snippet: String(post.main.text.prefix(600)), post: post.site.rawValue)
             case .text(let text, let rich):
                 item = Item(id: id, created: stamp, kind: .text, title: dropped.name, file: "Text.txt", snippet: String(text.prefix(600)))
                 try Data(text.utf8).write(to: content.appending(path: "Text.txt"))

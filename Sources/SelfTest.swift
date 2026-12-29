@@ -41,7 +41,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 
     @MainActor private func steps() async throws {
         try fm.createDirectory(at: samples, withIntermediateDirectories: true)
-        let library = try Library(root: root) { try FileManager.default.removeItem(at: $0) }
+        let web = URLSessionConfiguration.ephemeral
+        web.protocolClasses = [PretendWeb.self]
+        let library = try Library(root: root, posts: PostSaver(web)) { try FileManager.default.removeItem(at: $0) }
         var problems: [(name: String, error: Error)] = []
         controller = ItemsWindowController(library: library)
         controller?.window?.contentView?.layoutSubtreeIfNeeded()
@@ -179,6 +181,36 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check((try? second.write(arrived, nil, from: promise, Date())) == nil, "promised file that never comes, nothing else offered: reported")
         }
 
+        // Posts, as the browser extension puts them into a drag. The web is made up: PretendWeb below.
+        func postDrag(_ json: String, _ link: String) -> (NSPasteboard) -> Void {
+            raw([("public.url", Data(link.utf8)), ("org.chromium.web-custom-data", Self.customData(["text/other": "odd", "application/x-gist-post": json]))])
+        }
+        PretendWeb.photo = png
+        let address = "https://www.reddit.com/r/aww/comments/abc12/a_cat/"
+        func person(_ name: String, _ text: String, _ media: String = "") -> String {
+            #"{"author":{"name":"\#(name)","handle":"","picture":null,"file":"../../item.json"},"text":"\#(text)","created":1798452000000,"likes":7,"media":[\#(media)]}"#
+        }
+        let media = [("photo", "https://i.redd.it/one.png"), ("video", "https://www.redgifs.com/watch/happycat"), ("photo", "https://i.redd.it/gone.png"),
+                     ("photo", "https://192.168.1.1/private.png")].map { #"{"kind":"\#($0)","url":"\#($1)","file":"../../item.json"}"# }.joined(separator: ",")
+        let replies = (1...25).map { person("u/reader\($0)", "Comment \($0)") }.joined(separator: ",")
+        let json = #"{"site":"reddit","url":"\#(address)","title":"A cat","place":"r/aww","main":\#(person("u/ada", "Look 🐈", media)),"reposts":null,"replyCount":77,"quote":null,"replies":[\#(replies)]}"#
+        let posted = await drop("post", postDrag(json, address)).first
+        let post = posted.flatMap(library.post)
+        check(posted?.kind == .link && posted?.title == "A cat" && posted?.url == address && post?.main.text == "Look 🐈", "post: title, address, text")
+        check(sameBytes(posted, png), "post: photo saved, and it's the tile's picture")
+        let clip = post?.main.media.first { $0.kind == .video }?.file
+        check(clip.flatMap { try? Data(contentsOf: library.content(of: posted!).appending(path: $0)) } == PretendWeb.video, "post: Redgifs video saved")
+        check(post?.main.media.count == 3 && post?.main.media[2].file == nil, "post: a photo that's gone is marked; one from elsewhere isn't even asked for")
+        check(post?.replies.count == 20 && post?.replies.last?.text == "Comment 20" && post?.replies[0].author.file == nil, "post: the first 20 comments")
+        check(PretendWeb.asked.allSatisfy { $0.hasSuffix("redd.it") || $0.hasSuffix("redgifs.com") }, "post: only its own files were asked for")
+        let relinked = await dragOut("post", posted)
+        check(relinked?.kind == .link && relinked?.url == address && relinked?.post == nil, "post dragged out: its link")
+        let fake = await drop("post from another site", postDrag(json.replacingOccurrences(of: "www.reddit.com", with: "evil.example"), address))
+        check(fake.first?.post == nil && fake.first?.url == address, "post from another site: only the link")
+        let broken = await drop("post that can't be read", postDrag("{", address))
+        check(broken.first?.post == nil && broken.first?.url == address, "post that can't be read: only the link")
+        check(Post.customData(Data([1, 2, 3])).isEmpty && Post.customData(Data(repeating: 255, count: 40)).isEmpty, "damaged drag data: ignored")
+
         // Refusals
         _ = await drop("empty drag", expecting: 0) { _ in }
         problems = []
@@ -277,6 +309,17 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         try rep.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "window-\(name).png"))
     }
 
+    /// What Chromium writes for a page's own types.
+    private static func customData(_ pairs: [String: String]) -> Data {
+        func number(_ n: Int) -> [UInt8] { (0..<4).map { UInt8(n >> (8 * $0) & 255) } }
+        func string(_ s: String) -> [UInt8] {
+            let bytes = s.utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }
+            return number(s.utf16.count) + bytes + [UInt8](repeating: 0, count: (4 - bytes.count % 4) % 4)
+        }
+        let body = number(pairs.count) + pairs.flatMap { string($0.key) + string($0.value) }
+        return Data(number(body.count) + body)
+    }
+
     private static func photo() -> Data {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -303,6 +346,34 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
     func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { promiseQueue }
     func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
         do { try Self.photo().write(to: url); completionHandler(nil) } catch { completionHandler(error) }
+    }
+}
+
+/// Stands in for Reddit's and Redgifs' servers.
+final class PretendWeb: URLProtocol {
+    static var photo = Data()
+    static let video = Data("not really a video".utf8)
+    private(set) static var asked: Set<String> = []
+    private static let lock = NSLock()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        _ = Self.lock.withLock { Self.asked.insert(url.host() ?? "") }
+        let hasPass = request.value(forHTTPHeaderField: "Authorization") == "Bearer pass"
+        let (status, type, data): (Int, String, Data) = switch url.absoluteString {
+        case "https://i.redd.it/one.png": (200, "image/png", Self.photo)
+        case "https://api.redgifs.com/v2/auth/temporary": (200, "application/json", Data(#"{"token":"pass"}"#.utf8))
+        case "https://api.redgifs.com/v2/gifs/happycat" where hasPass:
+            (200, "application/json", Data(#"{"gif":{"urls":{"sd":"https://media.redgifs.com/s.mp4","hd":"https://media.redgifs.com/h.mp4","html":null}}}"#.utf8))
+        case "https://media.redgifs.com/h.mp4": (200, "video/mp4", Self.video)
+        default: (404, "text/html", Data("Not found".utf8))
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": type])!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 

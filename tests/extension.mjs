@@ -1,0 +1,57 @@
+// The extension on made-up pages, in a browser. Works on Linux too. Needs Playwright:  node tests/extension.mjs
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const here = new URL('.', import.meta.url).pathname, made = mkdtempSync(`${tmpdir()}/gist-`);
+execFileSync('node', [`${here}pages/make.mjs`, made]);
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
+const browser = await chromium.launch(), context = await browser.newContext();
+await context.addInitScript(readFileSync(`${here}../extension/post.js`, 'utf8'));
+await context.route('**/*', route => {
+  const url = route.request().url(), file = url.includes('/graphql/') ? 'TweetDetail.json' : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
+  if (route.request().resourceType() !== 'document' && !url.includes('/graphql/')) return route.abort();
+  return route.fulfill({ contentType: file.endsWith('json') ? 'application/json' : 'text/html', body: readFileSync(`${made}/${file}`, 'utf8') });
+});
+const page = await context.newPage();
+const drag = async selector => {   // a real drag; what the page put in it
+  await page.evaluate(() => { window.got = null; addEventListener('dragstart', e => { window.got = Object.fromEntries([...e.dataTransfer.types].map(t => [t, e.dataTransfer.getData(t)])); }, { once: true }); });
+  const box = await (typeof selector === 'string' ? page.locator(selector) : selector).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+  await page.mouse.move(box.x - 40, box.y + 60, { steps: 5 }); await page.mouse.up();
+  const got = await page.evaluate(() => window.got) ?? {};
+  return { ...got, post: got['application/x-gist-post'] && JSON.parse(got['application/x-gist-post']) };
+};
+const handle = () => page.getByText('Drag to Gist');
+
+await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
+for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
+  const got = await drag(target), p = got.post;
+  check(got['text/uri-list'] === 'https://x.com/ada/status/1000', `X, ${how}: the link is still there`);
+  check(p?.main.text === 'Cats & dogs, see https://example.com/cats' && p.main.author.handle === '@ada', `X, ${how}: text and author`);
+  check(p?.main.likes === 12345 && p.reposts === 678 && p.replyCount === 90, `X, ${how}: likes, retweets, number of replies`);
+  check(p?.replies.length === 20 && p.replies[3].text === 'Reply number 4', `X, ${how}: the first 20 replies, no advert`);
+  check(JSON.stringify(p?.main.media.map(m => m.url)) === '["https://pbs.twimg.com/media/gist-test.jpg?name=orig","https://video.twimg.com/gist-test.mp4"]', `X, ${how}: photo in full size, best video`);
+  check(p?.quote?.text === 'The quoted one', `X, ${how}: quoted post`);
+}
+check(!(await drag('#other')).post, 'X: a link to a profile stays a link');
+await page.goto('https://x.com/home'); await page.waitForFunction(() => document.title === 'Ready');
+check(await handle().count() === 0, 'X: no handle on the timeline');
+check((await drag('#own')).post?.replies.length === 20, 'X: a post in the timeline works too');
+await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor();
+const unknown = await drag(handle());
+check(!unknown.post && unknown['text/uri-list'] === 'https://x.com/bob/status/7', 'X: a post the page never loaded is just its link');
+
+await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
+for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
+  const p = (await drag(target)).post;
+  check(p?.title === 'A cat' && p.place === 'r/aww' && p.main.text === 'Look at it.' && p.main.author.name === 'u/ada', `Reddit, ${how}: title, place, text, author`);
+  check(p?.main.likes === 4321 && p.replyCount === 77, `Reddit, ${how}: votes, number of comments`);
+  check(p?.replies.length === 20 && p.replies[1].text === 'Comment 2' && p.replies[1].likes === 98, `Reddit, ${how}: the first 20 comments`);
+  check(JSON.stringify(p?.main.media.map(m => m.url)) === JSON.stringify(['https://i.redd.it/one.jpg', 'https://i.redd.it/two.png', 'https://packaged-media.redd.it/v/pb/m2-res_1080p.mp4?m=1', 'https://www.redgifs.com/watch/happycat']),
+    `Reddit, ${how}: gallery, best video, Redgifs once`);
+}
+await browser.close();
+console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);

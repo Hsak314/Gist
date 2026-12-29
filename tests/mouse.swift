@@ -1,7 +1,9 @@
 import AppKit
+import AVFoundation
 
 /// Opens Bin with four saved items, then drags them into this program's window and double-clicks them, with real mouse
-/// events. Run by run.sh:  mouse <Bin's app> <its library folder>
+/// events, and drags a post into it from a browser with the extension. Run by run.sh:
+///   mouse <Bin's app> <its library folder> <Chromium> <extension folder> <temporary folder>
 @main
 enum Mouse {
     static func main() {
@@ -87,8 +89,8 @@ final class Test {
         send(.leftMouseUp, end)
         pause(1)
     }
-    /// The middle of the picture of tile 0...3, in the first row.
-    func tile(_ index: Int) -> CGPoint { CGPoint(x: bin.minX + 118 + 214 * CGFloat(index), y: bin.minY + 130) }
+    /// The middle of the picture of a tile; four in a row.
+    func tile(_ index: Int) -> CGPoint { CGPoint(x: bin.minX + 118 + 214 * CGFloat(index % 4), y: bin.minY + 130 + 223 * CGFloat(index / 4)) }
 
     func dropped(from index: Int) -> Receiver.Drop? {
         DispatchQueue.main.sync { receiver.last = nil }
@@ -96,7 +98,77 @@ final class Test {
         return DispatchQueue.main.sync { receiver.last }
     }
 
+    func press(_ key: CGKeyCode, _ flags: CGEventFlags) {
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
+            event.flags = flags
+            event.post(tap: .cghidEventTap)
+        }
+        pause(0.7)
+    }
+
+    /// Prints a picture of part of the screen, for whoever reads the log to look at (base64, between SHOT and ENDSHOT).
+    func shot(_ name: String, _ area: CGRect) {
+        let file = CommandLine.arguments[5] + "/\(name).jpg", capture = Process()
+        capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-t", "jpg", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", file]
+        try? capture.run(); capture.waitUntilExit()
+        guard let data = try? Data(contentsOf: URL(filePath: file)) else { return print("no picture of \(name)") }
+        print("SHOT \(name)\n\(data.base64EncodedString(options: .lineLength76Characters))\nENDSHOT")
+    }
+
     // MARK: Steps
+
+    /// A post with everything in it: photo, video, a missing photo, a quote, replies.
+    func savePost(_ index: Int) throws {
+        try save(index, ["kind": "link", "title": "A post", "url": "https://x.com/ada/status/1", "post": "x", "file": "1.png", "snippet": "A post"])
+        let folder = try FileManager.default.contentsOfDirectory(at: items, includingPropertiesForKeys: nil)
+            .first { (try? String(contentsOf: $0.appending(path: "item.json"), encoding: .utf8))?.contains("A post") == true }!.appending(path: "Content")
+        func entry(_ name: String, _ text: String, _ media: [[String: Any]] = []) -> [String: Any] {
+            ["author": ["name": name, "handle": "@" + name.lowercased()], "text": text, "created": 1_798_452_000_000, "likes": 1234, "media": media]
+        }
+        let media: [[String: Any]] = [["kind": "photo", "url": "https://pbs.twimg.com/1", "file": "1.png"], ["kind": "photo", "url": "https://pbs.twimg.com/2"],
+                                      ["kind": "video", "url": "https://video.twimg.com/3", "file": "3.mp4", "width": 320, "height": 240]]
+        let post: [String: Any] = ["site": "x", "url": "https://x.com/ada/status/1", "main": entry("Ada", "A post with a link, https://example.com, and more words so that it needs a second line.", media),
+                                   "quote": entry("Bob", "The quoted post"), "reposts": 5678, "replyCount": 90, "replies": (1...20).map { entry("Reader\($0)", "Reply \($0)") }]
+        try JSONSerialization.data(withJSONObject: post).write(to: folder.appending(path: "post.json"))
+        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 400, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+        NSGradient(colors: [.systemIndigo, .systemOrange])!.draw(in: CGRect(x: 0, y: 0, width: 800, height: 400), angle: 45)
+        NSGraphicsContext.current = nil
+        try picture.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "1.png"))
+        try film(folder.appending(path: "3.mp4"))
+    }
+    func film(_ file: URL) throws {
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240])
+        let frames = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
+        for n in 0..<30 {
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_32BGRA, nil, &buffer)
+            CVPixelBufferLockBaseAddress(buffer!, [])
+            memset(CVPixelBufferGetBaseAddress(buffer!), Int32(80 + n * 4), CVPixelBufferGetDataSize(buffer!))
+            CVPixelBufferUnlockBaseAddress(buffer!, [])
+            while !input.isReadyForMoreMediaData { pause(0.01) }
+            frames.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 15))
+        }
+        input.markAsFinished()
+        let done = DispatchSemaphore(value: 0)
+        writer.finishWriting { done.signal() }
+        done.wait()
+    }
+    /// What Bin saved for the post that came from the browser.
+    func arrived() -> (item: [String: Any], post: [String: Any])? {
+        func read(_ url: URL) -> [String: Any]? { (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
+        for folder in (try? FileManager.default.contentsOfDirectory(at: items, includingPropertiesForKeys: nil)) ?? [] {
+            if let item = read(folder.appending(path: "item.json")), item["url"] as? String == "https://x.com/ada/status/1000" {
+                return (item, read(folder.appending(path: "Content/post.json")) ?? [:])
+            }
+        }
+        return nil
+    }
 
     func save(_ index: Int, _ fields: [String: Any], file: String? = nil, _ words: String = "") throws {
         let id = UUID().uuidString, folder = items.appending(path: id)
@@ -123,6 +195,7 @@ final class Test {
             try save(1, ["kind": "text", "title": "A quote", "snippet": "A quote"], file: "Text.txt", "A quote")
             try save(2, ["kind": "link", "title": "An article", "url": "https://example.com/a"])
             try save(3, ["kind": "color", "title": "#FF9500", "color": [1, 0.584, 0, 1]])
+            try savePost(4)
         } catch { check(false, "library prepared: \(error)"); finish() }
         check(CGPreflightPostEventAccess(), "this Mac allows a simulated mouse")
 
@@ -164,14 +237,52 @@ final class Test {
         check(both?.files == ["Dear Bin"] && both?.texts == ["A quote"], "drag two selected items at once")
 
         drag(from: tile(0), to: CGPoint(x: bin.minX + 200, y: bin.maxY - 100))
-        check(saved == 4, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 4)")
+        check(saved == 5, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 5)")
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
 
-        // Colour first: the others bring another app to the front.
+        shot("window", bin)
+        click(tile(4), times: 2)
+        var view: CGRect?
+        check(until { view = pid().flatMap { windows(of: $0).first { $0.width == 600 && $0.height > 500 } }; return view != nil }, "double-click a post: its own view opens")
+        pause(1.5)
+        if let view {
+            shot("post", view)
+            let middle = CGPoint(x: view.midX, y: view.midY)
+            send(.mouseMoved, middle)
+            for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -60, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
+            pause(1.5)
+            shot("post-scrolled", view)
+        }
+        press(13, .maskCommand)   // ⌘W
+        check(pid().map { windows(of: $0).contains { $0.width == 600 && $0.height > 500 } } == false, "its view closes")
+
+        let browser = Process()
+        browser.executableURL = URL(filePath: CommandLine.arguments[3])
+        browser.arguments = ["--user-data-dir=\(CommandLine.arguments[5])/profile", "--load-extension=\(CommandLine.arguments[4])", "--disable-extensions-except=\(CommandLine.arguments[4])",
+                             "--host-resolver-rules=MAP x.com 127.0.0.1:8443", "--ignore-certificate-errors", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+                             "--window-position=0,60", "--window-size=500,600", "--app=https://x.com/ada/status/1000"]
+        browser.standardError = FileHandle.nullDevice
+        try? browser.run()
+        var web: CGRect?
+        check(until(30) { web = windows(of: browser.processIdentifier).first { $0.width >= 400 && $0.height > 400 }; return web != nil }, "a browser opens with the extension")
+        pause(4)
+        if let web {
+            shot("browser", web.union(bin))
+            drag(from: CGPoint(x: web.maxX - 14, y: web.minY + 28 + (web.height - 28) / 2), to: CGPoint(x: bin.maxX - 60, y: bin.minY + 300))
+            check(until(40) { arrived() != nil }, "drag a post from the browser: saved")
+            let got = arrived(), main = got?.post["main"] as? [String: Any]
+            check(got?.item["post"] as? String == "x" && main?["text"] as? String == "Cats & dogs, see https://example.com/cats", "drag a post from the browser: the post itself came along")
+            check((got?.post["replies"] as? [Any])?.count == 20 && main?["likes"] as? Int == 12345 && got?.post["reposts"] as? Int == 678, "drag a post from the browser: 20 replies, likes, retweets")
+        }
+        browser.terminate()
+        pause(1)
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))   // back to Bin, by its title bar
+
+        // The new post is first now, so the others moved on by one. Colour first: the others bring another app to the front.
         let before = pid().map { windows(of: $0).count } ?? 0
-        click(tile(3), times: 2)
+        click(tile(4), times: 2)
         check(until { (pid().map { windows(of: $0).count } ?? 0) > before }, "double-click a color: the Colors panel opens")
-        click(tile(0), times: 2)
+        click(tile(1), times: 2)
         check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")
         finish()

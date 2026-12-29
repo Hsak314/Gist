@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Gist",
+  "version": "1.0",
+  "description": "Drag an X or Reddit post into Gist, and the post itself comes along, not only its link.",
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*", "https://www.reddit.com/*", "https://sh.reddit.com/*"],
+      "js": ["post.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}

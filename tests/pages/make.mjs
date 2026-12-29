@@ -1,0 +1,26 @@
+// Made-up X and Reddit pages, shaped like the real ones:  node make.mjs <folder>
+import { writeFileSync } from 'node:fs';
+const out = process.argv[2];
+const person = (name, handle) => ({ user_results: { result: { __typename: 'User', core: { name, screen_name: handle }, avatar: { image_url: 'https://pbs.twimg.com/profile_images/1/a_normal.jpg' } } } });
+const tweet = (id, name, text, more = {}, legacy = {}) => ({ __typename: 'Tweet', rest_id: id, core: person(name, name.toLowerCase()), ...more,
+  legacy: { full_text: text, created_at: 'Mon Dec 28 10:00:00 +0000 2026', favorite_count: 5, retweet_count: 0, reply_count: 0, entities: { urls: [], media: [] }, ...legacy } });
+const media = [
+  { type: 'photo', url: 'https://t.co/m', media_url_https: 'https://pbs.twimg.com/media/gist-test.jpg' },
+  { type: 'video', url: 'https://t.co/m', media_url_https: 'https://pbs.twimg.com/v.jpg', video_info: { variants: [{ content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/a.m3u8' },
+    { content_type: 'video/mp4', bitrate: 256000, url: 'https://video.twimg.com/small.mp4' }, { content_type: 'video/mp4', bitrate: 2176000, url: 'https://video.twimg.com/gist-test.mp4' }] } }];
+const main = tweet('1000', 'Ada', 'Cats &amp; dogs, see https://t.co/a https://t.co/m', { quoted_status_result: { result: { __typename: 'TweetWithVisibilityResults', tweet: tweet('900', 'Bob', 'The quoted one') } } },
+  { favorite_count: 12345, retweet_count: 678, reply_count: 90, entities: { urls: [{ url: 'https://t.co/a', expanded_url: 'https://example.com/cats' }], media }, extended_entities: { media } });
+const entry = t => ({ content: { itemContent: { tweet_results: { result: t } } } });
+const replies = Array.from({ length: 25 }, (_, i) => tweet(String(2000 + i), `Reader${i + 1}`, `Reply number ${i + 1}`, {}, { in_reply_to_status_id_str: '1000' }));
+writeFileSync(`${out}/TweetDetail.json`, JSON.stringify({ data: { threaded_conversation_with_injections_v2: { instructions: [{ entries: [entry(main), ...replies.slice(0, 3).map(entry), entry(tweet('5', 'Advert', 'Buy this')), ...replies.slice(3).map(entry)] }] } } }));
+writeFileSync(`${out}/x.html`, `<!doctype html><meta charset=utf-8><title>X</title><body><article><a id=own href="/ada/status/1000"><time>Dec 28</time></a> <a id=other href="/ada">Ada</a></article>
+<script>const x = new XMLHttpRequest(); x.open('GET', '/i/api/graphql/abc/TweetDetail'); x.onload = () => document.title = 'Ready'; x.send();</script>`);
+const comment = i => `<shreddit-comment author="reader${i}" score="${100 - i}" depth="0" created="2026-12-28T11:00:00.000000+0000"><div slot="comment"><p>Comment ${i}</p></div>
+  <shreddit-comment author="nested" score="1" depth="1"><div slot="comment"><p>Nested</p></div></shreddit-comment></shreddit-comment>`;
+const packaged = JSON.stringify({ playbackMp4s: { permutations: [{ source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_480p.mp4?m=1', dimensions: { width: 854, height: 480 } } }, { source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_1080p.mp4?m=1', dimensions: { width: 1920, height: 1080 } } }] } });
+writeFileSync(`${out}/reddit.html`, `<!doctype html><meta charset=utf-8><title>Ready</title><body>
+<shreddit-post id="t3_abc12" permalink="/r/aww/comments/abc12/a_cat/" post-title="A cat" author="ada" score="4321" comment-count="77" subreddit-prefixed-name="r/aww" created-timestamp="2026-12-28T10:00:00.000000+0000" content-href="https://www.redgifs.com/watch/HappyCat">
+<a slot="full-post-link" id=own href="/r/aww/comments/abc12/a_cat/">A cat</a><div slot="text-body"><p>Look at it.</p></div>
+<gallery-carousel><img src="https://preview.redd.it/a-cat-v0-one.jpg?width=640&s=1"><img data-lazy-src="https://preview.redd.it/two.png?width=640"></gallery-carousel>
+<shreddit-player packaged-media-json='${packaged}'></shreddit-player><iframe src="https://www.redgifs.com/ifr/happycat"></iframe></shreddit-post>
+${Array.from({ length: 23 }, (_, i) => comment(i + 1)).join('\n')}`);

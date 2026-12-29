@@ -23,6 +23,9 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Item.swift` | The saved record (`file`, `link`, `text`, `color`) and `Dropped`, a thing read from a drag. |
 | `DropReader.swift` | Pasteboard → things to save. Order: real file, promised file, link, colour, text, image, then every raw type as is. |
 | `ItemWriter.swift` | Saved item → pasteboard, for dragging out. |
+| `Post.swift` | A post from X or Reddit, and reading it from a browser's drag. |
+| `PostSaver.swift` | Downloads its photos and videos; asks Redgifs for theirs. |
+| `PostWindow.swift` | The special view of a saved post. |
 | `Library.swift` | Storage, copying, deleting, failures. |
 | `ItemsWindow.swift` | Window, grid, opening, drop target and outline, empty state, error sheets. |
 | `ItemTile.swift` | The tile: Quick Look preview, icon, text, link or colour, with name and kind. |
@@ -33,6 +36,9 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 **Storage:** `~/Library/Application Support/local.gist.mac/Items/<id>/` = `item.json` + `Content/`. Built in `Staging/` and moved
 in one step, so an item is either whole or absent. Files are copies (APFS clones); originals are never moved. Aliases and
 symbolic links save the real thing.
+
+**Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`. An older version shows it as a link.
+The browser extension is in `extension/`: in Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
 `tests/mouse.swift` double-clicks and drags out of the real app, on GitHub's Mac only. The picture that follows the pointer is only visible by eye.

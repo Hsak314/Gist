@@ -54,6 +54,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private let empty = EmptyView()
     private var source: NSCollectionViewDiffableDataSource<Int, UUID>!
     private var byID: [UUID: Item] = [:]
+    private var postWindows: [UUID: PostWindowController] = [:]
 
     init(library: Library) {
         self.library = library
@@ -143,11 +144,18 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
             }
             NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration())   // macOS itself says so if no app can open it
         case .link:
+            if let post = library.post(of: item) { return show(post, of: item) }
             if let url = item.url.flatMap(URL.init) { NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) }
         case .color:
             NSColorPanel.shared.color = item.nsColor
             NSColorPanel.shared.orderFront(nil)
         }
+    }
+
+    private func show(_ post: Post, of item: Item) {
+        let window = postWindows[item.id] ?? PostWindowController(post, folder: library.content(of: item)) { [weak self] in self?.postWindows[item.id] = nil }
+        postWindows[item.id] = window
+        window.showWindow(nil)
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
@@ -162,7 +170,9 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     // MARK: Deleting
 
     @objc func delete(_ sender: Any?) {
-        library.delete(Set(grid.selectionIndexPaths.compactMap { source.itemIdentifier(for: $0) }))
+        let ids = Set(grid.selectionIndexPaths.compactMap { source.itemIdentifier(for: $0) })
+        for id in ids { postWindows[id]?.close() }
+        library.delete(ids)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

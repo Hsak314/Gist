@@ -43,6 +43,8 @@ final class ItemTile: NSCollectionViewItem {
         tile.toolTip = item.url ?? item.title
         tile.setAccessibilityLabel("\(item.title), \(tile.detail.stringValue)")
         switch item.kind {
+        case .link where item.post != nil:
+            if let file { showPicture(item, file, type) } else { tile.card.content = .text(item.snippet.flatMap { $0.isEmpty ? nil : $0 } ?? item.title) }
         case .link: tile.card.content = .link(host: item.url.flatMap(URL.init)?.host() ?? item.url ?? "")
         case .text: tile.card.content = .text(item.snippet ?? "")
         case .color: tile.card.content = .color(item.nsColor)
@@ -61,7 +63,7 @@ final class ItemTile: NSCollectionViewItem {
 
     private static func detail(_ item: Item, _ type: UTType?) -> String {
         switch item.kind {
-        case .link: return "Link"
+        case .link: return item.post.map { $0 == Post.Site.x.rawValue ? "Post on X" : "Post on Reddit" } ?? "Link"
         case .text: return "Text"
         case .color: return "Color"
         case .file:

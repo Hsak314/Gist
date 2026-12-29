@@ -20,11 +20,19 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 ## State
 - 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open (a color opens the Colors panel),
   dragging one or several items into other apps.
+- New: a post dragged from X or Reddit in the browser is saved whole, with its photos and videos (Redgifs too) and up to 20 replies,
+  and opens in its own view. `extension/` puts the post into the drag. Everything else stays a plain link.
+- The extension is tested on made-up pages only: the real ones need someone who is signed in. When a site changes its pages, posts
+  arrive as plain links again; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts).
 - Next: what comes next, and the name.
 
 ## Decisions
+- 2026-12-29: posts come from the browser, through the extension, because X and Reddit answer nobody who isn't signed in (tried: 403).
+  The app never signs in and never loads their pages; it only downloads the media files. Any page can fake such a drag, so
+  `Post.swift` accepts only files from the sites' own servers.
+- 2026-12-29: only posts get a special view. Other sites are plain links until one is asked for.
 - 2026-12-29: public repository of its own, with a fresh history; public repositories get free test Macs.
 - 2026-12-29: tested in the cloud, so the owner doesn't have to and their Mac does as little as possible.
 - 2026-12-29: opening opens the saved copy itself, so edits are kept. Dragging out always copies, so nothing leaves the library.

@@ -37,7 +37,9 @@ struct DropReader {
         for item in pasteboard.pasteboardItems ?? [] {
             let color = item.types.contains(.color) ? colors.popFirst() : nil
             let receiver = item.types.contains { Self.promiseTypes.contains($0.rawValue) } ? receivers.popFirst() : nil
-            if let file = Self.existingFile(item) {
+            if let post = Post(item) {
+                ready.append(.post(post))
+            } else if let file = Self.existingFile(item) {
                 ready.append(.file(file))
             } else if let receiver, !Self.promisesOnlyABookmark(item) {
                 promises.append(Promise(receiver: receiver, source: Self.webURL(item)?.absoluteString, fallback: Self.contents(of: item, color: color, orAnything: false)))

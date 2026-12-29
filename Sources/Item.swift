@@ -18,6 +18,8 @@ struct Item: Codable, Hashable, Identifiable {
     /// sRGB red, green, blue, alpha.
     var color: [Double]?
     var bytes: Int64?
+    /// The site of a link saved with its whole post (Post.swift). `file` is then its first photo or video.
+    var post: String?
 
     var nsColor: NSColor {
         let c = (color ?? [0, 0, 0, 1]).map { CGFloat($0) }
@@ -34,6 +36,7 @@ enum Dropped {
     /// Raw data with no file behind it, most faithful representation first.
     case data([(type: String, data: Data)], title: String, source: String?)
     case link(URL, title: String?)
+    case post(Post)
     case text(String, rich: FileWrapper?)
     case color(NSColor)
 
@@ -42,6 +45,7 @@ enum Dropped {
         case .file(let url), .received(let url, _): url.lastPathComponent
         case .data(_, let title, _): title
         case .link(let url, let title): title ?? url.absoluteString
+        case .post(let post): post.headline
         case .text(let text, _): Dropped.firstLine(of: text) ?? "Text"
         case .color(let color): Dropped.hex(color)
         }
