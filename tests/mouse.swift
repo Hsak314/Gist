@@ -95,7 +95,12 @@ final class Test {
     func dropped(from index: Int) -> Receiver.Drop? {
         DispatchQueue.main.sync { receiver.last = nil }
         drag(from: tile(index), to: target)
-        return DispatchQueue.main.sync { receiver.last }
+        let began = Date()
+        _ = until(5) { DispatchQueue.main.sync { receiver.last != nil } }
+        let drop = DispatchQueue.main.sync { receiver.last }
+        if drop == nil { print("      nothing was dropped from tile \(index); the pointer is at \(CGEvent(source: nil)?.location ?? .zero)"); shot("no-drop", bin)
+        } else if Date().timeIntervalSince(began) > 0.2 { print("      a late drop from tile \(index): \(Date().timeIntervalSince(began)) seconds") }
+        return drop
     }
 
     func press(_ key: CGKeyCode, _ flags: CGEventFlags) {
@@ -229,6 +234,7 @@ final class Test {
         check(file?.onlyCopy == true, "drag a file into another app: a copy, never a move")
         check(dropped(from: 1)?.texts == ["A quote"], "drag a text into another app")
         check(dropped(from: 2)?.links == ["https://example.com/a"], "drag a link into another app")
+        for n in 1...12 { check(dropped(from: 2)?.links == ["https://example.com/a"], "TRIAL \(n)") }
         check(dropped(from: 3)?.colors == 1, "drag a color into another app")
 
         click(tile(0))
