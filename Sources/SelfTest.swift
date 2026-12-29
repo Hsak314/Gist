@@ -1,0 +1,322 @@
+import AppKit
+import CoreAudio
+import UniformTypeIdentifiers
+
+/// `--selftest <folder>`: saves one of each kind of thing through the real drop path into a throwaway library
+/// in <folder>, checks what reached the disk, draws the window to PNGs, writes result.txt, and quits.
+/// Never touches the real library or the Trash.
+final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
+    static var requestedFolder: URL? {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--selftest"), arguments.indices.contains(flag + 1) else { return nil }
+        return URL(filePath: arguments[flag + 1], directoryHint: .isDirectory)
+    }
+
+    private let folder: URL, root: URL, samples: URL
+    private var lines: [String] = []
+    private var failed = 0
+    private var controller: ItemsWindowController?
+    private let fm = FileManager.default
+    private let promiseQueue = OperationQueue()
+
+    init(folder: URL) {
+        self.folder = folder
+        root = folder.appending(path: "Library", directoryHint: .isDirectory)
+        samples = folder.appending(path: "Samples", directoryHint: .isDirectory)
+    }
+
+    func run() {
+        Task { @MainActor in
+            do { try await steps() } catch { check(false, "stopped: \(error)") }
+            lines.append(failed == 0 ? "ALL PASS (\(lines.count))" : "\(failed) FAILED")
+            try? lines.joined(separator: "\n").write(to: folder.appending(path: "result.txt"), atomically: true, encoding: .utf8)
+            exit(failed == 0 ? 0 : 1)
+        }
+    }
+
+    private func check(_ ok: Bool, _ what: String) {
+        lines.append((ok ? "ok    " : "FAIL  ") + what)
+        if !ok { failed += 1 }
+    }
+
+    @MainActor private func steps() async throws {
+        try fm.createDirectory(at: samples, withIntermediateDirectories: true)
+        let library = try Library(root: root) { try FileManager.default.removeItem(at: $0) }
+        var problems: [(name: String, error: Error)] = []
+        controller = ItemsWindowController(library: library)
+        controller?.window?.contentView?.layoutSubtreeIfNeeded()
+        try draw("empty", dark: false)
+        library.onFailures = { problems += $0 }
+
+        /// Drops one thing and returns what was saved for it.
+        func drop(_ name: String, expecting count: Int = 1, _ fill: (NSPasteboard) -> Void) async -> [Item] {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.clearContents()
+            fill(board)
+            let before = Set(library.items.map(\.id))
+            guard library.save(from: board) else { check(count == 0, "\(name): nothing readable"); return [] }
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            let new = library.items.filter { !before.contains($0.id) }
+            check(new.count == count && library.saving == 0, "\(name): saved \(new.count) of \(count)")
+            return new
+        }
+        func raw(_ pairs: [(String, Data)]) -> (NSPasteboard) -> Void {
+            { board in
+                let item = NSPasteboardItem()
+                for (type, data) in pairs { item.setData(data, forType: .init(type)) }
+                board.writeObjects([item])
+            }
+        }
+        func sameBytes(_ item: Item?, _ data: Data) -> Bool {
+            item.flatMap(library.fileURL).flatMap { try? Data(contentsOf: $0) } == data
+        }
+
+        callChecks()
+        try drawCalls()
+
+        // Files
+        let png = Self.photo()
+        let pdf = Self.pdf()
+        let files: [(String, Data)] = [
+            ("Sunset.png", png), ("Invoice.pdf", pdf), ("Notes été 日本.txt", Data("Bonjour".utf8)),
+            ("data.unknownext", Data([0, 1, 2, 255])), ("no extension", Data("x".utf8)), ("empty.dat", Data()),
+        ]
+        for (name, data) in files {
+            let url = samples.appending(path: name)
+            try data.write(to: url)
+            let saved = await drop("file \(name)") { $0.writeObjects([url as NSURL]) }
+            check(sameBytes(saved.first, data) && saved.first?.title == name, "file \(name): same bytes and name")
+            check((try? Data(contentsOf: url)) == data, "file \(name): original untouched")
+        }
+
+        let project = samples.appending(path: "Project", directoryHint: .isDirectory)
+        try fm.createDirectory(at: project.appending(path: "Inner"), withIntermediateDirectories: true)
+        try Data("deep".utf8).write(to: project.appending(path: "Inner/deep.txt"))
+        let savedFolder = await drop("folder") { $0.writeObjects([project as NSURL]) }
+        let deep = savedFolder.first.flatMap(library.fileURL)?.appending(path: "Inner/deep.txt")
+        check(deep.flatMap { try? Data(contentsOf: $0) } == Data("deep".utf8), "folder: contents saved too")
+
+        let link = samples.appending(path: "Shortcut to invoice")
+        try fm.createSymbolicLink(at: link, withDestinationURL: samples.appending(path: "Invoice.pdf"))
+        let followed = await drop("symbolic link") { $0.writeObjects([link as NSURL]) }
+        check(sameBytes(followed.first, pdf), "symbolic link: saved the real file")
+
+        let several = await drop("three files at once", expecting: 3) { board in
+            board.writeObjects(files.prefix(3).map { samples.appending(path: $0.0) as NSURL })
+        }
+        check(several.map(\.title) == files.prefix(3).map(\.0).reversed(), "three files at once: order kept")
+
+        // Things with no file
+        let page = await drop("web link", raw([("public.url", Data("https://www.example.com/article?id=1".utf8)),
+                                               ("public.url-name", Data("An article worth keeping".utf8)),
+                                               ("public.utf8-plain-text", Data("https://www.example.com/article?id=1".utf8))]))
+        check(page.first?.kind == .link && page.first?.title == "An article worth keeping"
+              && page.first?.url == "https://www.example.com/article?id=1", "web link: address and title")
+        let typed = await drop("address as text", raw([("public.utf8-plain-text", Data("https://apple.com\n".utf8))]))
+        check(typed.first?.kind == .link, "address as text: becomes a link")
+        let quote = "Everything should be made as simple as possible.\n\nA longer second paragraph follows here so the tile has some lines of text to show, the way a real quote dragged from an article would."
+        let rtf = try NSAttributedString(string: quote, attributes: [.font: NSFont.boldSystemFont(ofSize: 12)])
+            .data(from: NSRange(location: 0, length: (quote as NSString).length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+        let text = await drop("formatted text", raw([("public.rtf", rtf), ("public.utf8-plain-text", Data(quote.utf8))]))
+        check(text.first?.kind == .text && sameBytes(text.first, Data(quote.utf8)), "formatted text: words saved")
+        let rich = text.first.flatMap(library.fileURL)?.deletingLastPathComponent().appending(path: "Text.rtf")
+        check(rich.flatMap { try? Data(contentsOf: $0) } == rtf, "formatted text: formatting saved")
+        let color = await drop("color") { $0.writeObjects([NSColor(srgbRed: 1, green: 0.584, blue: 0, alpha: 1)]) }
+        check(color.first?.kind == .color && color.first?.title == "#FF9500", "color: \(color.first?.title ?? "none")")
+        let image = await drop("image data", raw([("public.png", png)]))
+        check(sameBytes(image.first, png), "image data: same bytes")
+        let card = Data("BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEND:VCARD".utf8)
+        let contact = await drop("contact", raw([("public.vcard", card)]))
+        check(sameBytes(contact.first, card) && contact.first?.file?.hasSuffix(".vcf") == true, "contact: saved as \(contact.first?.file ?? "none")")
+        let odd = await drop("unknown type", raw([("com.example.made-up", Data([9, 8, 7]))]))
+        check(sameBytes(odd.first, Data([9, 8, 7])), "unknown type: same bytes")
+        let mixed = await drop("file, link and color together", expecting: 3) { board in
+            board.writeObjects([samples.appending(path: "Invoice.pdf") as NSURL, NSURL(string: "https://github.com/x/y")!, NSColor.systemTeal])
+        }
+        check(Set(mixed.map(\.kind)) == [.file, .link, .color], "file, link and color together: right kinds")
+
+        // Dragged out again: what other apps receive, read back through the drop path
+        func dragOut(_ name: String, _ item: Item?) async -> Item? {
+            guard let writer = item.flatMap(library.pasteboardWriter) else { check(false, "\(name) dragged out: nothing offered"); return nil }
+            return await drop("\(name) dragged out") { $0.writeObjects([writer]) }.first
+        }
+        check(sameBytes(await dragOut("image", image.first), png), "image dragged out: same bytes")
+        let pageOut = await dragOut("web link", page.first)
+        check(pageOut?.kind == .link && pageOut?.url == page.first?.url && pageOut?.title == page.first?.title, "web link dragged out: address and title")
+        let textOut = await dragOut("formatted text", text.first)
+        let richOut = textOut.flatMap(library.fileURL)?.deletingLastPathComponent().appending(path: "Text.rtf")
+        check(sameBytes(textOut, Data(quote.utf8)) && richOut.flatMap { try? Data(contentsOf: $0) } == rtf, "formatted text dragged out: words and formatting")
+        let colorOut = await dragOut("color", color.first)
+        check(colorOut?.kind == .color && colorOut?.title == "#FF9500", "color dragged out: same color")
+        if let textOut, let file = library.fileURL(of: textOut) {
+            try Data("Edited".utf8).write(to: file)
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+            let edited = library.pasteboardWriter(for: textOut) as? NSPasteboardItem
+            check(edited?.string(forType: .string) == "Edited" && edited?.types.contains(.rtf) == false, "edited text dragged out: new words, old formatting left out")
+        }
+
+        // A file the other app writes on demand, as Photos, Mail and browsers do. AppKit hands it over only during
+        // a real drag, so this covers everything around that one call, in a library of its own.
+        let board = NSPasteboard.withUniqueName()
+        let picture = NSPasteboardItem()
+        picture.setData(Data("https://example.com/photo".utf8), forType: .URL)
+        let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: self)
+        board.clearContents()
+        board.writeObjects([provider, picture])
+        let read = DropReader(board)
+        check(read.promises.count == 1 && read.ready.count == 1, "promised file: told apart from the link beside it")
+        if let promise = read.promises.first {
+            let second = try Library(root: folder.appending(path: "Promises"))
+            let arrived = samples.appending(path: "Promised photo.png")
+            try png.write(to: arrived)
+            let item = try second.write(arrived, nil, from: promise, Date())
+            check((try? Data(contentsOf: second.fileURL(of: item)!)) == png && !fm.fileExists(atPath: arrived.path),
+                  "promised file: moved in, same bytes")
+            let backup = DropReader.Promise(receiver: promise.receiver, source: nil, fallback: read.ready.first)
+            let instead = try second.write(arrived, CocoaError(.fileNoSuchFile), from: backup, Date())
+            check(instead.kind == .link, "promised file that never comes: keeps the link instead")
+            check((try? second.write(arrived, nil, from: promise, Date())) == nil, "promised file that never comes, nothing else offered: reported")
+        }
+
+        // Refusals
+        _ = await drop("empty drag", expecting: 0) { _ in }
+        problems = []
+        _ = await drop("folder holding the library", expecting: 0) { $0.writeObjects([folder as NSURL]) }
+        check(problems.count == 1, "folder holding the library: refused with a message")
+        let left = try fm.contentsOfDirectory(atPath: root.appending(path: "Staging").path).filter { !$0.hasPrefix("Inbox") }
+        check(left.isEmpty, "nothing half-saved left behind")
+
+        // Quit and reopen
+        let reopened = try Library(root: root)
+        check(reopened.items == library.items && !library.items.isEmpty, "reopen: all \(library.items.count) items still there, same order")
+        check(reopened.items.allSatisfy { $0.file == nil || fm.fileExists(atPath: reopened.fileURL(of: $0)!.path) }, "reopen: every file present")
+
+        // Looks
+        try await Task.sleep(for: .seconds(2))   // previews
+        try draw("light", dark: false)
+        try draw("dark", dark: true)
+
+        let gone = library.items[0]
+        library.delete([gone.id])
+        let afterDelete = try Library(root: root)
+        check(!library.items.contains(gone) && afterDelete.items == library.items, "delete: gone, the rest intact")
+    }
+
+    // MARK: Calls (never touches the Mac's real sound: made-up samples and decisions only)
+
+    private func callChecks() {
+        /// Runs constant samples through a mixer and returns the last output frame.
+        func mix(_ mixer: Mixer, media: Float, call: Float?, channels: Int = 2, frames: Int = 48000) -> [Float] {
+            func list(_ values: [(Float, Int)]) -> UnsafeMutableAudioBufferListPointer {
+                let list = AudioBufferList.allocate(maximumBuffers: values.count)
+                for (i, (value, channels)) in values.enumerated() {
+                    let data = UnsafeMutablePointer<Float>.allocate(capacity: frames * channels)
+                    data.initialize(repeating: value, count: frames * channels)
+                    list[i] = AudioBuffer(mNumberChannels: UInt32(channels), mDataByteSize: UInt32(frames * channels * 4), mData: data)
+                }
+                return list
+            }
+            let input = list([(media, 2)] + (call.map { [($0, 2)] } ?? [])), output = list([(9, channels)])
+            defer { for l in [input, output] { l.forEach { $0.mData?.deallocate() }; free(l.unsafeMutablePointer) } }
+            mixer.process(input: input, output: output)
+            let out = output[0].mData!.assumingMemoryBound(to: Float.self)
+            return (0..<channels).map { out[(frames - 1) * channels + $0] }
+        }
+        func near(_ got: [Float], _ want: Float) -> Bool { got.allSatisfy { abs($0 - want) < 0.002 } }
+        func mixer(voice: Float = 1) -> Mixer { let m = Mixer(); m.silent = false; m.callGain = voice; return m }
+
+        check(near(mix(mixer(), media: 0.25, call: nil), 0.25), "calls: other sound passes through unchanged")
+        check(near(mix(mixer(), media: 0.25, call: 0.25), 0.5), "calls: voice and other sound are added")
+        check(near(mix(mixer(voice: 2), media: 0.1, call: 0.2), 0.5), "calls: the voice slider changes only the voice")
+        check(near(mix(mixer(voice: 2), media: 0.9, call: 0.9), Mixer.ceiling), "calls: loud plus loud never distorts")
+        check(near(mix(mixer(), media: 0.25, call: 0.25, channels: 1), 0.5), "calls: one-channel earbuds")
+        let listening = Mixer()
+        check(near(mix(listening, media: 0, call: nil), 0) && !listening.heard, "calls: listening to silence hears nothing")
+        check(near(mix(listening, media: 0.3, call: nil), 0) && listening.heard, "calls: listening hears sound and plays none")
+
+        check(CallAudio.calls(before: [], now: [(1, true, true), (2, true, false), (3, false, true)]) == [1],
+              "calls: recording and playing is a call; dictation and music aren't")
+        check(CallAudio.calls(before: [1], now: [(1, true, false)]) == [1], "calls: a quiet moment doesn't end the call")
+        check(CallAudio.calls(before: [1], now: [(1, false, true)]).isEmpty, "calls: ends when the app stops recording")
+        check(CA.displayName("Discord Helper (Renderer)", bundle: "") == "Discord" && CA.displayName("\u{200E}WhatsApp", bundle: "") == "WhatsApp"
+              && CA.displayName("\u{200E}", bundle: "net.whatsapp.WhatsApp") == "WhatsApp", "calls: app names")
+        check(Bundle.main.object(forInfoDictionaryKey: "NSAudioCaptureUsageDescription") != nil, "calls: permission text present")
+    }
+
+    @MainActor private func drawCalls() throws {
+        let panel = CallsPanelController(calls: CallAudio())   // never started, so its switches do nothing here
+        for (name, status) in [("off", CallAudio.Status.off), ("working", .working(app: "Claude Duet")), ("no-permission", .noPermission)] {
+            panel.show(status)
+            try draw("calls-\(name)", dark: name == "working", in: panel.window, size: nil)
+        }
+    }
+
+    // MARK: Drawing
+
+    @MainActor private func draw(_ name: String, dark: Bool) throws {
+        try draw(name, dark: dark, in: controller?.window, size: CGSize(width: 900, height: 860))
+    }
+
+    @MainActor private func draw(_ name: String, dark: Bool, in window: NSWindow?, size: CGSize?) throws {
+        guard let window, let view = window.contentView else { return }
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        if let size { window.setContentSize(size) }
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+        guard let layer = view.layer, let context = CGContext(
+            data: nil, width: Int(view.bounds.width * 2), height: Int(view.bounds.height * 2), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        window.effectiveAppearanceDraw { context.setFillColor(NSColor.windowBackgroundColor.cgColor) }
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        context.scaleBy(x: 2, y: 2)
+        if layer.contentsAreFlipped() { context.translateBy(x: 0, y: view.bounds.height); context.scaleBy(x: 1, y: -1) }
+        layer.render(in: context)
+        let rep = NSBitmapImageRep(cgImage: context.makeImage()!)
+        try rep.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "window-\(name).png"))
+    }
+
+    private static func photo() -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGradient(colors: [.systemIndigo, .systemPink, .systemOrange])!.draw(in: CGRect(x: 0, y: 0, width: 1200, height: 800), angle: 270)
+        NSColor.systemYellow.setFill()
+        NSBezierPath(ovalIn: CGRect(x: 480, y: 160, width: 240, height: 240)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    private static func pdf() -> Data {
+        let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 595, height: 842))
+        view.textContainerInset = CGSize(width: 50, height: 60)
+        view.string = "INVOICE 0042\n\n" + String(repeating: "One line of an ordinary document, long enough to wrap.\n", count: 24)
+        view.font = .systemFont(ofSize: 16)
+        return view.dataWithPDF(inside: view.bounds)
+    }
+
+    // MARK: Promised file
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType type: String) -> String { "Promised photo.png" }
+    func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { promiseQueue }
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
+        do { try Self.photo().write(to: url); completionHandler(nil) } catch { completionHandler(error) }
+    }
+}
+
+/// Ends the test with the exception's own words; AppKit would otherwise swallow it and leave the test hanging.
+final class SelfTestApplication: NSApplication {
+    override func reportException(_ exception: NSException) {
+        let report = ["FAIL  exception \(exception.name.rawValue): \(exception.reason ?? "")"] + exception.callStackSymbols.prefix(16) + ["1 FAILED"]
+        if let folder = SelfTest.requestedFolder {
+            try? report.joined(separator: "\n").write(to: folder.appending(path: "result.txt"), atomically: true, encoding: .utf8)
+        }
+        exit(1)
+    }
+}
+
+private extension NSWindow {
+    func effectiveAppearanceDraw(_ body: () -> Void) { effectiveAppearance.performAsCurrentDrawingAppearance(body) }
+}

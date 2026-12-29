@@ -1,0 +1,46 @@
+# Compiles the app and uses it on a throwaway Mac. A branch that passes becomes main. Nothing is signed or released.
+# Only for pushes, so only for people who can write here.
+name: Test
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    name: On a Mac
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: zsh tests/run.sh
+  finish:
+    name: Say how it went
+    needs: mac
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GOOD: ${{ needs.mac.result == 'success' }}
+      SHA: ${{ github.sha }}
+      REF: ${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: |
+          git config user.name GitHub; git config user.email actions@users.noreply.github.com
+          if [ "$GOOD" != true ]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' | head -1)
+            { echo "FAILED. main stays as it was."; echo
+              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //' | grep -v sandbox_extension | grep -E ' error: |^FAIL|FAILED|^ok ' | tail -c 6000; } > said.txt
+          elif [ "$REF" = refs/heads/main ]; then echo "PASSED. This is main." > said.txt
+          elif git push -q origin "$SHA:refs/heads/main"; then echo "PASSED, and main is this now." > said.txt
+          else echo "FAILED. The tests passed, but main changed meanwhile. Run send.sh again." > said.txt; fi
+          git push -q origin "$(git commit-tree "$(git hash-object -t tree /dev/null)" -F said.txt):refs/results/$SHA"
+          cat said.txt

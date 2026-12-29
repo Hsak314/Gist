@@ -1,0 +1,59 @@
+# Bin (working name; "Gist" on disk)
+
+## 1. What it is
+One "bin" on the Mac where everything worth saving for later gets deposited.
+"Bin" is a placeholder; the shown name (`CFBundleDisplayName`) can change at any time.
+
+## 2. Settled (2026-12-26)
+- **Very basics first.** Get the smallest version right, then build on top of it. No feature starts before the one under it works
+  in the installed app.
+- **Native look.** Standard Mac window and controls.
+- **Start from Capd's code** where it helps ([jamiedavenport/capd](https://github.com/jamiedavenport/capd), MIT: keep its copyright notice).
+  Engine and capture code only, not its interface.
+- One module, one program, Swift 5 mode, no packages, no resource files, no app extensions, no entitlements.
+  So: no share menu, no Apple Events, and outside libraries only as source.
+
+## 3. Current state: version 0.2 (2026-12-26)
+One window, "Items": drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
+items to the Trash. Double-click opens an item; dragging a tile copies it into another app. Not yet: previewing, pasting, search, shortcut or page previews.
+Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
+
+| File (`Sources/`) | Responsibility |
+|---|---|
+| `Item.swift` | The saved record (`file`, `link`, `text`, `color`) and `Dropped`, a thing read from a drag. |
+| `DropReader.swift` | Pasteboard → things to save. Order: real file, promised file, link, colour, text, image, then every raw type as is. |
+| `ItemWriter.swift` | Saved item → pasteboard, for dragging out. |
+| `Library.swift` | Storage, copying, deleting, failures. |
+| `ItemsWindow.swift` | Window, grid, opening, drop target and outline, empty state, error sheets. |
+| `ItemTile.swift` | The tile: Quick Look preview, icon, text, link or colour, with name and kind. |
+| `App.swift` | Launch, menus; quitting waits for copies in progress. |
+| `Calls/` | The Calls panel (§4). |
+| `SelfTest.swift` | `Gist --selftest <new folder>`: checks through the real drop path plus PNGs of the window, in a throwaway library. |
+
+**Storage:** `~/Library/Application Support/local.gist.mac/Items/<id>/` = `item.json` + `Content/`. Built in `Staging/` and moved
+in one step, so an item is either whole or absent. Files are copies (APFS clones); originals are never moved. Aliases and
+symbolic links save the real thing.
+
+**Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
+`tests/mouse.swift` double-clicks and drags out of the real app, on GitHub's Mac only. The picture that follows the pointer is only visible by eye.
+
+## 4. Calls panel (2026-12-26)
+**Confirmed working on 2026-12-26.** Stops macOS turning other sound down during calls. 
+Adapted from CallGuard 3.3.1 (MIT, `docs/licenses/`). Opened from the headphones button or Window › Calls (⌘1).
+Both switches start off, are remembered, and work only while Bin is open.
+- **Full volume:** macOS lowers other sound on the output the call app uses. During a call the Mac's speakers, muted, become the
+  system output; Bin captures everything before it is lowered and plays it on the earbuds. Needs earbuds that are a separate device
+  from their microphone (Bluetooth, plug-in); not the Mac's speakers.
+- **Mac's microphone:** keeps the system input off Bluetooth earbuds, so they stay out of 16 kHz headset sound.
+- **Permission:** System Audio Recording only. Unlike microphone and camera, `tccd` requires no signing entitlement for it, so no admin step.
+- **Listens before taking over** (our change): without permission macOS delivers silence, and taking over would silence the Mac.
+- **Left out:** mic lock (another app does it), music effects, sleep timer, volume boost, status file, login item.
+- A call = an app recording and playing at once.
+
+| File (`Sources/Calls/`) | Responsibility |
+|---|---|
+| `CallAudio.swift` | Decides: is there a call, listen or take over, when to step aside. |
+| `TapEngine.swift` | Captures and plays: process taps, private output, `Mixer`. |
+| `Outputs.swift` | `DecoyOutput` (muted speakers, volume keys, crash recovery) and `MacMicrophone`. |
+| `CallsPanel.swift` | The panel. |
+| `CoreAudio.swift` | Core Audio helpers. |
