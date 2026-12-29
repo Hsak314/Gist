@@ -72,15 +72,25 @@ final class Test {
         event.post(tap: .cghidEventTap)
         pause(0.05)
     }
+    /// As a hand does: over there, a moment's rest, then the press. A press right after a jump sometimes reached no app at all.
+    func move(to point: CGPoint) {
+        let from = CGEvent(source: nil)?.location ?? point
+        for step in 1...6 {
+            let part = CGFloat(step) / 6
+            send(.mouseMoved, CGPoint(x: from.x + (point.x - from.x) * part, y: from.y + (point.y - from.y) * part))
+        }
+        pause(0.2)
+    }
     func click(_ point: CGPoint, times: Int64 = 1, _ flags: CGEventFlags = []) {
-        send(.mouseMoved, point)
+        move(to: point)
         for n in 1...times { clicks = n; send(.leftMouseDown, point, flags); send(.leftMouseUp, point, flags) }
         clicks = 1
         pause(0.7)   // so the next click isn't taken for part of this one
     }
     func drag(from start: CGPoint, to end: CGPoint) {
-        send(.mouseMoved, start)
+        move(to: start)
         send(.leftMouseDown, start)
+        pause(0.1)
         for step in 1...20 {
             let part = CGFloat(step) / 20
             send(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
@@ -234,7 +244,7 @@ final class Test {
         check(file?.onlyCopy == true, "drag a file into another app: a copy, never a move")
         check(dropped(from: 1)?.texts == ["A quote"], "drag a text into another app")
         check(dropped(from: 2)?.links == ["https://example.com/a"], "drag a link into another app")
-        for n in 1...12 { check(dropped(from: 2)?.links == ["https://example.com/a"], "TRIAL \(n)") }
+        for n in 1...30 { check(dropped(from: 2)?.links == ["https://example.com/a"], "TRIAL \(n)") }
         check(dropped(from: 3)?.colors == 1, "drag a color into another app")
 
         click(tile(0))
