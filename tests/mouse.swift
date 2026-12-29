@@ -259,7 +259,8 @@ final class Test {
         let browser = Process()
         browser.executableURL = URL(filePath: CommandLine.arguments[3])
         browser.arguments = ["--user-data-dir=\(CommandLine.arguments[5])/profile", "--load-extension=\(CommandLine.arguments[4])", "--disable-extensions-except=\(CommandLine.arguments[4])",
-                             "--host-resolver-rules=MAP x.com 127.0.0.1:8443", "--ignore-certificate-errors", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+                             "--host-resolver-rules=MAP x.com 127.0.0.1:8443", "--ignore-certificate-errors", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--test-type",   // the last one: no warning bars, which would move the page
+                            
                              "--window-position=0,60", "--window-size=500,600", "--app=https://x.com/ada/status/1000"]
         browser.standardError = FileHandle.nullDevice
         try? browser.run()
