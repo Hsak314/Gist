@@ -35,7 +35,10 @@ jobs:
           fetch-depth: 0
       - run: |
           git config user.name GitHub; git config user.email actions@users.noreply.github.com
-          if [ "$GOOD" != true ]; then
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "On a Mac") | .steps | length' > steps.txt
+          if [ "$GOOD" != true ] && [ "$(cat steps.txt)" = 0 ]; then
+            echo "NO MAC. GitHub had none free, so nothing was tested; no test failed. Send it again: git commit --allow-empty -m Again && bash send.sh" > said.txt
+          elif [ "$GOOD" != true ]; then
             id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' | head -1)
             { echo "FAILED. main stays as it was."; echo
               gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //' | grep -v sandbox_extension | grep -E ' error: |^FAIL|FAILED|^ok ' | tail -c 6000; } > said.txt
