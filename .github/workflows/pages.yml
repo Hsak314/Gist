@@ -9,4 +9,4 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           npm i --silent --no-save playwright@1.56
-          node tests/page.mjs https://www.theverge.com/ https://www.npr.org/ https://www.bbc.com/news
+          node yt.mjs

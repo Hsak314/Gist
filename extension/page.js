@@ -106,6 +106,34 @@
     const behind = [a, ...[...a.querySelectorAll('*')].slice(0, 4)].map(e => getComputedStyle(e).backgroundImage.match(/^url\("(.+?)"\)/)?.[1]).find(Boolean);
     return behind ? web(behind) : null;
   };
+  // The other pages of the miniatures, where there are too many for one: links to this same address with another page number.
+  const otherPages = () => {
+    const here = new URL(location.href);
+    here.hash = '';
+    const NAMED = /^(p|page|pg|pagina|seite|thumbs?_?page)$/i, paged = /\/(?:page|p)[-/]?(\d+)\/?$/i;
+    const bare = url => { const u = new URL(url); u.hash = ''; u.pathname = u.pathname.replace(paged, '/'); for (const n of [...u.searchParams.keys()]) if (NAMED.test(n)) u.searchParams.delete(n); return u.href.replace(/\/(?=\?|$)/, ''); };
+    const found = new Map();   // number -> address
+    let sample = null;
+    for (const a of document.querySelectorAll('a[href]')) {
+      const href = web(a.getAttribute('href'));
+      if (!href || new URL(href).origin !== here.origin || bare(href) !== bare(here.href)) continue;
+      const u = new URL(href), name = [...u.searchParams.keys()].find(n => NAMED.test(n)), n = Number(name ? u.searchParams.get(name) : u.pathname.match(paged)?.[1] ?? NaN);
+      if (!Number.isInteger(n)) continue;
+      u.hash = '';
+      found.set(n, u.href);
+      if (!sample || n > sample.n) sample = { n, name, href: u.href };
+    }
+    if (!sample || sample.n > 200) return [];
+    for (let n = 1; n < sample.n; n++) {   // long lists of pages leave some out: 1 2 3 … 9
+      if (found.has(n)) continue;
+      const u = new URL(sample.href);
+      if (sample.name) u.searchParams.set(sample.name, n); else u.pathname = u.pathname.replace(/(\d+)(\/?)$/, `${n}$2`);
+      found.set(n, u.href);
+    }
+    const current = Number([...here.searchParams].find(([n]) => NAMED.test(n))?.[1] ?? here.pathname.match(paged)?.[1] ?? NaN);
+    const others = [...found].filter(([n]) => n !== current).sort((a, b) => a[0] - b[0]).map(([, url]) => url);
+    return others;   // the first too, even when it's probably this one: some sites count from 0. Gist keeps no page twice.
+  };
   const miniatures = () => {
     const links = [...document.querySelectorAll('a[href]')].filter(a => web(a.getAttribute('href')) && !a.closest('nav, header, footer, aside') && miniature(a));
     const direct = links.filter(a => isPicture(a.href));
@@ -121,7 +149,7 @@
       if (!group.some(g => g.a.href === a.href)) group.push({ a, n: Number(last[0]) });
     }
     const counts = group => group.slice(1).filter((g, i) => g.n === group[i].n + 1).length;
-    const best = [...groups.values()].filter(g => g.length >= 4 && counts(g) >= (g.length - 1) * 0.9 && g[0].n <= 1).sort((x, y) => y.length - x.length)[0];
+    const best = [...groups.values()].filter(g => g.length >= 4 && counts(g) >= (g.length - 1) * 0.9 && (g[0].n <= 1 || otherPages().length)).sort((x, y) => y.length - x.length)[0];
     return best ? { links: best.map(g => g.a), direct: false } : null;
   };
 
@@ -129,8 +157,51 @@
   const KEEP = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'em', 'strong', 'hr', 'br', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'figure', 'figcaption', 'sub', 'sup', 'dl', 'dt', 'dd']);
   const SAME = { b: 'strong', i: 'em', cite: 'em', kbd: 'code', samp: 'code', tt: 'code', tfoot: 'tbody', center: 'div' };
   const PLAYERS = /(^|\.)(youtube(-nocookie)?\.com|vimeo\.com|dailymotion\.com|twitch\.tv|soundcloud\.com|spotify\.com|bandcamp\.com|streamable\.com)$/;
+
+  // YouTube: its films can't be had, and around them are only other films. What is known of one is in the page's own data.
+  const filmID = () => (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname.match(/^\/(?:shorts|live)\/([\w-]+)/)?.[1])
+    || (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === '/watch' && new URLSearchParams(location.search).get('v')) || null;
+  const films = new Map();
+  const readFilm = (text, id) => {
+    for (const start of text.matchAll(/ytInitialPlayerResponse\s*=\s*(?=\{)/g)) {
+      const from = start.index + start[0].length;
+      let depth = 0, quoted = false, at = from;
+      for (; at < text.length; at++) {   // to the brace that closes the first one
+        const c = text[at];
+        if (quoted) { if (c === '\\') at++; else if (c === '"') quoted = false; continue; }
+        if (c === '"') quoted = true; else if (c === '{') depth++; else if (c === '}' && --depth === 0) break;
+      }
+      try {
+        const data = JSON.parse(text.slice(from, at + 1));
+        if (data.videoDetails?.videoId === id) { films.set(id, { ...data.microformat?.playerMicroformatRenderer, ...data.videoDetails }); return; }
+      } catch { /* the next one */ }
+    }
+  };
+  const filmFacts = id => {
+    if (!films.has(id)) for (const s of document.scripts) if (s.textContent.includes('ytInitialPlayerResponse')) readFilm(s.textContent, id);
+    const known = films.get(id) ?? {}, seen = q => tidy(document.querySelector(q)?.textContent ?? '') || null;
+    return { title: known.title || seen('ytd-watch-metadata h1') || tidy(document.title).replace(/^\(\d+\) /, '').replace(/ - YouTube$/, ''),
+             channel: known.author || seen('ytd-watch-metadata ytd-channel-name a'), published: known.publishDate || null,
+             seconds: Number(known.lengthSeconds) || 0, views: Number(known.viewCount) || 0, likes: Number(known.likeCount) || 0,
+             words: known.shortDescription ?? document.querySelector('ytd-watch-metadata #attributed-snippet-text, ytd-watch-metadata #plain-snippet-text')?.innerText ?? '' };
+  };
+  const filmContent = (id, facts, add) => {
+    const film = `https://www.youtube.com/watch?v=${id}`, two = n => String(n).padStart(2, '0');
+    const { seconds: s } = facts, length = s ? (s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + `:${two(s % 60)}` : null;
+    const numbers = [length, facts.views && `${facts.views.toLocaleString('en')} views`, facts.likes && `${facts.likes.toLocaleString('en')} likes`].filter(Boolean).join(' · ');
+    // Addresses and times (2:45) in the description can be clicked, as there.
+    const line = text => text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]]|(?<![\d:])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:]))/).filter(Boolean).map(part => {
+      if (/^https?:/.test(part)) return web(part) ? { t: 'a', h: web(part), c: [part] } : part;
+      if (/^[\d:]+$/.test(part) && part.includes(':')) return { t: 'a', h: `${film}&t=${part.split(':').reduce((sum, n) => sum * 60 + Number(n), 0)}s`, c: [part] };
+      return part;
+    });
+    const words = facts.words.trim().split(/\n\s*\n/).filter(p => p.trim()).map(p => ({ t: 'p', c: p.split('\n').flatMap((l, i) => [...(i ? [{ t: 'br' }] : []), ...line(l)]) }));
+    const m = add('photo', `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`, { still: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` });
+    return [{ t: 'a', h: film, c: [{ t: 'media', m }] }, { t: 'p', c: [{ t: 'a', h: film, c: ['Watch on YouTube'] }, ...(numbers ? [` · ${numbers}`] : [])] }, ...(words.length ? [{ t: 'hr' }, ...words] : [])];
+  };
+
   const describe = () => {
-    const T0 = performance.now(); const chapter0 = strip(); const T1 = performance.now(); const root = rootOf(); const T2 = performance.now(); miniatures(); const T3 = performance.now(); document.documentElement.dataset.times = [T1-T0,T2-T1,T3-T2].map(Math.round).join('/') + ' root ' + root.localName + '.' + root.className + '#' + root.id + ' ' + weights.get(root) + '/' + whole + ' nodes ' + document.querySelectorAll('*').length; const media = [], known = new Map(), group = miniatures();
+    const root = rootOf(), media = [], known = new Map(), group = miniatures();
     const inside = group && group.links.length >= 3 ? new Set(group.links) : new Set();
     let unread = 0, galleryPlaced = false;
     const add = (kind, url, more = {}) => {
@@ -164,7 +235,7 @@
         seen.add(a.href);
         items.push({ page: a.href, small: miniature(a) });
       }
-      return [{ t: 'gallery', direct: group.direct, items }];
+      return [{ t: 'gallery', direct: group.direct, items, more: otherPages() }];
     };
     const list = (nodes, depth, pre) => {
       const out = [];
@@ -207,21 +278,18 @@
       if (/^(inline|contents|ruby)/.test(getComputedStyle(node).display)) return c;
       return c.length === 1 && typeof c[0] === 'object' && !['a', 'em', 'strong', 'code'].includes(c[0].t) ? c : [{ t: 'div', c }];
     };
-    // YouTube's films can't be had, and around them are only other films.
-    const isFilm = /(^|\.)youtube\.com$/.test(location.hostname) && /^\/(watch|shorts)/.test(location.pathname);
-    const film = isFilm && (new URLSearchParams(location.search).get('v') ?? location.pathname.split('/')[2]);
-    const content = film ? [{ t: 'media', m: add('photo', `https://i.ytimg.com/vi/${film}/maxresdefault.jpg`, { still: `https://i.ytimg.com/vi/${film}/hqdefault.jpg` }) },
-      { t: 'pre', c: [document.querySelector('ytd-watch-metadata #description-inline-expander, #description ytd-text-inline-expander')?.innerText.trim() ?? ''] },
-      { t: 'p', c: [{ t: 'a', h: location.href, c: ['Watch the video on YouTube'] }] }] : list([root], 0, false);
+    const film = filmID();
+    const facts = film ? filmFacts(film) : null;
+    const content = film ? filmContent(film, facts, add): list([root], 0, false);
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
-    const title = (headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname);
-    const published = meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
+    const title = facts?.title || ((headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname));
+    const published = film ? facts.published : meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
     return { version: 1, url: location.href, title: title.slice(0, 300), site: (meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
-             author: (meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
+             author: (facts?.channel ?? meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
              picture: web(meta('og:image', 'og:image:url') ?? ''), language: document.documentElement.lang || null,
-             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
+             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: !film && headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
   };
 
   // ---- The handle ----
@@ -236,6 +304,13 @@
   say('Drag to Gist');
   let calm;
   const tell = text => { say(text); clearTimeout(calm); calm = setTimeout(() => say('Drag to Gist'), 8000); };
+  // YouTube keeps the data of the film it was opened with. For later ones, it's asked for when the pointer comes to the handle.
+  handle.addEventListener('pointerenter', async () => {
+    const id = filmID();
+    if (!id) return;
+    filmFacts(id);
+    if (!films.has(id)) try { readFilm(await (await fetch(`/watch?v=${id}`)).text(), id); } catch { /* what the page shows will do */ }
+  });
   handle.addEventListener('dragstart', event => {
     event.stopImmediatePropagation();
     const { dataTransfer } = event;

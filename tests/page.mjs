@@ -22,7 +22,7 @@ const read = nodes => nodes.map(n => (typeof n === 'string' ? n : BLOCKS.test(n.
 const text = p => read(p.content).replace(/\s+/g, ' ').trim();
 const kinds = (p, t) => flat(p.content).filter(n => n.t === t);
 
-const browser = await chromium.launch({ channel: 'chrome' }), context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const browser = await chromium.launch(), context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 if (process.argv.length > 2) {
   for (const url of process.argv.slice(2)) {
     const page = await context.newPage();
@@ -30,7 +30,6 @@ if (process.argv.length > 2) {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); await page.waitForTimeout(3000);
       const started = Date.now(), { page: p } = await drag(page), t = p ? text(p) : '';
       console.log(`\n${url}\n  ${p ? `"${p.title}" · ${t.length} characters, ${p.media.length} media, ${kinds(p, 'gallery').map(g => `${g.items.length} miniatures (${g.direct ? 'direct' : 'pages'})`)} unread ${p.unread}, ${JSON.stringify(p).length >> 10} KB, ${Date.now() - started} ms` : 'ONLY THE LINK'}`);
-      console.log('  times (strip/root/miniatures)', await page.evaluate(() => document.documentElement.dataset.times));
       if (p) console.log(`  begins: ${t.slice(0, 160)}\n  ends: ${t.slice(-160)}\n  media: ${p.media.slice(0, 4).map(m => `${m.kind} ${m.url.slice(0, 110)} ${m.width}x${m.height}`).join('\n         ')}\n  gallery: ${JSON.stringify(kinds(p, 'gallery')[0]?.items.slice(0, 2) ?? null)}`);
     } catch (error) { console.log(`\n${url}\n  ${error.message.split('\n')[0]}`); }
     await page.close();
@@ -53,6 +52,7 @@ const sites = {
     <div class="related">${[7, 8, 9, 10, 11].map(n => `<a href="/g/${n}/"><img src="/i/200x300/c${n}.jpg"></a>`).join('')}</div>`),
   '/photos': around('Photos', `<main><h1>Photos</h1><div>${[1, 2, 3, 4].map(n => `<a href="/i/3000x2000/big${n}.jpg"><img src="/i/300x200/${n}.jpg"></a>`).join('')}</div></main>`),
   '/s/aa/9-1': around('Codes', `<main>${[1, 2, 3, 4, 5].map(n => `<a href="/s/${'abcde'[n - 1]}${n}f/9-${n}"><div style="display:inline-block;width:100px;height:140px;background:url(/i/100x140/s${n}.jpg)"></div></a>`).join('')}</main>`),
+  '/long/7/': around('Long comic', `<main><h1>Long</h1>${[1, 2, 3, 4, 5].map(n => `<a href="/v/7/${n}"><img src="/i/200x300/l${n}.jpg"></a>`).join('')}<div><b>1</b><a href="/long/7/?p=2">2</a><a href="/long/7/?p=3">3</a>…<a href="/long/7/?p=6">6</a><a href="/long/8/?p=2">Other</a></div></main>`),
   '/works': around('All comics', `<main><h1>All comics</h1>${[31, 77, 12, 90, 5].map(n => `<div><a href="/g/${n}/"><img src="/i/200x300/w${n}.jpg"></a><a href="/g/${n}/">Comic ${n}</a></div>`).join('')}</main>`),
   '/comic/': around('Chapters', `<main><h1>A comic</h1>${[1, 2, 3, 4, 5].map(n => `<div><a href="/comic/chapter-${n}"><img src="/i/200x120/ch${n}.jpg"><span>Chapter ${n}</span></a></div>`).join('')}</main>`),
   '/one-by-one': around('Reader', `<div id=reader>${[1, 2, 3, 4].map(n => `<div style="${n > 1 ? 'display:none' : ''}"><img src="/i/800x1200/r${n}.jpg"></div>`).join('')}</div>`),
@@ -85,6 +85,10 @@ g = kinds((await take('/photos')).page, 'gallery');
 check(g[0]?.direct && g[0].items.length === 4 && g[0].items[0].page === `${at}/i/3000x2000/big1.jpg`, 'miniatures that lead straight to pictures');
 g = kinds((await take('/s/aa/9-1')).page, 'gallery');
 check(g[0]?.items.length === 5 && g[0].items[4].small === `${at}/i/100x140/s5.jpg`, 'miniatures drawn as backgrounds, on a site with a code per page');
+g = kinds((await take('/long/7/')).page, 'gallery');
+check(JSON.stringify(g[0]?.more) === JSON.stringify([1, 2, 3, 4, 5, 6].map(n => `${at}/long/7/?p=${n}`)), `miniatures on several pages: all those pages, also the ones not linked (${g[0]?.more})`);
+g = kinds((await take('/long/7/?p=2')).page, 'gallery');
+check(g[0]?.more.includes(`${at}/long/7/?p=1`) && !g[0].more.includes(`${at}/long/7/?p=2`), `miniatures on several pages, opened at the second: the first one too (${g[0]?.more})`);
 p = (await take('/works')).page;
 check(!kinds(p, 'gallery').length && p.media.length === 5 && kinds(p, 'a').some(a => a.h === `${at}/g/31/`), 'a list of works: pictures and links, not every work');
 p = (await take('/comic/')).page;
@@ -92,5 +96,21 @@ check(!kinds(p, 'gallery').length && kinds(p, 'a').length === 5, 'a list of chap
 p = (await take('/one-by-one')).page; check(names(p).length === 4, 'a reader that shows one page at a time: all of them');
 p = (await take('/unloaded')).page;
 check(p.unread === 2 && await page.getByText('2 pictures aren’t loaded').count() === 1, 'pictures the page hasn’t loaded: says so');
+
+// YouTube: opened with one film, then gone on to another without loading a page
+const film = (id, words) => `<title>(3) Film ${id} - YouTube</title><script>var ytInitialPlayerResponse = null;</script><script>var ytInitialPlayerResponse = ${JSON.stringify({ videoDetails: { videoId: id, title: `Film ${id}`, author: 'The Channel', lengthSeconds: '3725', viewCount: '1234567', shortDescription: words }, microformat: { playerMicroformatRenderer: { publishDate: '2026-12-01T00:00:00-08:00' } } })};var a = {};</script><h1>Film</h1><ytd-watch-metadata><span id="attributed-snippet-text">Cut off …</span></ytd-watch-metadata>`;
+await context.route('https://www.youtube.com/**', route => { const id = new URL(route.request().url()).searchParams.get('v');
+  return route.fulfill({ contentType: 'text/html', body: film(id, `First "line" {\nsee https://a.example/x?b=1.\n\n0:00 Start\n1:02:03 End of ${id}`) }); });
+await page.goto('https://www.youtube.com/watch?v=one'); p = (await drag(page)).page;
+check(p.title === 'Film one' && p.author === 'The Channel' && !p.titleInside && p.published === Date.parse('2026-12-01T08:00:00Z'), 'YouTube: title, channel, date');
+check(text(p).includes('1:02:05 · 1,234,567 views') && text(p).includes('First "line" {see https://a.example/x?b=1.') && text(p).endsWith('End of one') && !kinds(p, 'pre').length, 'YouTube: length, views, the whole description');
+check(kinds(p, 'a').map(a => a.h.replace('https://www.youtube.com/watch?v=one', '-')).join(' ') === '- - https://a.example/x?b=1 -&t=0s -&t=3723s', 'YouTube: links and times can be clicked');
+await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
+await page.evaluate(() => history.pushState({}, '', '/watch?v=two'));
+await page.locator('html > div').last().hover(); await page.waitForTimeout(300);
+await page.evaluate(() => { window.got = {}; const set = DataTransfer.prototype.setData; DataTransfer.prototype.setData = function (t, v) { window.got[t] = v; return set.call(this, t, v); }; });
+await page.mouse.down(); await page.mouse.move(600, 300, { steps: 5 }); await page.mouse.up();
+p = JSON.parse(await page.evaluate(() => window.got['application/x-gist-page']));
+check(p.title === 'Film two' && text(p).endsWith('End of two'), 'YouTube: the film that is open, not the one it was opened with');
 await browser.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);
