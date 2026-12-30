@@ -36,6 +36,7 @@ codesign -s - --force "$app"
 good=1
 print '== Extension'
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" || good=
+NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/page.mjs" || good=
 
 print '== Self-test'
 mkdir "$tmp/self"; cp -R "$bin/tests/stream" "$tmp/self/Stream"

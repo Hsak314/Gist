@@ -37,6 +37,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 
     private func check(_ ok: Bool, _ what: String) {
         lines.append((ok ? "ok    " : "FAIL  ") + what)
+        FileHandle.standardError.write(Data((lines.last! + "\n").utf8))   // for when it crashes
         if !ok { failed += 1 }
     }
 
