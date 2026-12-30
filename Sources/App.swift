@@ -35,6 +35,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = ItemsWindowController(library: library)
             window?.showWindow(nil)
             NSApp.activate()
+            for n in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+                NotificationCenter.default.addObserver(forName: n, object: nil, queue: nil) { _ in trace(n.rawValue) }
+            }
+            NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .appKitDefined]) { e in
+                trace("event \(e.type.rawValue)\(e.type == .appKitDefined ? "/\(e.subtype.rawValue)" : "") at \(e.locationInWindow) window=\(e.window?.title ?? "nil")"); return e
+            }
             calls.start()
         } catch {
             let alert = NSAlert(error: error)

@@ -123,7 +123,7 @@ final class TileView: NSView {
     // With another app in front, one press selects or drags at once, as in Finder, and a drag leaves this window where it is.
     // macOS asks the view under the pointer, so that has to be the tile and not one of its parts.
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { trace("tile asked for first mouse"); return true }
     override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
 
     init() {

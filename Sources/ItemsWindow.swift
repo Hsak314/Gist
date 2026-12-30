@@ -159,12 +159,18 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        item(at: indexPath).flatMap(library.pasteboardWriter)
+        let w = item(at: indexPath).flatMap(library.pasteboardWriter)
+        trace("writer for \(indexPath.item): \(w == nil ? "none" : "yes")")
+        return w
     }
 
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
                         forItemsAt indexPaths: Set<IndexPath>) {
         grid.dragBegan = true
+        trace("session begins")
+    }
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+        trace("session ended, operation \(operation.rawValue) at \(screenPoint)")
     }
 
     // MARK: Deleting
@@ -214,12 +220,16 @@ final class ItemsGrid: NSCollectionView {
     override func mouseDown(with event: NSEvent) {
         let path = indexPathForItem(at: convert(event.locationInWindow, from: nil))
         dragBegan = false
+        trace("grid down, tile \(path?.item ?? -1), clicks \(event.clickCount)")
         super.mouseDown(with: event)   // selects, or starts a drag
+        trace("grid down returned, dragBegan \(dragBegan)")
         guard event.clickCount == 2, !dragBegan, let path,
               event.modifierFlags.isDisjoint(with: [.command, .shift, .control]) else { return }
         onOpen(path)
     }
 
+    override func mouseDragged(with event: NSEvent) { trace("grid dragged"); super.mouseDragged(with: event) }
+    override func mouseUp(with event: NSEvent) { trace("grid up"); super.mouseUp(with: event) }
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { return nil }
         if !selectionIndexPaths.contains(path) {
@@ -305,4 +315,11 @@ final class EmptyView: NSView {
                                      stack.centerYAnchor.constraint(equalTo: centerYAnchor)])
     }
     required init?(coder: NSCoder) { fatalError() }
+}
+
+func trace(_ what: String) {
+    let key = NSApp.keyWindow?.title ?? "none"
+    let line = String(format: "TRACE %.3f app ", Date().timeIntervalSince1970) + "\(what) active=\(NSApp.isActive) key=\(key)\n"
+    let file = "/tmp/gist-trace.txt"
+    if let h = FileHandle(forWritingAtPath: file) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() } else { try? line.write(toFile: file, atomically: false, encoding: .utf8) }
 }
