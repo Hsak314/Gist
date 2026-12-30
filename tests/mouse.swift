@@ -272,7 +272,7 @@ final class Test {
             shot("post", view)
             func front() -> String? { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
             let before = front()
-            click(CGPoint(x: view.minX + 104, y: view.minY + 65))
+            click(CGPoint(x: view.minX + 80, y: view.minY + 65))
             check(until(20) { front() != before }, "click the author's name: a browser opens (\(front() ?? "none"))")
             pause(2)
             DispatchQueue.main.sync { _ = process?.activate(); NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
