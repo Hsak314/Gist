@@ -45,10 +45,11 @@ extension Dropped {
 
 extension DropReader {
     var arrivals: [Arrival] {
-        ready.map { $0.arrival() } + promises.map { promise in   // the file doesn't exist yet
+        let now = Date()   // the last one first, as when they're saved
+        return ready.enumerated().map { $1.arrival(UUID(), now.addingTimeInterval(Double($0) / 1000)) } + promises.map { promise in   // the file doesn't exist yet
             let type = promise.receiver.fileTypes.first.flatMap { UTType($0) ?? UTType(filenameExtension: $0) } ?? .data
             let title = type.localizedDescription.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "File"
-            return Arrival(item: Item(id: UUID(), created: Date(), kind: .file, title: title), image: NSWorkspace.shared.icon(for: type))
+            return Arrival(item: Item(id: UUID(), created: now, kind: .file, title: title), image: NSWorkspace.shared.icon(for: type))
         }
     }
 }

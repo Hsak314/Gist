@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// The special view of a saved post. Everything in it comes from the saved copy, so it needs no network.
@@ -47,7 +48,7 @@ private final class PostWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
             var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
-            while let part = view, !(part is VideoView) { view = part.superview }
+            while let part = view, !(part is AVPlayerView) { view = part.superview }
             if let scroller = view?.enclosingScrollView { return scroller.scrollWheel(with: event) }
         }
         super.sendEvent(event)
@@ -164,8 +165,8 @@ private struct EntryView: View {
                 }
             }
             if let title { Text(title).font(.title2.bold()).textSelection(.enabled) }
-            if !entry.text.isEmpty {
-                let text = Text(AttributedString(Post.linked(entry.text, site))).font(isMain ? .title3 : .body)
+            if !entry.shownText.isEmpty {
+                let text = Text(AttributedString(Post.linked(entry.shownText, site))).font(isMain ? .title3 : .body)
                 if isQuote { text } else { text.textSelection(.enabled) }   // selectable text would keep the click that opens the quoted post
             }
             ForEach(Array(entry.media.enumerated()), id: \.offset) { _, media in MediaView(media: media, folder: folder, retry: retry) }
@@ -229,9 +230,33 @@ private struct Photo: NSViewRepresentable {
     func updateNSView(_ view: NSImageView, context: Context) {}
 }
 
+/// Goes to exactly the moment asked for. macOS's player asks for "about there", which is the nearest full picture: many videos, such as
+/// Redgifs', have only one, at the start, so its scrubber snapped back.
+private final class ExactPlayer: AVPlayer {
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
+        super.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: @escaping (Bool) -> Void) {
+        super.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: completionHandler)
+    }
+}
+private final class ExactItem: AVPlayerItem {
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: ((Bool) -> Void)? = nil) {
+        super.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: completionHandler)
+    }
+}
+
+/// macOS's own player.
 private struct Player: NSViewRepresentable {
     let file: URL
-    func makeNSView(context: Context) -> VideoView { VideoView(file: file) }
-    func updateNSView(_ view: VideoView, context: Context) {}
-    static func dismantleNSView(_ view: VideoView, coordinator: ()) { view.stop() }
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView(), player = ExactPlayer(playerItem: ExactItem(url: file))
+        player.allowsExternalPlayback = false   // no AirPlay: its button first searches the network for screens
+        view.player = player
+        view.controlsStyle = .inline
+        view.allowsPictureInPicturePlayback = true
+        return view
+    }
+    func updateNSView(_ view: AVPlayerView, context: Context) {}
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) { view.player?.pause(); view.player = nil }
 }

@@ -226,35 +226,6 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(abs(seconds - 6) < 0.3 && pictures == 1 && sounds == 1, "post with a stream: all of it, with sound (\(seconds) seconds, \(pictures) + \(sounds) tracks)")
             let last = try? await AVAssetImageGenerator(asset: joined).image(at: CMTime(seconds: 5.5, preferredTimescale: 600)).image
             check(last?.width == 160, "post with a stream: plays to its end")
-            let video = VideoView(file: library.content(of: streamed).appending(path: file))
-            for _ in 0..<100 where video.player.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(50)) }
-            try await Task.sleep(for: .milliseconds(300))
-            for part in [0.1, 0.3, 0.5] { video.position.doubleValue = part; video.position.sendAction(video.position.action, to: video.position.target) }
-            for _ in 0..<60 where abs(video.player.currentTime().seconds - 3) > 0.2 { try await Task.sleep(for: .milliseconds(50)) }
-            check(abs(video.player.currentTime().seconds - 3) < 0.2, "video: follows its slider (\(video.player.currentTime().seconds) seconds)")
-            video.stop()
-        }
-        if let streamed, let tweeted {   // the same inside the post's window, with the mouse's own events
-            let post = PostWindowController(tweeted, folder: library.content(of: streamed), complete: { library.complete(streamed, then: $0) }, onClose: {})
-            post.showWindow(nil)
-            func find(_ view: NSView?) -> VideoView? { (view as? VideoView) ?? view?.subviews.lazy.compactMap { find($0) }.first }
-            for _ in 0..<60 where find(post.window?.contentView)?.player.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(50)) }
-            try await Task.sleep(for: .milliseconds(500))
-            if let video = find(post.window?.contentView), let window = post.window {
-                let line = video.position.convert(video.position.bounds, to: nil)
-                func send(_ type: NSEvent.EventType, _ part: CGFloat) {
-                    let point = CGPoint(x: line.minX + 8 + (line.width - 16) * part, y: line.midY)
-                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                       context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1).map { NSApp.postEvent($0, atStart: false) }
-                }
-                send(.leftMouseDown, 0)
-                for step in 1...10 { send(.leftMouseDragged, 0.05 * CGFloat(step)); try await Task.sleep(for: .milliseconds(20)) }
-                send(.leftMouseUp, 0.5)
-                for _ in 0..<60 where abs(video.player.currentTime().seconds - 3) > 0.4 { try await Task.sleep(for: .milliseconds(50)) }
-                check(abs(video.player.currentTime().seconds - 3) < 0.4, "video in a post: its slider can be dragged (\(video.player.currentTime().seconds) seconds)")
-                try draw("post", dark: true, in: window, size: nil)
-            } else { check(false, "video in a post: shown") }
-            post.close()
         }
         check(tweeted?.main.url == nil && tweeted?.replies.first?.url == "https://x.com/bob/status/6" && tweeted?.replies.first?.views == 4 && tweeted?.replies.first?.reposts == 2,
               "post: a reply's address and numbers; an address elsewhere is refused")
@@ -266,6 +237,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             return found
         }
         check(links("Hi @bob, #cats at https://example.com/@x or a@b.com", .x) == ["https://x.com/bob", "https://x.com/hashtag/cats", "https://example.com/@x", "mailto:a@b.com"], "post: names, hashtags and addresses are links (\(links("Hi @bob, #cats at https://example.com/@x or a@b.com", .x)))")
+        check(Post.Entry(author: .init(name: "", handle: ""), text: "Cats: https://t.co/a1 https://t.co/b2", media: []).shownText == "Cats:", "post: X's hidden links at the end aren't shown")
         check(links("See r/aww and /u/ada-1, and/or w/o", .reddit) == ["https://www.reddit.com/r/aww", "https://www.reddit.com/user/ada-1"], "post: subreddits and people are links")
         check(post?.main.author.page?.absoluteString == "https://www.reddit.com/user/ada" && tweeted?.main.author.page?.absoluteString == "https://x.com/ada", "post: its author's page")
 
@@ -274,20 +246,23 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         defer { hover.releaseGlobally() }
         hover.clearContents()
         postDrag(tweet("https://video.twimg.com/slow/5/pl/main.m3u8"), "https://x.com/ada/status/5")(hover)
-        let above = DropHighlight()
         let shownAbove = DropReader(hover).arrivals
         check(shownAbove.count == 1 && shownAbove[0].item.title == "Hi @bob" && shownAbove[0].web?.absoluteString == "https://pbs.twimg.com/still.jpg", "hovering: the post is known")
-        above.show(shownAbove)
-        if let window = controller?.window, let content = window.contentView {
-            above.frame = CGRect(x: 6, y: 40, width: content.bounds.width - 12, height: content.bounds.height - 60)
-            content.addSubview(above)
+        if let list = controller?.window?.contentViewController as? ItemsViewController {
+            func tiles() -> Int { list.grid.numberOfItems(inSection: 0) }
+            let without = tiles()
+            list.hover(hover)
+            try await Task.sleep(for: .milliseconds(700))
+            check(tiles() == without + 1 && (list.grid.item(at: IndexPath(item: 0, section: 0)) as? ItemTile)?.view.toolTip == "https://x.com/ada/status/5", "hovering: shown first in the library, where it would land")
+            try draw("hovering", dark: true)
+            list.hover(nil)
             try await Task.sleep(for: .milliseconds(500))
-            try draw("hovering", dark: true, in: window, size: nil)
-            above.removeFromSuperview()
+            check(tiles() == without && library.items.count == without, "hovering: gone when it leaves, nothing saved")
         }
         PretendWeb.slow = true
         let count = library.items.count
-        check(library.save(from: hover) && library.arriving.count == 1 && library.items.count == count, "saving: shown before it's there")
+        let known = UUID()
+        check(library.save(from: hover, as: [known]) && library.arriving.first?.item.id == known && library.arriving.count == 1 && library.items.count == count, "saving: shown before it's there")
         for _ in 0..<100 where (library.arriving.first?.progress?.fractionCompleted ?? 0) < 0.25 { try await Task.sleep(for: .milliseconds(50)) }
         let part = library.arriving.first?.progress?.fractionCompleted ?? 0
         check(part >= 0.25 && part < 1, "saving: its progress is known (\(part))")
@@ -295,7 +270,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         try draw("saving", dark: true)
         PretendWeb.slow = false
         for _ in 0..<500 where library.saving > 0 { try await Task.sleep(for: .milliseconds(20)) }
-        check(library.arriving.isEmpty && library.items.count == count + 1, "saving: then it's an item")
+        check(library.arriving.isEmpty && library.items.count == count + 1 && library.items.contains { $0.id == known }, "saving: then it's an item")
 
         let relinked = await dragOut("post", posted)
         check(relinked?.kind == .link && relinked?.url == address && relinked?.post == nil, "post dragged out: its link")

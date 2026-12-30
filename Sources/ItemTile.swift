@@ -39,12 +39,13 @@ final class ItemTile: NSCollectionViewItem {
     /// Something that isn't saved yet: hovering, or on its way with its progress.
     func show(_ arrival: Arrival) {
         show(arrival.item, file: arrival.file, progress: arrival.progress)
+        tile.isHovering = arrival.progress == nil
         let id = arrival.item.id
         if let image = arrival.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             tile.card.content = .picture(Picture(image: image, style: .page))
         } else if let web = arrival.web {
             Stills.get(web) { [weak self] picture in
-                guard let self, representedObject as? UUID == id, tile.progress != nil || arrival.progress == nil else { return }
+                guard let self, representedObject as? UUID == id, tile.progress != nil || tile.isHovering else { return }
                 tile.card.content = .picture(picture)
             }
         }
@@ -54,6 +55,7 @@ final class ItemTile: NSCollectionViewItem {
         isNew = representedObject as? UUID != item.id
         representedObject = item.id
         tile.progress = progress
+        tile.isHovering = false
         let type = file.flatMap { try? $0.resourceValues(forKeys: [.contentTypeKey]).contentType }
         tile.name.stringValue = item.title
         tile.detail.stringValue = Self.detail(item, type)
@@ -135,13 +137,26 @@ final class TileView: NSView {
     let name = NSTextField(wrappingLabelWithString: "")
     let detail = NSTextField(labelWithString: "")
     private let bar = NSProgressIndicator()
+    /// Not dropped yet: see-through, and outlined like a selected one.
+    var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            card.isSelected = isHovering
+            fade()
+        }
+    }
+    private func fade() {
+        card.alphaValue = isHovering || progress != nil ? 0.6 : 1
+        name.alphaValue = isHovering ? 0.6 : 1
+        detail.alphaValue = name.alphaValue
+    }
     /// Of the saving. Nil once it's saved.
     var progress: Progress? {
         didSet {
             guard progress !== oldValue else { return }
             bar.isHidden = true
             bar.observedProgress = progress
-            card.alphaValue = progress == nil ? 1 : 0.6
+            fade()
             guard let progress else { return bar.stopAnimation(nil) }
             // Most things are saved before a bar could be read.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in

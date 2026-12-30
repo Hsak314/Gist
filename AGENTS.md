@@ -23,9 +23,9 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   dragging one or several items into other apps.
 - A post dragged from X or Reddit in the browser is saved whole, with its photos and videos (Redgifs too) and up to 20 replies,
   and opens in its own view, where names, dates, subreddits, quoted posts and links open the site. `extension/` puts the post into the
-  drag. Everything else stays a plain link. Confirmed on real pages: X's text, numbers and replies; a Redgifs video.
-- New, only tested on made-up data: X's videos, which its new site offers only as a stream (`Stream.swift` joins the pieces); the post a
-  Reddit post passes on.
+  drag. Everything else stays a plain link. Confirmed on real pages: X's text, numbers, replies and
+  videos (its new site offers only a stream; `Stream.swift` joins the pieces); a Redgifs video.
+- Only tested on made-up data: the post a Reddit post passes on; long X posts, which had got the thread's next post and a hidden link.
 - What hovers over the window is shown before it's dropped, and what is being saved has its tile at once, a post with its progress
   (`Arrival.swift`). A file that another app promises shows only its kind's icon while it hovers.
 - The real pages need someone who is signed in. When a site changes them, posts arrive as plain links again, and the handle says "Only
@@ -36,8 +36,9 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
-- 2026-12-30: own video controls (`VideoView.swift`). In macOS's player the scrubber couldn't be dragged inside a post, and its AirPlay
-  button first searches the network. Not found out why the scrubber was stuck.
+- 2026-12-31: macOS's own video player, which the owner wants, with two changes: it goes to the exact moment, because many videos have
+  only one full picture and its scrubber snapped back to that; and no AirPlay, whose button first searches the network.
+- 2026-12-31: what hovers is shown in the library itself, first, where it would land, not in the middle of the window.
 - 2026-12-30: a stream is joined without re-encoding, from its best version, and only from the server its index is on.
 - 2026-12-30: a download is tried three times (Redgifs each time with a new pass, then its smaller file), a post says why something is
   missing, and Try Again fetches only that. A real Redgifs video had failed once on a Mac for a reason nobody could see.

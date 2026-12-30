@@ -159,6 +159,16 @@ final class Test {
         try picture.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "1.png"))
         try film(folder.appending(path: "3.mp4"))
     }
+    /// A post that is only a video, one with a single full picture as many on the web; it gets brighter from beginning to end.
+    func saveFilm(_ index: Int) throws {
+        try save(index, ["kind": "link", "title": "A film", "url": "https://x.com/ada/status/2", "post": "x"])
+        let folder = try FileManager.default.contentsOfDirectory(at: items, includingPropertiesForKeys: nil)
+            .first { (try? String(contentsOf: $0.appending(path: "item.json"), encoding: .utf8))?.contains("A film") == true }!.appending(path: "Content")
+        try FileManager.default.copyItem(at: URL(filePath: CommandLine.arguments[4]).appending(path: "../tests/sparse.mp4"), to: folder.appending(path: "1.mp4"))
+        let post: [String: Any] = ["site": "x", "url": "https://x.com/ada/status/2", "replies": [Any](), "main": ["author": ["name": "Ada", "handle": "@ada"], "text": "",
+                                   "media": [["kind": "video", "url": "https://video.twimg.com/1", "file": "1.mp4", "width": 320, "height": 180]]] as [String: Any]]
+        try JSONSerialization.data(withJSONObject: post).write(to: folder.appending(path: "post.json"))
+    }
     func film(_ file: URL) throws {
         let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240])
@@ -215,6 +225,7 @@ final class Test {
             try save(2, ["kind": "link", "title": "An article", "url": "https://example.com/a"])
             try save(3, ["kind": "color", "title": "#FF9500", "color": [1, 0.584, 0, 1]])
             try savePost(4)
+            try saveFilm(5)
         } catch { check(false, "library prepared: \(error)"); finish() }
         check(CGPreflightPostEventAccess(), "this Mac allows a simulated mouse")
 
@@ -260,7 +271,7 @@ final class Test {
         check(both?.files == ["Dear Bin"] && both?.texts == ["A quote"], "drag two selected items at once")
 
         drag(from: tile(0), to: CGPoint(x: bin.minX + 200, y: bin.maxY - 100))
-        check(saved == 5, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 5)")
+        check(saved == 6, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 6)")
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
 
         shot("window", bin)
@@ -290,6 +301,28 @@ final class Test {
         }
         press(13, .maskCommand)   // ⌘W
         check(pid().map { windows(of: $0).contains { $0.width == 600 && $0.height > 500 } } == false, "its view closes")
+
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))
+        click(tile(5), times: 2)
+        var filmView: CGRect?
+        check(until { filmView = pid().flatMap { windows(of: $0).first { $0.width == 600 && $0.height > 500 } }; return filmView != nil }, "a post with a film opens")
+        pause(2)
+        if let view = filmView {
+            func brightness() -> CGFloat {   // of the middle of the film
+                shot("film", view).flatMap(NSBitmapImageRep.init(data:)).flatMap { $0.colorAt(x: $0.pixelsWide / 2, y: $0.pixelsHigh * 220 / Int(view.height))?.usingColorSpace(.deviceRGB)?.redComponent } ?? 0
+            }
+            let line = view.minY + 100 + 543 * 9 / 16 - 24, from = CGPoint(x: view.minX + 132, y: line)
+            move(to: CGPoint(x: view.midX, y: view.minY + 220))
+            let before = brightness()
+            move(to: from)
+            send(.leftMouseDown, from)
+            for step in 1...20 { send(.leftMouseDragged, CGPoint(x: from.x + 10 * CGFloat(step), y: line)) }
+            send(.leftMouseUp, CGPoint(x: from.x + 200, y: line))
+            pause(1.5)
+            let after = brightness()
+            check(after > before + 0.2, "drag the film's scrubber: it goes there and stays (\(before), then \(after))")
+        }
+        press(13, .maskCommand)
 
         let browser = Process()
         browser.executableURL = URL(filePath: CommandLine.arguments[3])

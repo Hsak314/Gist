@@ -34,6 +34,8 @@ struct Post: Codable, Hashable {
         var likes: Int?
         var media: [Media]
         var reposts: Int?, replyCount: Int?, views: Int?
+        /// Without X's hidden link to the post's own picture, which posts saved before 2026-12-31 can end with.
+        var shownText: String { text.replacing(#/(\s*https://t\.co/\w+)+\s*$/#, with: "") }
         /// The post or reply itself on the web.
         var url: String?
     }

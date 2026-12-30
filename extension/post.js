@@ -8,8 +8,10 @@
 
   // ---- X: the page asks for posts as JSON; remember what it got ----
   const seen = new Map();   // id -> post as X describes it, in the order X ranked them
+  const targets = new Map();   // X's short links -> where they go
   const remember = value => {
     if (!value || typeof value !== 'object') return;
+    if (typeof value.expanded_url === 'string' && /^https:\/\/t\.co\//.test(value.url)) targets.set(value.url, value.expanded_url);
     if (value.rest_id && typeof value.legacy?.full_text === 'string') {
       seen.delete(value.rest_id);
       seen.set(value.rest_id, value);
@@ -53,6 +55,13 @@
   }
 
   const plain = text => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  // The data's texts have short links, also for the post's own pictures and the post it quotes. The page never shows those.
+  const withLinks = text => {
+    const own = /\/status\/\d+(\/(photo|video)\/\d+)?\/?$/;
+    let rest = text.trimEnd();
+    for (let last; (last = rest.match(/\s*(https:\/\/t\.co\/\w+)$/)) && (!targets.has(last[1]) || own.test(targets.get(last[1])));) rest = rest.slice(0, last.index);
+    return rest.replace(/https:\/\/t\.co\/\w+/g, link => targets.get(link) ?? link);
+  };
   const xMedia = post => (post.legacy.extended_entities?.media ?? post.legacy.entities?.media ?? []).map(m => {
     const films = (m.video_info?.variants ?? []).filter(v => v.content_type === 'video/mp4').sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
     return films.length ? { kind: 'video', url: films[0].url, still: m.media_url_https } : { kind: 'photo', url: `${m.media_url_https}?name=orig` };
@@ -61,12 +70,12 @@
   const xEntry = post => {
     const user = post.core?.user_results?.result, long = post.note_tweet?.note_tweet_results?.result;
     let text = long?.text ?? post.legacy.full_text;
-    for (const u of [...(long?.entity_set?.urls ?? []), ...(post.legacy.entities?.urls ?? [])]) if (u.expanded_url) text = text.replaceAll(u.url, u.expanded_url);
+    for (const u of [...(long?.entity_set?.urls ?? []), ...(post.legacy.entities?.urls ?? [])]) if (u.expanded_url) targets.set(u.url, u.expanded_url);
     for (const m of post.legacy.entities?.media ?? []) text = text.replaceAll(m.url, '');
     return {
       author: { name: user?.core?.name ?? user?.legacy?.name ?? '', handle: `@${user?.core?.screen_name ?? user?.legacy?.screen_name ?? ''}`,
                 picture: user?.avatar?.image_url ?? user?.legacy?.profile_image_url_https ?? null },
-      text: plain(text).trim(), created: Date.parse(post.legacy.created_at) || null, likes: number(post.legacy.favorite_count), media: xMedia(post),
+      text: withLinks(plain(text)).trim(), created: Date.parse(post.legacy.created_at) || null, likes: number(post.legacy.favorite_count), media: xMedia(post),
       reposts: number(post.legacy.retweet_count), replyCount: number(post.legacy.reply_count), views: number(post.views?.count),
       url: xAddress(user?.core?.screen_name ?? user?.legacy?.screen_name, post.rest_id),
     };
@@ -110,13 +119,19 @@
     return [...box.querySelectorAll('a[href*="/status/"]')].filter(a => !quote?.contains(a)).map(a => a.pathname.match(STATUS)?.[1]).find(Boolean);
   };
   const dateOf = id => id && Number(id) > 1e12 ? Number(BigInt(id) >> 22n) + 1288834974657 : null;   // X's numbers contain the moment
-  const whole = text => {
-    if (text.length < 200) return text;
-    const start = text.slice(0, 120);
-    return [...longTexts].map(plain).filter(t => t.length > text.length && t.startsWith(start)).sort((a, b) => b.length - a.length)[0] ?? text;
+  // The page's own text, unless it is cut short; then the data's, the shortest that goes on from there: the data also has texts that
+  // run on into the next post of a thread. Compared without links, which look different in the two.
+  const whole = (element, text) => {
+    const links = [...element?.querySelectorAll('a[href^="https://t.co/"]') ?? []];
+    const bare = t => t.replace(/https?:\/\/\S+/g, '').replace(/[\s…]+/g, '');
+    const start = bare(text).slice(0, 80), known = bare(links.reduce((t, a) => t.replace(words(a), ''), text)).length;
+    if (text.length < 230 || text.length > 350) return text;   // X cuts at about 280
+    const same = [...longTexts].map(plain).filter(t => bare(t).startsWith(start) && bare(t).length > known - 3).sort((a, b) => a.length - b.length)[0];
+    return same && bare(same).length > known + 3 ? withLinks(same) : text;
   };
   const shownEntry = (box, id, inside = () => true) => {
     const all = selector => [...box.querySelectorAll(selector)].filter(inside), one = selector => all(selector)[0];
+    const textBox = one('[data-testid="tweetText"], [dir="auto"][lang]');
     const old = words(one('[data-testid="User-Name"]')).match(/^([^]*)@(\w{1,15})(?:·[^]*)?$/);
     const at = all('[dir="ltr"]').find(e => /^@\w{1,15}$/.test(e.textContent.trim()));
     const name = old?.[1] ?? words(all('[dir="auto"]:not([lang])').find(e => at && e.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING));
@@ -128,7 +143,7 @@
     for (const u of photos) u.searchParams.set('name', 'orig');
     return {
       author: { name: name.trim(), handle, picture: images.find(u => u.pathname.startsWith('/profile_images/'))?.href ?? null },
-      text: whole(words(one('[data-testid="tweetText"], [dir="auto"][lang]')).trim()), created: dateOf(id) ?? (Date.parse(one('time[datetime]')?.dateTime) || null), likes: null, url: xAddress(handle.slice(1), id),
+      text: whole(textBox, words(textBox).trim()), created: dateOf(id) ?? (Date.parse(one('time[datetime]')?.dateTime) || null), likes: null, url: xAddress(handle.slice(1), id),
       media: [...[...new Set(photos.map(String))].map(url => ({ kind: 'photo', url })),
               ...[...clips].map(([url, still]) => ({ kind: 'video', url, still }))],
     };

@@ -50,11 +50,12 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
 
 final class ItemsViewController: NSViewController, NSMenuItemValidation, NSCollectionViewDelegate {
     private let library: Library
-    private let grid = ItemsGrid()
+    let grid = ItemsGrid()
     private let empty = EmptyView()
     private var source: NSCollectionViewDiffableDataSource<Int, UUID>!
     private var byID: [UUID: Item] = [:]   // the saved ones
-    private var arriving: [UUID: Arrival] = [:]
+    private var arriving: [UUID: Arrival] = [:]   // and what only hovers
+    private var hovering: [Arrival] = []
     private var postWindows: [UUID: PostWindowController] = [:]
 
     init(library: Library) {
@@ -88,9 +89,11 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         scroll.documentView = grid
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        view = DropView(content: scroll, empty: empty) { [unowned self] pasteboard in
-            let saved = library.save(from: pasteboard)
-            if !saved { explainEmptyDrop() }
+        view = DropView(content: scroll, empty: empty, onHover: { [unowned self] in hover($0) }) { [unowned self] pasteboard in
+            let ids = hovering.map(\.item.id)
+            hovering = []
+            let saved = library.save(from: pasteboard, as: ids)
+            if !saved { reload(animated: true); explainEmptyDrop() }
             return saved
         }
     }
@@ -123,18 +126,30 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private func reload(animated: Bool) {
         byID = Dictionary(uniqueKeysWithValues: library.items.map { ($0.id, $0) })
         let before = arriving
-        arriving = Dictionary(uniqueKeysWithValues: library.arriving.map { ($0.item.id, $0) })
+        let coming = hovering + library.arriving
+        arriving = Dictionary(uniqueKeysWithValues: coming.map { ($0.item.id, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([0])
-        snapshot.appendItems((library.items + library.arriving.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
+        snapshot.appendItems((library.items + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
         let moves = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         source.apply(snapshot, animatingDifferences: moves)
         // What has arrived keeps its tile.
-        for id in before.keys where arriving[id] == nil {
+        for id in before.keys where byID[id] != nil || arriving[id] != nil {
             if let path = source.indexPath(for: id), let tile = grid.item(at: path) as? ItemTile { fill(tile, id) }
         }
         empty.isHidden = snapshot.numberOfItems > 0
         view.window?.subtitle = library.saving == 0 ? "" : library.saving == 1 ? "Saving…" : "Saving \(library.saving) items…"
+    }
+
+    /// Shows what hovers over the window in the place where it would land: first.
+    func hover(_ pasteboard: NSPasteboard?) {
+        let now = pasteboard.map { DropReader($0).arrivals } ?? []
+        guard !now.isEmpty || !hovering.isEmpty else { return }
+        hovering = now
+        reload(animated: true)
+        if !now.isEmpty, let top = grid.enclosingScrollView {
+            grid.scroll(CGPoint(x: 0, y: -top.contentInsets.top))
+        }
     }
 
     private func fill(_ tile: ItemTile, _ id: UUID) {
@@ -248,11 +263,13 @@ final class DropView: NSView {
     private let empty: NSView
     private let highlight = DropHighlight()
     private let onDrop: (NSPasteboard) -> Bool
+    private let onHover: (NSPasteboard?) -> Void   // nil: no longer
 
-    init(content: NSView, empty: NSView, onDrop: @escaping (NSPasteboard) -> Bool) {
+    init(content: NSView, empty: NSView, onHover: @escaping (NSPasteboard?) -> Void, onDrop: @escaping (NSPasteboard) -> Bool) {
         self.content = content
         self.empty = empty
         self.onDrop = onDrop
+        self.onHover = onHover
         super.init(frame: .zero)
         [content, empty, highlight].forEach(addSubview)
         highlight.isHidden = true
@@ -269,13 +286,13 @@ final class DropView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = operation(for: sender)
-        highlight.show(operation.isEmpty ? [] : DropReader(sender.draggingPasteboard).arrivals)
         highlight.isHidden = operation.isEmpty
+        if !operation.isEmpty { onHover(sender.draggingPasteboard) }
         return operation
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { operation(for: sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { highlight.isHidden = true }
-    override func draggingEnded(_ sender: NSDraggingInfo) { highlight.isHidden = true }
+    override func draggingExited(_ sender: NSDraggingInfo?) { highlight.isHidden = true; onHover(nil) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { highlight.isHidden = true; onHover(nil) }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { onDrop(sender.draggingPasteboard) }
 
     /// Never a move: the other app would delete its original. Nothing from this app: it is already saved.
@@ -285,38 +302,7 @@ final class DropView: NSView {
     }
 }
 
-/// An outline, and in it what would be saved.
 final class DropHighlight: NSView {
-    private var tiles: [ItemTile] = []
-    private let more = NSTextField(labelWithString: "")
-    override var isFlipped: Bool { true }
-
-    func show(_ arrivals: [Arrival]) {
-        subviews.forEach { $0.removeFromSuperview() }
-        tiles = arrivals.prefix(3).map { arrival in
-            let tile = ItemTile()
-            tile.show(arrival)
-            addSubview(tile.view)
-            return tile
-        }
-        more.stringValue = arrivals.count > 3 ? "and \(arrivals.count - 3) more" : ""
-        more.textColor = .secondaryLabelColor
-        more.alignment = .center
-        addSubview(more)
-        needsLayout = true
-        needsDisplay = true
-    }
-
-    override func layout() {
-        super.layout()
-        guard !tiles.isEmpty else { return }
-        let gap: CGFloat = 18, count = CGFloat(tiles.count)
-        let width = min(tiles.count == 1 ? 300 : 200, (bounds.width - 40 - gap * (count - 1)) / count).rounded(.down)
-        let height = ItemTile.height(for: width), left = (bounds.width - width * count - gap * (count - 1)) / 2, top = max(8, (bounds.height - height) / 2)
-        for (n, tile) in tiles.enumerated() { tile.view.frame = CGRect(x: left + (width + gap) * CGFloat(n), y: top, width: width, height: height).integral }
-        more.frame = CGRect(x: 0, y: top + height + 8, width: bounds.width, height: 18)
-    }
-
     override var wantsUpdateLayer: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func updateLayer() {
@@ -324,7 +310,7 @@ final class DropHighlight: NSView {
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 3
         layer?.borderColor = NSColor.controlAccentColor.cgColor
-        layer?.backgroundColor = (tiles.isEmpty ? NSColor.controlAccentColor.withAlphaComponent(0.08) : NSColor.windowBackgroundColor.withAlphaComponent(0.88)).cgColor
+        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.05).cgColor
     }
 }
 

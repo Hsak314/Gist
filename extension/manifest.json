@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gist",
-  "version": "1.3",
+  "version": "1.4",
   "description": "Drag an X or Reddit post into Gist, and the post itself comes along, not only its link.",
   "content_scripts": [
     {

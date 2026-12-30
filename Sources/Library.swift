@@ -77,13 +77,13 @@ final class Library {
 
     // MARK: Saving
 
-    /// Saves everything on the pasteboard. False if there was nothing readable on it.
+    /// Saves everything on the pasteboard. False if there was nothing readable on it. `ids`: those its previews had, to keep their tiles.
     @discardableResult
-    func save(from pasteboard: NSPasteboard) -> Bool {
+    func save(from pasteboard: NSPasteboard, as ids: [UUID] = []) -> Bool {
         let drop = DropReader(pasteboard)
         guard !drop.ready.isEmpty || !drop.promises.isEmpty else { return false }
-        for dropped in drop.ready {
-            let stamp = nextStamp(), id = UUID(), progress = Progress(totalUnitCount: -1)   // how long only posts can tell
+        for (index, dropped) in drop.ready.enumerated() {
+            let stamp = nextStamp(), id = ids.indices.contains(index) ? ids[index] : UUID(), progress = Progress(totalUnitCount: -1)   // how long only posts can tell
             var arrival = dropped.arrival(id, stamp)
             arrival.progress = progress
             arriving.append(arrival)
