@@ -351,11 +351,11 @@ final class Test {
         let before = pid().map { windows(of: $0).count } ?? 0
         click(tile(4), times: 2)
         check(until { (pid().map { windows(of: $0).count } ?? 0) > before }, "double-click a color: the Colors panel opens")
-        func saved() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: items.path))?.filter { FileManager.default.fileExists(atPath: items.appending(path: $0 + "/item.json").path) } ?? []) }
-        let all = saved()
+        func savedFolders() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: items.path))?.filter { FileManager.default.fileExists(atPath: items.appending(path: $0 + "/item.json").path) } ?? []) }
+        let all = savedFolders()
         click(tile(4)); click(tile(2), .maskShift); shot("range", bin)
         press(51, .maskCommand)   // ⌘⌫
-        check(until { saved().count == all.count - 3 }, "⇧-click, then ⌘⌫: the three from one to the other are deleted (\(all.count), then \(saved().count))")
+        check(until { savedFolders().count == all.count - 3 }, "⇧-click, then ⌘⌫: the three from one to the other are deleted (\(all.count), then \(savedFolders().count))")
         click(tile(1), times: 2)
         check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")
