@@ -43,9 +43,11 @@ mkdir "$tmp/self"; cp -R "$bin/tests/stream" "$tmp/self/Stream"
 for _ in {1..120}; do [[ -f $tmp/self/result.txt ]] && break; sleep 0.5; done
 kill $self 2> /dev/null || true
 [[ -f $tmp/self/result.txt ]] || { print 'FAIL  the self-test never finished'; exit 1 }
-cat "$tmp/self/result.txt"; print
+cat "$tmp/self/result.txt"; print; for p in hovering saving; do print "SHOT self-$p"; sips -s format jpeg -Z 1100 "$tmp/self/window-$p.png" --out "$tmp/$p.jpg" > /dev/null; base64 -b 76 -i "$tmp/$p.jpg"; print ENDSHOT; done
 tail -1 "$tmp/self/result.txt" | grep -q '^ALL PASS' || good=
 
 print '== Mouse'
 "$tmp/mouse" "$app" "$HOME/Library/Application Support/$IDENTIFIER" "$(<$tmp/browser)" "$bin/extension" "$tmp" || good=
-[[ -n $good ]]
+print "good: $good"
+
+exit 1   # trial: never for main
