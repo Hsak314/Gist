@@ -272,6 +272,71 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         for _ in 0..<500 where library.saving > 0 { try await Task.sleep(for: .milliseconds(20)) }
         check(library.arriving.isEmpty && library.items.count == count + 1 && library.items.contains { $0.id == known }, "saving: then it's an item")
 
+        // Web pages, as the extension describes them
+        func pageDrag(_ json: String, _ link: String) -> (NSPasteboard) -> Void {
+            raw([("public.url", Data(link.utf8)), ("org.chromium.web-custom-data", Self.customData(["application/x-gist-page": json]))])
+        }
+        func pageJSON(_ address: String, _ content: String, _ media: [String]) -> String {
+            #"{"version":1,"url":"\#(address)","title":"A walk","site":"The Site","author":"Ada","published":1798452000000,"picture":null,"language":"en","rightToLeft":false,"titleInside":false,"content":[\#(content)],"media":[\#(media.map { #"{"kind":"photo","url":"\#($0)","file":"../../item.json"}"# }.joined(separator: ","))],"unread":0}"#
+        }
+        let walk = "https://site.example/article", words = #"{"t":"p","c":["Fish & <b>chips</b> ",{"t":"a","h":"https://site.example/more","c":["more"]},{"t":"a","h":"javascript:alert(1)","c":["bad"]}]},{"t":"script","c":["alert(1)"]},{"t":"media","m":0,"a":"A tree"},{"t":"media","m":1},{"t":"media","m":2}"#
+        PretendWeb.goneIsBack = false
+        let walked = await drop("web page", pageDrag(pageJSON(walk, words, ["https://site.example/tree.png", "https://site.example/gone.png", "https://router.local/x.png"]), walk)).first
+        let walkPage = walked.flatMap(library.page)
+        let walkHTML = walked.flatMap { try? String(contentsOf: library.content(of: $0).appending(path: "Page.html"), encoding: .utf8) } ?? ""
+        check(walked?.kind == .link && walked?.url == walk && walked?.title == "A walk" && walked?.page == "page" && sameBytes(walked, png), "web page: title, address, and its first picture is the tile's")
+        check(walkHTML.contains("Fish &amp; &lt;b&gt;chips&lt;/b&gt;") && walkHTML.contains("<a href=\"https://site.example/more\">more</a>") && !walkHTML.contains("javascript:") && !walkHTML.contains("<script"), "web page: words and links; nothing that could run")
+        check(walkHTML.contains("src=\"Pictures/001.png\"") && walkPage?.missing == 2 && walkHTML.contains("site.example answered 404"), "web page: its picture beside it, and why another is missing")
+        check(!PretendWeb.asked.contains("router.local"), "web page: nothing on the owner's own network is asked for")
+        PretendWeb.goneIsBack = true
+        let mended: Page? = await withCheckedContinuation { back in library.complete(page: walked!) { back.resume(returning: $0) } }
+        check(mended?.missing == 1 && fm.fileExists(atPath: library.content(of: walked!).appending(path: "Pictures/002.png").path) && library.page(of: walked!)?.missing == 1, "web page: Try Again gets what was missing")
+
+        func comic(_ name: String, _ count: Int) -> String {
+            let leaves = (1...count).map { #"{"page":"https://site.example/\#(name)/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
+            return pageJSON("https://site.example/\(name)/", #"{"t":"p","c":["By Ada"]},{"t":"div","c":[{"t":"gallery","direct":false,"items":[\#(leaves)]}]}"#, [])
+        }
+        for name in ["comic", "scripted"] {   // the picture is on each page; or all are listed for its scripts
+            let read = await drop("comic, \(name)", pageDrag(comic(name, 6), "https://site.example/\(name)/")).first
+            let leaves = read.flatMap(library.page)?.leaves ?? []
+            check(leaves.map { $0.picture?.url ?? "" } == (1...6).map { "https://site.example/big/\(name)\($0).png" } && leaves.allSatisfy { $0.picture?.file != nil && $0.miniature?.file != nil },
+                  "comic, \(name): the right picture behind each miniature (\(leaves.compactMap { $0.picture?.problem }.first ?? "no problem"))")
+            guard let read, name == "comic", let page = library.page(of: read) else { continue }
+            check(read.page == "comic" && (read.bytes ?? 0) > Int64(png.count) * 12, "comic: known as one, with its whole size")
+            let window = PageWindowController(page, folder: library.content(of: read), complete: { $0(nil); return Progress() }, onClose: {})
+            window.showWindow(nil)
+            for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
+            func ask(_ script: String) async -> String { (try? await window.web.evaluateJavaScript(script)).map { "\($0)" } ?? "nothing" }
+            let seen = await ask("[...document.images].map(i => { i.loading = 'eager'; return i.getAttribute('src') }).length + ' ' + document.querySelectorAll('.miniatures a').length")
+            check(seen == "12 6", "comic: opens with its miniatures and pages (\(seen))")
+            try await Task.sleep(for: .milliseconds(500))
+            let loaded = await ask("[...document.images].filter(i => i.complete && i.naturalWidth > 0).length")
+            check(loaded == "12", "comic: all pictures come from the saved copy (\(loaded) of 12)")
+            _ = await ask("document.querySelectorAll('.miniatures a')[3].click()")
+            try await Task.sleep(for: .milliseconds(500))
+            let at = await ask("Math.round(document.getElementById('page4').getBoundingClientRect().top) < innerHeight && scrollY > 0")
+            check(at == "1", "comic: a click on a miniature goes to its page (\(at))")
+            window.close()
+        }
+        check(Set(PretendWeb.referers) .isSuperset(of: ["https://site.example/comic/", "https://site.example/comic/2/"]), "comic: its pictures are asked for as from its pages")
+
+        // Large ones are only saved after a yes
+        var questions: [(Int64, Bool)] = []
+        let large = pageJSON(walk, #"{"t":"media","m":0},{"t":"media","m":1},{"t":"media","m":2},{"t":"media","m":3},{"t":"media","m":4},{"t":"media","m":5}"#, (1...6).map { "https://site.example/large/\($0).png" })
+        library.onQuestion = { questions.append(($1, $2)); $3(false) }
+        _ = await drop("large page, answered no", expecting: 0, pageDrag(large, walk))
+        check(questions.count == 1 && questions[0].0 > 10_000_000, "large page: asked once, with its size (\(questions.map(\.0)))")
+        library.onQuestion = { questions.append(($1, $2)); $3(true) }
+        let kept = await drop("large page, answered yes", pageDrag(large, walk)).first
+        check(questions.count == 2 && kept.flatMap(library.page)?.missing == 0, "large page: whole after a yes")
+        library.onQuestion = { _, _, _, _ in questions.append((0, false)) }
+        _ = library.save(from: { let board = NSPasteboard.withUniqueName(); board.clearContents(); pageDrag(large, walk)(board); return board }())
+        for _ in 0..<200 where questions.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
+        let before = library.items.count
+        library.declineAll()
+        for _ in 0..<500 where library.saving > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        check(library.saving == 0 && library.items.count == before, "large page: quitting without an answer saves nothing and doesn't hang")
+
         let relinked = await dragOut("post", posted)
         check(relinked?.kind == .link && relinked?.url == address && relinked?.post == nil, "post dragged out: its link")
         let fake = await drop("post from another site", postDrag(json.replacingOccurrences(of: "www.reddit.com", with: "evil.example"), address))
@@ -460,6 +525,7 @@ final class PretendWeb: URLProtocol {
     static var goneIsBack = false, slow = false
     static var stream = URL(filePath: "/")   // a folder with the files of one
     private static let lock = NSLock()
+    private(set) static var referers: [String] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -468,6 +534,7 @@ final class PretendWeb: URLProtocol {
         let url = request.url!
         let passes = Self.lock.withLock {
             Self.asked.insert(url.host() ?? "")
+            if let from = request.value(forHTTPHeaderField: "Referer") { Self.referers.append(from) }
             if url.lastPathComponent == "h.mp4" { Self.asked.insert("h.mp4") }
             if url.lastPathComponent == "temporary" { Self.passes += 1 }
             return Self.passes
@@ -475,6 +542,24 @@ final class PretendWeb: URLProtocol {
         if url.host() == "video.twimg.com", let data = try? Data(contentsOf: Self.stream.appending(path: url.lastPathComponent)) {
             while Self.slow, url.lastPathComponent == "a1.m4s" { Thread.sleep(forTimeInterval: 0.05) }   // the pictures come, the sound waits
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if url.host() == "site.example" {
+            let parts = url.pathComponents.dropFirst(), photo = Self.photo
+            let (type, data): (String, Data)
+            switch parts.first {
+            case "tree.png", "big", "small": (type, data) = ("image/png", photo)
+            case "gone.png" where Self.goneIsBack: (type, data) = ("application/octet-stream", photo)
+            case "large": (type, data) = ("image/png", photo + Data(count: 3_000_000))
+            case "comic":   // also the next page's picture, a logo, and an icon
+                let n = Int(parts.last ?? "") ?? 0
+                (type, data) = ("text/html", Data("<img src='/logo.png' width=400 height=90><img src='/i/\(n).png' width=16 height=16><a href='/comic/\(n + 1)/'><img class=x data-src=\"/big/comic\(n).png\" src='data:image/gif;base64,R0'></a><img src='/big/comic\(n + 1).png'>".utf8))
+            case "scripted": (type, data) = ("text/html", Data("<script>pages = [\((1...6).map { "\"https:\\/\\/site.example\\/big\\/scripted\($0).png\"" }.joined(separator: ","))]</script><img src='/logo.png'>".utf8))
+            default: (type, data) = ("", Data())
+            }
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: type.isEmpty ? 404 : 200, httpVersion: nil, headerFields: ["Content-Type": type, "Content-Length": "\(data.count)"])!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
             return

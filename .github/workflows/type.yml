@@ -3,11 +3,16 @@ on: push
 permissions: { contents: read }
 jobs:
   type:
-    strategy: { fail-fast: false, matrix: { on: [macos-26, macos-latest] } }
+    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-26] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
       - run: |
-          ls /Applications | grep -i xcode; x=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); export DEVELOPER_DIR=$x/Contents/Developer; xcrun swiftc --version; v=$(xcrun --show-sdk-version)
-          xcrun swiftc -typecheck -parse-as-library -swift-version 5 -module-name Gist -target arm64-apple-macos${v%%.*}.0 $(find Sources -name '*.swift') 2>&1 | grep -A4 'error:' | head -120; echo TYPECHECK DONE
+          export DEVELOPER_DIR=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)/Contents/Developer; v=$(xcrun --show-sdk-version); echo START
+          mkdir -p Gist.app/Contents/MacOS; cp Info.plist Gist.app/Contents/; plutil -replace CFBundleExecutable -string Gist Gist.app/Contents/Info.plist; plutil -replace CFBundleIdentifier -string local.gist.mac Gist.app/Contents/Info.plist
+          xcrun swiftc -parse-as-library -swift-version 5 -module-name Gist -Onone -target arm64-apple-macos${v%%.*}.0 -o Gist.app/Contents/MacOS/Gist $(find Sources -name '*.swift') > out.txt 2>&1; grep -A4 'error:' out.txt | head -120
+          codesign -s - --force Gist.app; mkdir self; cp -R tests/stream self/Stream
+          Gist.app/Contents/MacOS/Gist --selftest $PWD/self > log.txt 2>&1 & for i in $(seq 180); do [ -f self/result.txt ] && break; sleep 0.5; done
+          cat self/result.txt || tail -20 log.txt
+          for n in hovering light dark; do f=self/window-$n.png; [ -f $f ] || continue; echo "SHOT $n"; sips -Z 1000 -s format jpeg $f --out $n.jpg > /dev/null; base64 -i $n.jpg; echo ENDSHOT; done; ls self; echo TYPECHECK DONE

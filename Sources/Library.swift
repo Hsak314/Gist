@@ -223,7 +223,7 @@ final class Library {
         case .success(let item):
             changes += 1
             guard !items.contains(where: { $0.id == item.id }) else { break }   // the folder's watch was faster
-            folders[item.id] = LibraryFolder.Found(item: item, folder: folder(of: item))
+            folders[item.id] = LibraryFolder.Found(item: item, folder: folder(of: item), changed: nil)
             items.insert(item, at: items.firstIndex { $0.created < item.created } ?? items.endIndex)
         case .failure(is Allowance.Declined): break
         case .failure(let error): failures.append((name, error))
