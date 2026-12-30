@@ -44,13 +44,15 @@
     weights.set(element, sum);
     return sum;
   };
-  let whole = 1, turned = new Set();   // turned: hidden pages of a reader, and everything in them
+  let whole = 1, turned = new Set(), beside = new Map();   // turned: hidden pages of a reader, and everything in them
   const shows = e => {
     if (e.checkVisibility?.({ visibilityProperty: true }) ?? true) return true;
     if (turned.has(e.parentElement)) { turned.add(e); return true; }
     if (e.localName === 'slot' || getComputedStyle(e).display === 'contents') return true;
     // A reader that shows one page at a time keeps the others hidden beside it.
-    const pages = e.parentElement ? [...e.parentElement.children].filter(o => (o.localName === 'img' ? o : o.querySelector('img')) && !tidy(o.textContent)) : [];
+    if (!e.parentElement || !(e.localName === 'img' || e.querySelector('img'))) return false;
+    if (!beside.has(e.parentElement)) beside.set(e.parentElement, [...e.parentElement.children].filter(o => (o.localName === 'img' ? o : o.querySelector('img')) && !tidy(o.textContent)));
+    const pages = beside.get(e.parentElement);
     if (pages.length < 3 || !pages.includes(e) || ![...e.parentElement.querySelectorAll('img')].some(i => i.checkVisibility() && isLarge(i))) return false;
     turned.add(e);
     return true;
@@ -77,7 +79,7 @@
   };
 
   const rootOf = () => {
-    weights.clear(); turned = new Set();
+    weights.clear(); turned = new Set(); beside = new Map();
     whole = Math.max(1, weigh(document.body));
     const chapter = strip();
     if (chapter) return chapter;
@@ -100,13 +102,15 @@
   const miniature = a => {
     const img = a.querySelector('img');
     if (img) return address(img);
-    const behind = [a, ...a.querySelectorAll('*')].map(e => getComputedStyle(e).backgroundImage.match(/^url\("(.+?)"\)/)?.[1]).find(Boolean);
+    if (tidy(a.textContent).length > 6) return null;
+    const behind = [a, ...[...a.querySelectorAll('*')].slice(0, 4)].map(e => getComputedStyle(e).backgroundImage.match(/^url\("(.+?)"\)/)?.[1]).find(Boolean);
     return behind ? web(behind) : null;
   };
   const miniatures = () => {
     const links = [...document.querySelectorAll('a[href]')].filter(a => web(a.getAttribute('href')) && !a.closest('nav, header, footer, aside') && miniature(a));
     const direct = links.filter(a => isPicture(a.href));
-    if (new Set(direct.map(a => a.href)).size >= 3) return { links: direct, direct: true };
+    const others = [...document.querySelectorAll('img')].filter(i => isLarge(i) && !direct.some(a => a.contains(i))).length;
+    if (new Set(direct.map(a => a.href)).size >= Math.max(3, others)) return { links: direct, direct: true };
     const groups = new Map();
     for (const a of links) {
       const url = new URL(a.href), path = url.pathname + url.search, last = [...path.matchAll(/\d+/g)].at(-1);
@@ -142,7 +146,7 @@
       const m = add('photo', full ?? url, { still: full ? url : null, width: Math.round(w) || null, height: Math.round(h) || null });
       return m === null ? [] : [{ t: 'media', m, ...(tidy(img.alt) ? { a: tidy(img.alt).slice(0, 500) } : {}) }];
     };
-    const film = e => {
+    const clip = e => {
       const kind = e.localName === 'audio' ? 'audio' : 'video';
       let url = [e.currentSrc, e.getAttribute('src'), ...[...e.querySelectorAll('source')].map(s => s.getAttribute('src'))].filter(Boolean).map(web).find(Boolean);
       if (!url && document.querySelectorAll('video').length === 1) {   // the player puts it together itself; the browser lists what it asked for
@@ -178,7 +182,7 @@
       const name = node.localName;
       if (inside.has(node)) return gallery();
       if (name === 'img') return shows(node) ? picture(node) : [];
-      if (name === 'video' || name === 'audio') return shows(node) || name === 'audio' && node.controls ? film(node) : [];
+      if (name === 'video' || name === 'audio') return shows(node) || name === 'audio' && node.controls ? clip(node) : [];
       if (name === 'iframe') {
         const url = web(node.src);
         return url && PLAYERS.test(new URL(url).hostname) ? [{ t: 'p', c: [{ t: 'a', h: url.replace(/youtube(-nocookie)?\.com\/embed\/([\w-]+).*/, 'youtube.com/watch?v=$2'), c: [tidy(node.title) || 'Watch the video on the site'] }] }] : [];
@@ -205,12 +209,14 @@
     };
     // YouTube's films can't be had, and around them are only other films.
     const isFilm = /(^|\.)youtube\.com$/.test(location.hostname) && /^\/(watch|shorts)/.test(location.pathname);
-    const content = isFilm ? [{ t: 'media', m: add('photo', web(meta('og:image'))) }, { t: 'p', c: [meta('og:description', 'description') ?? ''] },
+    const film = isFilm && (new URLSearchParams(location.search).get('v') ?? location.pathname.split('/')[2]);
+    const content = film ? [{ t: 'media', m: add('photo', `https://i.ytimg.com/vi/${film}/maxresdefault.jpg`, { still: `https://i.ytimg.com/vi/${film}/hqdefault.jpg` }) },
+      { t: 'pre', c: [document.querySelector('ytd-watch-metadata #description-inline-expander, #description ytd-text-inline-expander')?.innerText.trim() ?? ''] },
       { t: 'p', c: [{ t: 'a', h: location.href, c: ['Watch the video on YouTube'] }] }] : list([root], 0, false);
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
-    const title = (headings.length === 1 ? tidy(headings[0].textContent) : null) ?? meta('og:title', 'twitter:title') ?? (tidy(document.title) || location.hostname);
+    const title = (headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname);
     const published = meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
     return { version: 1, url: location.href, title: title.slice(0, 300), site: (meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
              author: (meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,

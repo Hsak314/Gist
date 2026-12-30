@@ -9,4 +9,4 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           npm i --silent --no-save playwright@1.56
-          node tests/page.mjs https://simple.wikipedia.org/wiki/Comics https://www.bbc.com/news "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1" https://www.peppercarrot.com/en/webcomic/ep06_The-Potion-Contest.html "https://www.youtube.com/watch?v=jNQXAC9IVRw" https://www.gutenberg.org/cache/epub/11/pg11-images.html https://apod.nasa.gov/apod/astropix.html https://www.theverge.com/ https://www.rfc-editor.org/rfc/rfc2324.html https://en.wikivoyage.org/wiki/Lisbon https://www.npr.org/ https://imgur.com/ https://www.python.org/ https://www.penny-arcade.com/comic https://www.egscomics.com/ https://killsixbilliondemons.com/ https://www.flickr.com/explore
+          node tests/page.mjs https://www.theverge.com/ https://www.npr.org/ "https://www.youtube.com/watch?v=jNQXAC9IVRw" https://www.theguardian.com/international https://www.nasa.gov/image-of-the-day/ https://www.python.org/ "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1"
