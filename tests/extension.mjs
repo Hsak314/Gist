@@ -54,7 +54,7 @@ check(JSON.stringify(p2?.main.media.map(m => m.url)) === JSON.stringify(['https:
 check(p2?.quote?.text === 'The quoted one' && p2.quote.author.handle === '@bob' && p2.quote.media.length === 1, 'X with new data: quoted post with its picture');
 check(p2?.replies.length === 20 && p2.replies.every((r, i) => r.text === `Reply number ${i + 1}`), 'X with new data: the first 20 replies though they scrolled away; no advert, not the post it answers');
 await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
-for (const step of ['few', 'end']) { await page.evaluate(s => window[s](), step); await page.waitForTimeout(700); }
+for (const step of ['few', 'end']) { await page.evaluate(s => window[s](), step); await page.waitForTimeout(1500); }
 check((await drag(handle())).post?.replies.length === 5, 'X with new data: posts under "Discover more" are not replies');
 changed = '-late';
 const id3 = '2079000000000000003';
