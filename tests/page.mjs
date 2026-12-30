@@ -43,11 +43,11 @@ const around = (title, body) => `<!doctype html><html lang=en><meta charset=utf-
 const words = 'Many words follow here, and they say something about it. '.repeat(12);
 const sites = {
   '/article': around('A walk', `<div class=page><main><article><h1>A walk</h1><p>First <b>bold</b> words, <a href="/other">another page</a>.</p><p>${words}</p>
-    <div class="ad-slot">Buy this!</div><figure><img src="/i/800x500/small.jpg" srcset="/i/800x500/small.jpg 400w, /i/1600x1000/large.jpg 1600w" alt="A tree"><figcaption>The tree</figcaption></figure>
+    <div class="ad-slot">Buy this!</div><figure><img src="/i/800x500/small.jpg" srcset="/i/800x500/small.jpg 400w,/i/1600x1000/large.jpg 1600w" alt="A tree"><figcaption>The tree</figcaption></figure>
     <p style="display:none">Hidden words</p><ul><li>One</li><li>Two</li></ul><pre>a
   b</pre><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/i/900x600/late.jpg" width=900 height=600><video src="/film.mp4" poster="/i/400x300/still.jpg"></video>
-    <iframe src="https://www.youtube.com/embed/abc123?x=1" title="A film"></iframe><img src="/i/20x20/icon.png"><script>1</script></article></main><aside>Most read</aside><div class="related-posts"><p>Read this too</p></div></div>`),
-  '/comic/chapter-3': around('Comic, chapter 3', `<div class=reader>${[1, 2, 3, 4, 5, 6].map(n => (n < 3 ? `<img src="/i/800x1200/p${n}.jpg">` : `<img class=lazy src="/i/1x1/blank.gif" data-src="/i/800x1200/p${n}.jpg">`)).join('')}</div><div><a href="/comic/chapter-2">Previous</a><a href="/comic/chapter-4">Next</a></div>`),
+    <iframe src="https://www.youtube.com/embed/abc123?x=1" title="A film"></iframe><img src="/i/20x20/icon.png"><script>1</script></article></main><aside>Most read</aside><section><h2>You may also like</h2><p>Read this as well</p></section><div class="related-posts"><p>Read this too</p></div></div>`),
+  '/comic/chapter-3': around('Comic, chapter 3', `<div class=reader>${[1, 2, 3, 4, 5, 6].map(n => (n < 3 ? `<img src="/i/800x1200/p${n}.jpg">` : `<img class=lazy src="/i/1x1/blank.gif" data-src="/i/800x1200/p${n}.jpg">`)).join('')}</div><div class=others>${Array.from({ length: 20 }, (_, n) => `<a href="/work-${n}x"><img src="/i/500x500/other${n}.jpg"><span>Another comic</span></a>`).join('')}</div><div><a href="/comic/chapter-2">Previous</a><a href="/comic/chapter-4">Next</a></div>`),
   '/g/55/': around('Gallery', `<div id=info><h1>The whole comic</h1><p>By Ada</p></div><div class=thumbs>${Array.from({ length: 12 }, (_, i) => `<div class=thumb><a href="/g/55/${i + 1}/"><img data-src="/i/200x300/${i + 1}t.jpg" src="/i/200x300/x.jpg" width=200 height=300></a></div>`).join('')}</div>
     <div class="related">${[7, 8, 9, 10, 11].map(n => `<a href="/g/${n}/"><img src="/i/200x300/c${n}.jpg"></a>`).join('')}</div>`),
   '/photos': around('Photos', `<main><h1>Photos</h1><div>${[1, 2, 3, 4].map(n => `<a href="/i/3000x2000/big${n}.jpg"><img src="/i/300x200/${n}.jpg"></a>`).join('')}</div></main>`),
@@ -69,13 +69,13 @@ const names = p => p.media.map(m => m.url.split('/').pop());
 let got = await take('/article'), p = got.page;
 check(got['text/uri-list'] === `${at}/article`, 'article: the link is still there');
 check(p?.title === 'A walk' && p.site === 'The Site' && p.titleInside, 'article: title and site');
-check(text(p).startsWith('A walk First bold words, another page. Many') && !/Home|cookies|Buy|Most read|Read this|Hidden|©/.test(text(p)), 'article: its words, without menus, adverts, hidden parts and what else to read');
+check(text(p).startsWith('A walk First bold words, another page. Many') && !/Home|cookies|Buy|Most read|Read this|also like|Hidden|©/.test(text(p)), 'article: its words, without menus, adverts, hidden parts and what else to read');
 check(JSON.stringify(names(p)) === '["large.jpg","late.jpg","film.mp4"]', `article: the largest version of a picture, one not loaded yet, the video; no icon (${names(p)})`);
 check(kinds(p, 'a').map(a => a.h).join(' ') === `${at}/other https://www.youtube.com/watch?v=abc123`, 'article: links stay links, a YouTube video becomes one');
 check(kinds(p, 'li').length === 2 && kinds(p, 'strong').length === 1 && kinds(p, 'pre')[0].c[0] === 'a\n  b' && kinds(p, 'figcaption').length === 1, 'article: lists, bold words, code, captions');
 
 p = (await take('/comic/chapter-3')).page;
-check(names(p).join() === 'p1.jpg,p2.jpg,p3.jpg,p4.jpg,p5.jpg,p6.jpg' && !p.unread, `chapter: all its pages in order, also those not loaded yet (${names(p)})`);
+check(names(p).join() === 'p1.jpg,p2.jpg,p3.jpg,p4.jpg,p5.jpg,p6.jpg' && !p.unread, `chapter: all its pages in order, also those not loaded yet, and no other comics (${names(p)})`);
 p = (await take('/g/55/')).page;
 let g = kinds(p, 'gallery');
 check(g.length === 1 && g[0].items.length === 12 && !g[0].direct && g[0].items[11].page === `${at}/g/55/12/` && g[0].items[11].small === `${at}/i/200x300/12t.jpg`, 'miniatures: each with its page, none of other comics');

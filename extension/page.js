@@ -16,7 +16,7 @@
   const address = img => {
     const sets = [img, ...(img.parentElement?.localName === 'picture' ? img.parentElement.querySelectorAll('source') : [])]
       .flatMap(e => ['srcset', 'data-srcset', 'data-lazy-srcset'].map(n => e.getAttribute(n))).filter(Boolean);
-    const sizes = sets.flatMap(set => [...set.matchAll(/(\S*[^,\s])\s+(\d+(?:\.\d+)?)([wx])/g)].map(([, url, n, unit]) => ({ url: web(url), size: unit === 'x' ? n * 1000 : Number(n) }))).filter(s => s.url);
+    const sizes = sets.flatMap(set => [...set.matchAll(/([^\s,]\S*[^\s,])\s+(\d+(?:\.\d+)?)([wx])/g)].map(([, url, n, unit]) => ({ url: web(url), size: unit === 'x' ? n * 1000 : Number(n) }))).filter(s => s.url);
     const largest = sizes.sort((a, b) => b.size - a.size)[0]?.url;
     const lazy = ['data-src', 'data-original', 'data-lazy-src', 'data-url', 'data-full', 'data-image', 'data-lazy', 'data-original-src'].map(n => img.getAttribute(n)).filter(v => v && /[/.]/.test(v)).map(v => web(v.trim())).find(Boolean);
     const now = web(img.currentSrc || img.getAttribute('src') || '');
@@ -33,6 +33,7 @@
   const NEVER = new Set(['script', 'style', 'template', 'svg', 'canvas', 'button', 'input', 'select', 'textarea', 'form', 'dialog', 'object', 'embed', 'link', 'meta', 'nav', 'menu']);
   const ASIDE = 'header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], [role="dialog"], [role="alertdialog"], [role="search"], [aria-modal="true"]';
   const JUNK = /(^|[-_\s])(ads?|adverts?|advertisements?|adsense|adslot|sponsored|promo|cookies?|consent|gdpr|newsletter|subscribe|paywall|share|sharing|social|related|recommended|recommendations?|recirculation|sidebar|popup|modal|overlay|breadcrumbs?|navbar|navigation|toolbar|menu|outbrain|taboola|disqus)($|[-_\s])/i;
+  const ELSEWHERE = /^(you (may|might) (also )?(like|enjoy)|related|recommended|more (from|like|stories|articles)|most (read|popular|viewed)|read (next|more)|up next|trending|discover more|popular (now|posts)|also on)\b/i;
   const weights = new Map();
   const weigh = element => {   // how much there is to read or see
     let sum = 0;
@@ -57,13 +58,29 @@
   const isAside = e => {   // never what most of the page consists of
     if ((weights.get(e) ?? 0) > whole * 0.4) return false;
     if (e.matches(ASIDE)) return !(e.localName === 'header' && e.closest('article, main')) && !(e.localName === 'footer' && e.closest('blockquote, figure'));
+    const heading = e.querySelector(':scope > h2, :scope > h3, :scope > h4, :scope > :first-child > h2, :scope > :first-child > h3');
+    if (heading && ELSEWHERE.test(tidy(heading.textContent)) && !e.querySelector('h1')) return true;
     return JUNK.test(e.id) || JUNK.test(e.getAttribute('class') ?? '');
   };
   const skips = e => NEVER.has(e.localName) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') || !shows(e) || isAside(e);
 
+  // A chapter: large pictures below each other, that lead nowhere, with hardly a word between them.
+  const strip = () => {
+    const boxes = new Map();
+    for (const img of document.querySelectorAll('img')) {
+      const { w, h } = size(img), parent = img.closest('picture')?.parentElement ?? img.parentElement, link = img.closest('a[href]');
+      if (!parent || !address(img) || !(isLazy(img) && !(w > 1 && h > 1) || w >= 450 && h >= 200) || link && !isPicture(link.href)) continue;
+      for (const box of [parent, parent.parentElement, parent.parentElement?.parentElement]) if (box && box !== document.body && box !== document.documentElement) boxes.set(box, (boxes.get(box) ?? 0) + 1);
+    }
+    const [best, count] = [...boxes].sort((a, b) => b[1] - a[1] || (a[0].contains(b[0]) ? 1 : -1))[0] ?? [];   // of equals the innermost
+    return count >= 4 && tidy(best.innerText).length < 60 * count && best.querySelectorAll('img').length < count * 1.5 ? best : null;
+  };
+
   const rootOf = () => {
     weights.clear(); turned = new Set();
     whole = Math.max(1, weigh(document.body));
+    const chapter = strip();
+    if (chapter) return chapter;
     const main = [...document.querySelectorAll('article, main, [role="main"], [itemprop="articleBody"]')]
       .map(e => [e, weights.get(e) ?? 0]).filter(([, w]) => w >= whole * 0.6).sort((a, b) => a[1] - b[1])[0];
     let root = main?.[0] ?? document.body;
@@ -155,6 +172,7 @@
       return out;
     };
     const describeNode = (node, depth, pre) => {
+      if (node.localName === 'a' && /^(skip|jump) to /i.test(tidy(node.textContent))) return [];
       if (node.nodeType === Node.TEXT_NODE) return node.data ? [pre ? node.data : node.data.replace(/\s+/g, ' ')] : [];
       if (node.nodeType !== Node.ELEMENT_NODE) return [];
       const name = node.localName;
@@ -185,7 +203,10 @@
       if (/^(inline|contents|ruby)/.test(getComputedStyle(node).display)) return c;
       return c.length === 1 && typeof c[0] === 'object' && !['a', 'em', 'strong', 'code'].includes(c[0].t) ? c : [{ t: 'div', c }];
     };
-    const content = list([root], 0, false);
+    // YouTube's films can't be had, and around them are only other films.
+    const isFilm = /(^|\.)youtube\.com$/.test(location.hostname) && /^\/(watch|shorts)/.test(location.pathname);
+    const content = isFilm ? [{ t: 'media', m: add('photo', web(meta('og:image'))) }, { t: 'p', c: [meta('og:description', 'description') ?? ''] },
+      { t: 'p', c: [{ t: 'a', h: location.href, c: ['Watch the video on YouTube'] }] }] : list([root], 0, false);
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
