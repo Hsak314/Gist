@@ -277,6 +277,7 @@ final class Test {
                 pause(1)
                 pictures.append(shot("post-scrolled-\(part)", view))
             }
+            print((try? String(contentsOfFile: "/tmp/gist-scroll.txt", encoding: .utf8)) ?? "no scroll seen")
             check(pictures[0] != nil && pictures[1] != nil && pictures[0] != pictures[1], "its view scrolls on over a video")
         }
         press(13, .maskCommand)   // ⌘W

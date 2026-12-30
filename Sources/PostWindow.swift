@@ -32,6 +32,10 @@ private final class PostWindow: NSWindow {
         if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
             var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
             while let part = view, !(part is AVPlayerView) { view = part.superview }
+            var chain: [String] = [], up = content.hitTest(parent.convert(event.locationInWindow, from: nil))
+            while let part = up { chain.append(String(describing: type(of: part))); up = part.superview }
+            let line = "at \(event.locationInWindow) delta \(event.scrollingDeltaY) scroller \(String(describing: view?.enclosingScrollView.map { type(of: $0) })) chain \(chain.joined(separator: " < "))\n"
+            if let h = FileHandle(forWritingAtPath: "/tmp/gist-scroll.txt") { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() } else { try? line.write(toFile: "/tmp/gist-scroll.txt", atomically: false, encoding: .utf8) }
             if let scroller = view?.enclosingScrollView { return scroller.scrollWheel(with: event) }
         }
         super.sendEvent(event)
