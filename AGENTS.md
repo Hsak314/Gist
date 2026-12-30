@@ -20,27 +20,23 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 ## State
 - 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open (a color opens the Colors panel),
   dragging one or several items into other apps.
-- New: a post dragged from X or Reddit in the browser is saved whole, with its photos and videos (Redgifs too) and up to 20 replies,
-  and opens in its own view. `extension/` puts the post into the drag. Everything else stays a plain link.
-- 2026-12-30: X's site has a new layout without names on its parts; `extension/post.js` reads both. The test page `x-late` copies a layout
-  report from the real site. Not yet confirmed with a real drag. A handle that says "Only the link" couldn't read the post.
-- The extension is tested on made-up pages only: the real ones need someone who is signed in. When a site changes its pages, posts
-  arrive as plain links again; then fix `extension/post.js`.
+- A post dragged from X or Reddit in the browser is saved whole, with its photos and videos (Redgifs too) and up to 20 replies,
+  and opens in its own view, where names, dates, subreddits, quoted posts and links open the site. `extension/` puts the post into the
+  drag. Everything else stays a plain link. Confirmed on real pages: X's text, numbers and replies; a Redgifs video.
+- New, only tested on made-up data: X's videos, which its new site offers only as a stream (`Stream.swift` joins the pieces); the post a
+  Reddit post passes on.
+- What hovers over the window is shown before it's dropped, and what is being saved has its tile at once, a post with its progress
+  (`Arrival.swift`). A file that another app promises shows only its kind's icon while it hovers.
+- The real pages need someone who is signed in. When a site changes them, posts arrive as plain links again, and the handle says "Only
+  the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts).
 - Next: what comes next, and the name.
 
 ## Decisions
+Older ones: `DECISIONS.md`.
+- 2026-12-30: no AirPlay in the video player: its button first searches the network. Picture in picture instead.
+- 2026-12-30: a stream is joined without re-encoding, from its best version, and only from the server its index is on.
 - 2026-12-30: a download is tried three times (Redgifs each time with a new pass, then its smaller file), a post says why something is
   missing, and Try Again fetches only that. A real Redgifs video had failed once on a Mac for a reason nobody could see.
 - 2026-12-30: scrolling over a video scrolls the post. macOS's player keeps it for itself otherwise, and the replies couldn't be reached.
-- 2026-12-29: a tile takes the first press while another app is in front, as in Finder. Before, that press only brought the app
-  forward, and the drag was lost.
-- 2026-12-29: posts come from the browser, through the extension, because X and Reddit answer nobody who isn't signed in (tried: 403).
-  The app never signs in and never loads their pages; it only downloads the media files. Any page can fake such a drag, so
-  `Post.swift` accepts only files from the sites' own servers.
-- 2026-12-29: only posts get a special view. Other sites are plain links until one is asked for.
-- 2026-12-29: public repository of its own, with a fresh history; public repositories get free test Macs.
-- 2026-12-29: tested in the cloud, so the owner doesn't have to and their Mac does as little as possible.
-- 2026-12-29: opening opens the saved copy itself, so edits are kept. Dragging out always copies, so nothing leaves the library.
-  Items dropped back onto the app's own window are ignored, or they would be saved twice.
