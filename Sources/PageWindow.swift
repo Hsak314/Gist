@@ -1,13 +1,14 @@
 import AppKit
 import WebKit
 
-/// A saved page, from its saved copy only: Page.html with scripts switched off. Links open in the browser.
+/// A saved page, from its saved copy only, in one of two looks: PageView, or the site's own. Links open in the browser.
 final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, WKNavigationDelegate {
     private var page: Page
     private let folder: URL
     private let complete: (@escaping (Page?) -> Void) -> Progress
     private let onClose: () -> Void
-    let web: WKWebView
+    /// Gist's own look, while it's shown.
+    private(set) var reader: PageView?
     private var trying: Progress?
     /// Once everything is there to see.
     private(set) var isShown = false
@@ -17,28 +18,20 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         self.folder = folder
         self.complete = complete
         self.onClose = onClose
-        let settings = WKWebViewConfiguration()
-        settings.defaultWebpagePreferences.allowsContentJavaScript = false
-        settings.websiteDataStore = .nonPersistent()
-        settings.userContentController.addUserScript(WKUserScript(source: Self.arrows, injectionTime: .atDocumentEnd, forMainFrameOnly: true))   // ours, not the page's
-        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 820, height: 820), configuration: settings)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
+        let window = PostWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                backing: .buffered, defer: false)
         window.title = page.title
         window.subtitle = page.site
         window.isReleasedWhenClosed = false
         window.contentMinSize = CGSize(width: 380, height: 300)
-        window.contentView = web
         window.center()
         super.init(window: window)
         window.delegate = self
-        web.navigationDelegate = self
         let toolbar = NSToolbar(identifier: "Page")
         toolbar.displayMode = .iconOnly
         toolbar.delegate = self
         window.toolbar = toolbar
         window.toolbarStyle = .unified
-        window.initialFirstResponder = web
         show(original: UserDefaults.standard.bool(forKey: Self.choice))
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -47,11 +40,21 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private static let choice = "Original Look"
     private var hasOriginal: Bool { page.originalWidth != nil }
     private(set) var isOriginal = false
-    private var file: URL { folder.appending(path: isOriginal ? Original.fileName : Page.shown) }
+    private var file: URL { folder.appending(path: Original.fileName) }
 
     private func load() {
-        isShown = false
-        web.loadFileURL(file, allowingReadAccessTo: folder)
+        reader?.stop()
+        reader = nil
+        isShown = !isOriginal
+        if isOriginal {
+            window?.contentView = web
+            web.loadFileURL(file, allowingReadAccessTo: folder)
+        } else {
+            let view = PageView(page, folder: folder)
+            reader = view
+            window?.contentView = view
+        }
+        window?.makeFirstResponder(window?.contentView)
     }
     func show(original: Bool) {
         isOriginal = original && hasOriginal
@@ -69,16 +72,15 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         show(original: sender.selectedIndex == 1)
     }
 
-    /// Left and right go from page to page of a comic.
-    private static let arrows = """
-    document.addEventListener('keydown', event => {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key], pages = [...document.querySelectorAll('.pages > *, .strip main img')];
-      if (!step || !pages.length || event.metaKey || event.altKey || event.ctrlKey) return;
-      const at = pages.findLastIndex(page => page.getBoundingClientRect().top <= 12), next = pages[at + step];
-      if (next) next.scrollIntoView(); else if (step < 0) scrollTo(0, 0);
-      event.preventDefault();
-    });
-    """
+    /// The page itself with scripts switched off: only for its own look.
+    private(set) lazy var web: WKWebView = {
+        let settings = WKWebViewConfiguration()
+        settings.defaultWebpagePreferences.allowsContentJavaScript = false
+        settings.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 820, height: 820), configuration: settings)
+        web.navigationDelegate = self
+        return web
+    }()
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
@@ -89,7 +91,8 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { isShown = true }
 
     func windowWillClose(_ notification: Notification) {
-        window?.contentView = nil   // stops its videos
+        reader?.stop()
+        window?.contentView = nil
         onClose()
     }
 

@@ -44,12 +44,22 @@ final class PostWindowController: NSWindowController, NSWindowDelegate {
 }
 
 /// The parts of a video player keep the scrolling over them for themselves, so a post would be stuck at its first video.
-private final class PostWindow: NSWindow {
+final class PostWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
             var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
             while let part = view, !(part is AVPlayerView) { view = part.superview }
             if let scroller = view?.enclosingScrollView { return scroller.scrollWheel(with: event) }
+        }
+        // A press on a picture or video becomes a drag as soon as it moves. Otherwise it goes on as the click it was.
+        if event.type == .leftMouseDown, event.clickCount == 1, let content = contentView, let found = FileDrag.file(at: event.locationInWindow, in: content) {
+            while let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                if next.type == .leftMouseUp {
+                    super.sendEvent(event)
+                    return super.sendEvent(next)
+                }
+                if hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y) > 4 { return FileDrag.begin(found, with: event) }
+            }
         }
         super.sendEvent(event)
     }
@@ -198,7 +208,7 @@ private struct MediaView: View {
                 if media.kind == .video {
                     Player(file: file).aspectRatio((media.width ?? 16) / max(media.height ?? 9, 1), contentMode: .fit)
                 } else if let image = NSImage(contentsOf: file) {
-                    Photo(image: image).aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
+                    Photo(image: image, file: file).aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
                 }
             } else {
                 VStack(spacing: 6) {
@@ -214,11 +224,22 @@ private struct MediaView: View {
     }
 }
 
+private final class FileImage: NSImageView, HoldsFile {
+    let file: URL
+    var dragPicture: NSImage? { image }
+    init(_ file: URL) {
+        self.file = file
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 /// An image view of AppKit's, because it plays animated pictures.
 private struct Photo: NSViewRepresentable {
-    let image: NSImage
+    let image: NSImage, file: URL
     func makeNSView(context: Context) -> NSImageView {
-        let view = NSImageView(image: image)
+        let view = FileImage(file)
+        view.image = image
         view.animates = true
         view.imageScaling = .scaleProportionallyUpOrDown
         for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
@@ -246,16 +267,22 @@ private final class ExactItem: AVPlayerItem {
     }
 }
 
-/// macOS's own player.
-private struct Player: NSViewRepresentable {
-    let file: URL
-    func makeNSView(context: Context) -> AVPlayerView {
+extension AVPlayerView {
+    /// macOS's own player for a saved file.
+    static func saved(_ file: URL) -> AVPlayerView {
         let view = AVPlayerView(), player = ExactPlayer(playerItem: ExactItem(url: file))
         player.allowsExternalPlayback = false   // no AirPlay: its button first searches the network for screens
         view.player = player
         view.controlsStyle = .inline
         view.allowsPictureInPicturePlayback = true
         return view
+    }
+}
+
+private struct Player: NSViewRepresentable {
+    let file: URL
+    func makeNSView(context: Context) -> AVPlayerView {
+        AVPlayerView.saved(file)
     }
     func updateNSView(_ view: AVPlayerView, context: Context) {}
     static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) { view.player?.pause(); view.player = nil }

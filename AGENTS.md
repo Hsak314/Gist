@@ -29,6 +29,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   downloads, and miniatures of a real comic, never.
 - **Two looks** for a page saved with extension 2.3: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
   its toolbar; the last choice stays. Compared with 5 real sites on Linux: the same. Pages saved before have only Reader.
+  Reader is drawn with AppKit, no web view (Original uses one). Both looks: not yet run on a Mac.
+- **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Not yet run on a Mac.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
   puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
@@ -36,10 +38,12 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts). Dragging a link
   or the handle in Helium becomes slow over other apps; cause unknown.
-- Next, asked for by the owner: Reader drawn natively with AppKit instead of as a web page; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
+- Next, asked for by the owner: in this order: a look by the owner at Reader; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-30: Reader follows Apple's design language (the owner): only macOS's own text styles, colours, spacing and controls. Whatever a site
+  did, it becomes one of a few standard parts: title, two kinds of headings, text, small print, list, quote, code, table, box, person.
 - 2026-12-31: a page is saved as a description of its parts, from which the app itself writes `Page.html`. So nothing of the site can run,
   every browser can show it, and its files stay ordinary files.
 - 2026-12-31: its own look is a second file, `Original.html`, made like Chromium's own page saver does (`frame_serializer.cc`), but downloaded by
