@@ -66,7 +66,8 @@
     if (e.matches(ASIDE)) return !(e.localName === 'header' && e.closest('article, main')) && !(e.localName === 'footer' && e.closest('blockquote, figure'));
     const heading = e.querySelector(':scope > h2, :scope > h3, :scope > h4, :scope > :first-child > h2, :scope > :first-child > h3');
     if (heading && ELSEWHERE.test(tidy(heading.textContent)) && !e.querySelector('h1')) return true;
-    return JUNK.test(e.id) || JUNK.test(e.getAttribute('class') ?? '');
+    const names = `${e.id} ${e.getAttribute('class') ?? ''}`.replace(/(^|[-_\s])(overlay|modal|popup)(?=$|[-_\s])/gi, /fixed|absolute/.test(getComputedStyle(e).position) ? '$&' : ' ');   // what is called so, but stands in its place
+    return JUNK.test(names);
   };
   const skips = e => never(e) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') && !((weights.get(e) ?? 0) > whole * 0.4) || !shows(e) || isAside(e);
 
@@ -351,7 +352,22 @@
         if (/(^|:)href$/i.test(name)) return value.startsWith('#') ? [[name, value]] : e.localName === 'a' ? (web(value) ? [['href', web(value)]] : []) : [];
         return [[name, value]];
       });
-    const sheet = s => {   // its address, or what is written in it
+    // Chromium says nothing where a rule sets several things at once from a variable and then one of them again (`font: var(--a); font-size: 1em`).
+    // What the page shows there says it.
+    const EMPTIED = /([\w-]+): ;/g;
+    const said = (rule, root) => {
+      const text = rule.cssText;
+      if (!text.includes(': ;')) return text;
+      if (!rule.selectorText) return rule.cssRules ? `${text.slice(0, text.indexOf('{'))}{${[...rule.cssRules].map(r => said(r, root)).join('\n')}}` : text;
+      let now = null;
+      try {
+        const [first] = rule.selectorText.split(/,(?![^(]*\))/), part = first.match(/::[\w-]+/)?.[0];
+        const e = root.querySelector(first.replace(/::?(hover|focus|active|focus-visible|focus-within|visited|before|after|placeholder|marker|selection)\b/g, '') || '*');
+        now = e && getComputedStyle(e, part);
+      } catch { /* a selector only for a part of its own */ }
+      return text.replace(EMPTIED, (_, name) => { const value = now?.getPropertyValue(name); return value ? `${name}: ${value};` : ''; });
+    };
+    const sheet = (s, root) => {   // its address, or what is written in it
       try {
         if (s.disabled || s.media?.mediaText && !matchMedia(s.media.mediaText).matches) return [];
         if (s.href) return [{ url: s.href }];
@@ -363,10 +379,10 @@
           const fresh = new CSSStyleSheet(); fresh.replaceSync(written);
           isSame = /@import/i.test(written) || fresh.cssRules.length === now.length;
         } catch { isSame = true; }
-        return [{ css: isSame ? written : now.map(r => r.cssText).join('\n') }];
+        return [{ css: isSame ? written : now.map(r => said(r, root)).join('\n') }];
       } catch { return []; }
     };
-    const sheets = root => [...root.styleSheets, ...(root.adoptedStyleSheets ?? [])].flatMap(sheet);
+    const sheets = root => [...root.styleSheets, ...(root.adoptedStyleSheets ?? [])].flatMap(s => sheet(s, root));
     const box = (e, more = '') => { const { width, height } = e.getBoundingClientRect(); return `display:inline-block;width:${Math.round(width)}px;height:${Math.round(height)}px;max-width:100%;${more}`; };
     const shadows = [];
     // What lies over the page can't be closed without scripts. The rule for the middle of the window is Chromium's.

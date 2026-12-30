@@ -134,5 +134,20 @@ check(look.html.includes('Look &amp; feel') && look.html.includes('value="typed"
 check(/<img[^>]*src="gist:\d" width="300" height="200">/.test(look.html) && look.files.includes('https://look.example/i2.png') && look.body.join().includes('url("gist:'), 'own look: the sharpest pictures, at the size shown');
 check(look.html.includes('<x-box><template shadowrootmode="open"><style>gist-sheets:0</style>') && look.shadows[0][0].css.includes('green'), 'own look: parts with styles of their own');
 
+// What real sites did wrong once (tests/sites)
+const show = async (address, body) => { await context.route(`${address}**`, route => route.fulfill(new URL(route.request().url()).pathname === '/' ? { contentType: 'text/html; charset=utf-8', body: `<!doctype html>${body}` } : { contentType: 'image/svg+xml', body: image(600, 400) }));
+  await page.goto(address); return (await drag(page)).page; };
+p = await show('https://sites.example/', `<title>Sites</title><style>:root { --all: italic 20px serif } .mine { font: var(--all); font-weight: 700 } [hidden].stays { display: block }</style>
+  <div class="bar backdrop-blur" style="position:fixed;top:0"><nav>Top menu</nav></div><div class=stays hidden>Still here</div><input type=checkbox id=c><script>c.checked = true</script>
+  <main aria-hidden=true data-v-1a2b data-light-theme=light><h1>Title</h1><p class=mine>${words}</p><div class=x_overlay><p>Named oddly. ${words}</p></div>
+  <pre><span class=line>let <button>server</button> = 1</span>
+<span class=line>run()</span></pre><button>Copy</button><p>${words}</p></main><table background="/back.png"><tr><td>x</table>`);
+check(/data-v-1a2b/.test(p.original.html) && /data-light-theme="light"/.test(p.original.html), 'own look: marks that styles hang on');
+check(p.original.html.includes('Top menu') && p.original.html.includes('Still here') && /<input[^>]*checked/.test(p.original.html) && /<table background="gist:/.test(p.original.html), 'own look: blurred menu bars, shown though hidden, ticked, old backgrounds');
+check(/font-style: italic/.test(p.original.sheets[0].css) && !/: ;/.test(p.original.sheets[0].css) || p.original.sheets[0].css.includes('font: var(--all)'), 'own look: fonts set through variables');
+check(text(p).includes('Named oddly') && text(p).includes('Title') && JSON.stringify(p.content).includes('let server = 1\\nrun()'), `a page marked hidden behind a question, and code with buttons in it (${JSON.stringify(p.content).slice(0, 300)})`);
+p = await show('https://form.example/', `<title>Form</title><form><h1>In a form</h1><p>${words}</p><p>${words}</p></form><div id=slides>${[1, 2, 3, 4, 5].map(n => `<img src="/${n}.png" width=600 height=400 style="display:inline-block">`).join('')}</div><p>${words.repeat(12)}</p>`);
+check(text(p).includes('In a form') && text(p).length > 200, 'a page in a form, with pictures to leaf through');
+
 await browser.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);

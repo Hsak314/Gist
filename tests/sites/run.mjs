@@ -31,7 +31,7 @@ const look = () => {
   const titles = new Set([...document.querySelectorAll('h1, h2, h3, h4, dt')].map(h => h.innerText.replace(/[¶#]/g, '').trim()));   // a table of contents repeats those
   const way = e => { const list = []; for (let up = e; up && list.length < 6; up = up.parentElement ?? up.getRootNode().host) list.push(`${up.localName}${up.id ? `#${up.id}` : ''}${up.getAttribute('class') ? `.${up.getAttribute('class').slice(0, 30)}` : ''}${up.getAttribute('aria-hidden') ? '[aria-hidden]' : ''}`); return list.join(' < '); };
   return { fonts: [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => `${f.family.replace(/["' ]/g, '')} ${f.weight} ${f.style}`))],
-    text: document.body.innerText + all.filter(e => e.shadowRoot).map(e => [...e.shadowRoot.children].map(c => c.innerText ?? '').join(' ')).join(' '),
+    text: document.body.innerText + all.filter(e => e.shadowRoot).map(e => [...e.shadowRoot.children].filter(c => c.localName !== 'style').map(c => c.innerText ?? '').join(' ')).join(' '),
     images: all.filter(e => e.localName === 'img' && seen(e) && e.complete && e.naturalWidth > 1 && e.getBoundingClientRect().width >= 24).length, height: document.documentElement.scrollHeight,
     paragraphs: [...main.querySelectorAll('p')].filter(p => seen(p) && p.innerText.trim().length > 80 && !p.closest('nav, footer, aside, [role="dialog"]')).slice(0, 60).map(p => p.innerText), places: [...main.querySelectorAll('p')].filter(p => seen(p) && p.innerText.trim().length > 80 && !p.closest('nav, footer, aside, [role="dialog"]')).slice(0, 60).map(way),
     menu: [...document.querySelectorAll('nav a, footer a')].filter(seen).map(a => a.innerText.trim()).filter(t => t.length > 3 && !titles.has(t)).slice(0, 60) };

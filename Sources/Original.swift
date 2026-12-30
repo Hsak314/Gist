@@ -52,7 +52,10 @@ struct Original: Codable {
             func address(_ found: [String]) -> String { [found[1], found[2], found[3]].first { !$0.isEmpty }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
             // The fonts in use, and of the pictures those the browser loaded, where it says so.
             let faces = Self.matches(Self.face, written).filter { found in inUse.contains(where: Face(found[1]).is) }.compactMap { Self.matches(Self.urls, $0[1]).map(address) }
-            let useful = Set(faces.compactMap { list in list.first { $0.contains("woff2") } ?? list.first { !$0.hasPrefix("data:") } })
+            let useful = Set(faces.compactMap { list in
+                let formats = ["woff2", "woff", "otf", "ttf"].lazy.compactMap { kind in list.first { !$0.hasPrefix("data:") && $0.lowercased().contains(".\(kind)") } }
+                return formats.first ?? list.first { !$0.hasPrefix("data:") && !$0.lowercased().contains(".eot") }
+            })
             let isOwn = base?.host() == home?.host()
             let wanted = Self.matches(Self.urls, Self.replace(Self.face, written) { _ in "" }).map(address).filter { !$0.hasPrefix("data:") && !$0.hasPrefix("#") && !$0.hasPrefix("gist:") }
                 .compactMap { URL(string: $0, relativeTo: base)?.absoluteURL }.filter { known.contains($0.absoluteString) || !listsAll || !isOwn }
@@ -122,9 +125,13 @@ struct Original: Codable {
         func `is`(_ other: Face) -> Bool {
             family != nil && family == other.family && weight == other.weight && style == other.style && (range == nil || other.range == nil || Self.first(range!) == Self.first(other.range!))
         }
-        private static func bare(_ text: String) -> String { text.filter { !"\"' ".contains($0) }.lowercased() }
+        /// Names can be written with signs left out: `Source Sans\\ 3`, `\\36 `.
+        private static func bare(_ text: String) -> String {
+            let plain = text.replacing(#/\\([0-9a-fA-F]{1,6})\s?/#) { UInt32($0.1, radix: 16).flatMap(Unicode.Scalar.init).map(String.init) ?? "" }
+            return plain.filter { !"\"' \\".contains($0) }.lowercased()
+        }
         private static func weight(_ text: String) -> String { text == "normal" ? "400" : text == "bold" ? "700" : text }
-        private static func first(_ range: String) -> Int? { range.lowercased().split(separator: "+").dropFirst().first.flatMap { Int($0.prefix(while: \.isHexDigit), radix: 16) } }
+        private static func first(_ range: String) -> Int? { range.lowercased().split(separator: "+").dropFirst().first.flatMap { Int($0.replacing("?", with: "0").prefix(while: \.isHexDigit), radix: 16) } }
     }
     /// One icon out of a file with many, as a drawing of its own.
     static func icon(_ id: String, in file: String) -> String {
