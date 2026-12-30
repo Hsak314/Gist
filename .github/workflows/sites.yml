@@ -1,0 +1,20 @@
+# Saves about a hundred very different real websites on Linux and compares the copies: tests/sites. Only a report; it holds nothing up.
+name: Sites
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tests/sites/**', 'extension/page.js', 'Sources/Page.swift', 'Sources/PageBlocks.swift', 'Sources/PageSaver.swift', 'Sources/Original.swift']
+permissions: { contents: read }
+concurrency: { group: 'sites-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  sites:
+    name: Sites ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4, 5, 6] } }
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          swift --version; bash tests/sites/build.sh "$RUNNER_TEMP/sites"
+          mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright@1.56 > /dev/null; npx playwright install --with-deps chromium > /dev/null 2>&1
+      - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" SHARD=${{ matrix.part }}/6 SHOTS=all node tests/sites/run.mjs "$RUNNER_TEMP/sites"
