@@ -2,6 +2,7 @@
 # Sends finished work to be tested on GitHub's Mac; what passes becomes main. Needs only Git.
 #   bash send.sh        pushes the current branch
 #   bash send.sh wait   waits up to 9 minutes for the result
+#   bash send.sh here   on a Mac, when GitHub has none free: checks that the pushed branch compiles, then makes it main. Runs nothing it built
 set -u
 cd "$(dirname "$0")" || exit 1
 if [ "${1:-}" = wait ]; then
@@ -14,6 +15,17 @@ if [ "${1:-}" = wait ]; then
     sleep 10
   done
   echo "Still running. Run this again: bash send.sh wait"; exit 3
+fi
+if [ "${1:-}" = here ]; then
+  [ "$(uname)" = Darwin ] || { echo "Only on a Mac."; exit 1; }
+  git fetch -q origin || { echo "GitHub couldn't be reached."; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}')" ] || { echo "This isn't what is on GitHub. Nothing from a Mac goes to this public repository."; exit 1; }
+  git merge-base --is-ancestor origin/main HEAD || { echo "main changed meanwhile. Merge it into this branch first."; exit 1; }
+  echo "Checking that it compiles…"
+  xcrun swiftc -typecheck -parse-as-library -swift-version 5 -module-name Gist -target arm64-apple-macos27.0 \
+    -module-cache-path "$(mktemp -d)" $(find Sources -name '*.swift') 2>&1 | grep -A3 'error:' && { echo "It doesn't compile. Nothing changed. Paste this to Claude."; exit 1; }
+  git push -q origin HEAD:refs/heads/main || { echo "GitHub refused it."; exit 1; }
+  echo "It compiles, and main is this now."; exit 0
 fi
 [ -z "$(git status --porcelain)" ] || { echo "Commit your changes first."; exit 1; }
 git fetch -q origin main || { echo "GitHub couldn't be reached."; exit 1; }

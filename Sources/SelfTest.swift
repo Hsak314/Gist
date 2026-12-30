@@ -226,6 +226,13 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(abs(seconds - 6) < 0.3 && pictures == 1 && sounds == 1, "post with a stream: all of it, with sound (\(seconds) seconds, \(pictures) + \(sounds) tracks)")
             let last = try? await AVAssetImageGenerator(asset: joined).image(at: CMTime(seconds: 5.5, preferredTimescale: 600)).image
             check(last?.width == 160, "post with a stream: plays to its end")
+            let video = VideoView(file: library.content(of: streamed).appending(path: file))
+            for _ in 0..<100 where video.player.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(50)) }
+            try await Task.sleep(for: .milliseconds(300))
+            for part in [0.1, 0.3, 0.5] { video.position.doubleValue = part; video.position.sendAction(video.position.action, to: video.position.target) }
+            for _ in 0..<60 where abs(video.player.currentTime().seconds - 3) > 0.2 { try await Task.sleep(for: .milliseconds(50)) }
+            check(abs(video.player.currentTime().seconds - 3) < 0.2, "video: follows its slider (\(video.player.currentTime().seconds) seconds)")
+            video.stop()
         }
         check(tweeted?.main.url == nil && tweeted?.replies.first?.url == "https://x.com/bob/status/6" && tweeted?.replies.first?.views == 4 && tweeted?.replies.first?.reposts == 2,
               "post: a reply's address and numbers; an address elsewhere is refused")
