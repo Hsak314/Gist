@@ -1,0 +1,230 @@
+// A handle on every page that saves the page itself. Runs apart from the page's own scripts. It sends nothing anywhere and asks the site
+// for nothing: when you drag the handle, it describes what the page shows, and the drag takes that along. Read by Sources/Page.swift.
+// Decides what belongs to the page (its texts, pictures, videos, the pages behind a comic's miniatures) and what stays a link.
+(() => {
+  const TYPE = 'application/x-gist-page', MOST_PAGES = 600, MOST_MEDIA = 1000;
+  if (window !== window.top || !document.contentType.includes('html')) return;
+
+  const web = value => { if (!value) return null; try { const u = new URL(value, document.baseURI); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; } };
+  const isPicture = url => { try { const u = new URL(url); return /\.(jpe?g|png|webp|gif|avif)$/i.test(u.pathname) && !/\/wiki\/|:/.test(u.pathname); } catch { return false; } };
+  const kids = e => (e.shadowRoot ? e.shadowRoot.childNodes : e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes() : e.childNodes);
+  const tidy = text => text.replace(/\s+/g, ' ').trim();
+  const meta = (...names) => names.map(n => document.querySelector(`meta[property="${n}"], meta[name="${n}"]`)?.content?.trim()).find(Boolean) ?? null;
+
+  // ---- Pictures ----
+  // The best address of a picture, also one the page only loads when it scrolls into view.
+  const address = img => {
+    const sets = [img, ...(img.parentElement?.localName === 'picture' ? img.parentElement.querySelectorAll('source') : [])]
+      .flatMap(e => ['srcset', 'data-srcset', 'data-lazy-srcset'].map(n => e.getAttribute(n))).filter(Boolean);
+    const sizes = sets.flatMap(set => [...set.matchAll(/(\S*[^,\s])\s+(\d+(?:\.\d+)?)([wx])/g)].map(([, url, n, unit]) => ({ url: web(url), size: unit === 'x' ? n * 1000 : Number(n) }))).filter(s => s.url);
+    const largest = sizes.sort((a, b) => b.size - a.size)[0]?.url;
+    const lazy = ['data-src', 'data-original', 'data-lazy-src', 'data-url', 'data-full', 'data-image', 'data-lazy', 'data-original-src'].map(n => img.getAttribute(n)).filter(v => v && /[/.]/.test(v)).map(v => web(v.trim())).find(Boolean);
+    const now = web(img.currentSrc || img.getAttribute('src') || '');
+    return largest ?? lazy ?? (img.getAttribute('src') || img.currentSrc ? now : null);
+  };
+  const size = img => {
+    const box = img.getBoundingClientRect(), number = n => Number(img.getAttribute(n)) || 0;
+    return { w: Math.max(img.naturalWidth || 0, box.width, number('width')), h: Math.max(img.naturalHeight || 0, box.height, number('height')) };
+  };
+  const isLazy = img => ['data-src', 'data-original', 'data-lazy-src', 'data-srcset', 'data-url'].some(n => img.hasAttribute(n)) || img.loading === 'lazy';
+  const isLarge = img => { const { w, h } = size(img); return (w >= 200 && h >= 120) || (w >= 120 && h >= 200) || (isLazy(img) && !(w > 1 && h > 1 && w < 100 && h < 100 && img.complete && img.naturalWidth > 1)); };
+
+  // ---- What is part of the page ----
+  const NEVER = new Set(['script', 'style', 'template', 'svg', 'canvas', 'button', 'input', 'select', 'textarea', 'form', 'dialog', 'object', 'embed', 'link', 'meta', 'nav', 'menu']);
+  const ASIDE = 'header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], [role="dialog"], [role="alertdialog"], [role="search"], [aria-modal="true"]';
+  const JUNK = /(^|[-_\s])(ads?|adverts?|advertisements?|adsense|adslot|sponsored|promo|cookies?|consent|gdpr|newsletter|subscribe|paywall|share|sharing|social|related|recommended|recommendations?|recirculation|sidebar|popup|modal|overlay|breadcrumbs?|navbar|navigation|toolbar|menu|outbrain|taboola|disqus)($|[-_\s])/i;
+  const weights = new Map();
+  const weigh = element => {   // how much there is to read or see
+    let sum = 0;
+    for (const node of kids(element)) {
+      if (node.nodeType === Node.TEXT_NODE) sum += element.localName === 'a' ? tidy(node.data).length / 4 : tidy(node.data).length;
+      else if (node.nodeType === Node.ELEMENT_NODE && !NEVER.has(node.localName)) sum += node.localName === 'img' ? (isLarge(node) ? 300 : 0) : node.localName === 'video' ? 600 : weigh(node);
+    }
+    weights.set(element, sum);
+    return sum;
+  };
+  let whole = 1, turned = new Set();   // turned: hidden pages of a reader, and everything in them
+  const shows = e => {
+    if (e.checkVisibility?.({ visibilityProperty: true }) ?? true) return true;
+    if (turned.has(e.parentElement)) { turned.add(e); return true; }
+    if (e.localName === 'slot' || getComputedStyle(e).display === 'contents') return true;
+    // A reader that shows one page at a time keeps the others hidden beside it.
+    const pages = e.parentElement ? [...e.parentElement.children].filter(o => (o.localName === 'img' ? o : o.querySelector('img')) && !tidy(o.textContent)) : [];
+    if (pages.length < 3 || !pages.includes(e) || ![...e.parentElement.querySelectorAll('img')].some(i => i.checkVisibility() && isLarge(i))) return false;
+    turned.add(e);
+    return true;
+  };
+  const isAside = e => {   // never what most of the page consists of
+    if ((weights.get(e) ?? 0) > whole * 0.4) return false;
+    if (e.matches(ASIDE)) return !(e.localName === 'header' && e.closest('article, main')) && !(e.localName === 'footer' && e.closest('blockquote, figure'));
+    return JUNK.test(e.id) || JUNK.test(e.getAttribute('class') ?? '');
+  };
+  const skips = e => NEVER.has(e.localName) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') || !shows(e) || isAside(e);
+
+  const rootOf = () => {
+    weights.clear(); turned = new Set();
+    whole = Math.max(1, weigh(document.body));
+    const main = [...document.querySelectorAll('article, main, [role="main"], [itemprop="articleBody"]')]
+      .map(e => [e, weights.get(e) ?? 0]).filter(([, w]) => w >= whole * 0.6).sort((a, b) => a[1] - b[1])[0];
+    let root = main?.[0] ?? document.body;
+    for (let next = root; next;) {   // as deep as everything still is
+      root = next;
+      const parts = [...kids(root)].filter(n => n.nodeType === Node.ELEMENT_NODE && !NEVER.has(n.localName) && !isAside(n));
+      const sum = parts.reduce((s, p) => s + (weights.get(p) ?? 0), 0);
+      next = parts.find(p => weights.has(p) && weights.get(p) === sum && weights.get(p) > 0 && !['p', 'table', 'ul', 'ol', 'a', 'picture', 'figure'].includes(p.localName)) ?? null;
+    }
+    return root;
+  };
+
+  // ---- Miniatures ----
+  // Pictures that lead to the pages of this same thing: straight to larger pictures, or to addresses that count 1, 2, 3… Pictures that lead
+  // to other works don't count like that. Chapters do, but each is a thing of its own.
+  const CHAPTER = /(chapters?|chap|ch|episodes?|ep|volumes?|vol|seasons?|issues?|cap[ií]tulos?|cap)[-_/.=\s]*(no[-_=]?)?\d+(?!.*\d)/i;
+  const miniature = a => {
+    const img = a.querySelector('img');
+    if (img) return address(img);
+    const behind = [a, ...a.querySelectorAll('*')].map(e => getComputedStyle(e).backgroundImage.match(/^url\("(.+?)"\)/)?.[1]).find(Boolean);
+    return behind ? web(behind) : null;
+  };
+  const miniatures = () => {
+    const links = [...document.querySelectorAll('a[href]')].filter(a => web(a.getAttribute('href')) && !a.closest('nav, header, footer, aside') && miniature(a));
+    const direct = links.filter(a => isPicture(a.href));
+    if (new Set(direct.map(a => a.href)).size >= 3) return { links: direct, direct: true };
+    const groups = new Map();
+    for (const a of links) {
+      const url = new URL(a.href), path = url.pathname + url.search, last = [...path.matchAll(/\d+/g)].at(-1);
+      if (url.origin !== location.origin || !last || CHAPTER.test(path) || CHAPTER.test(tidy(a.textContent))) continue;
+      // The part before the last number is the same for all, except on sites that give every page a code.
+      const before = path.slice(0, last.index).split('/').slice(0, 2).join('/'), shape = `${before}|${path.slice(last.index + last[0].length)}|${path.split('/').length}`;
+      const group = groups.get(shape) ?? groups.set(shape, []).get(shape);
+      if (!group.some(g => g.a.href === a.href)) group.push({ a, n: Number(last[0]) });
+    }
+    const counts = group => group.slice(1).filter((g, i) => g.n === group[i].n + 1).length;
+    const best = [...groups.values()].filter(g => g.length >= 4 && counts(g) >= (g.length - 1) * 0.9 && g[0].n <= 1).sort((x, y) => y.length - x.length)[0];
+    return best ? { links: best.map(g => g.a), direct: false } : null;
+  };
+
+  // ---- Describing it ----
+  const KEEP = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'em', 'strong', 'hr', 'br', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'figure', 'figcaption', 'sub', 'sup', 'dl', 'dt', 'dd']);
+  const SAME = { b: 'strong', i: 'em', cite: 'em', kbd: 'code', samp: 'code', tt: 'code', tfoot: 'tbody', center: 'div' };
+  const PLAYERS = /(^|\.)(youtube(-nocookie)?\.com|vimeo\.com|dailymotion\.com|twitch\.tv|soundcloud\.com|spotify\.com|bandcamp\.com|streamable\.com)$/;
+  const describe = () => {
+    const root = rootOf(), media = [], known = new Map(), group = miniatures();
+    const inside = group && group.links.length >= 3 ? new Set(group.links) : new Set();
+    let unread = 0, galleryPlaced = false;
+    const add = (kind, url, more = {}) => {
+      if (!url || media.length >= MOST_MEDIA) return null;
+      if (!known.has(url)) { known.set(url, media.length); media.push({ kind, url, ...more }); }
+      return known.get(url);
+    };
+    const picture = img => {
+      if (!isLarge(img)) return /\p{Extended_Pictographic}/u.test(img.alt) ? [img.alt] : [];
+      const url = address(img), parent = img.closest('a[href]'), { w, h } = size(img);
+      if (!url) { unread++; return []; }
+      const full = parent && isPicture(parent.href) ? parent.href : null;   // a click shows it larger
+      const m = add('photo', full ?? url, { still: full ? url : null, width: Math.round(w) || null, height: Math.round(h) || null });
+      return m === null ? [] : [{ t: 'media', m, ...(tidy(img.alt) ? { a: tidy(img.alt).slice(0, 500) } : {}) }];
+    };
+    const film = e => {
+      const kind = e.localName === 'audio' ? 'audio' : 'video';
+      let url = [e.currentSrc, e.getAttribute('src'), ...[...e.querySelectorAll('source')].map(s => s.getAttribute('src'))].filter(Boolean).map(web).find(Boolean);
+      if (!url && document.querySelectorAll('video').length === 1) {   // the player puts it together itself; the browser lists what it asked for
+        url = performance.getEntriesByType('resource').map(r => r.name).find(n => /\.m3u8(\?|$)/.test(n)) ?? null;
+      }
+      const m = add(kind, url, { still: web(e.getAttribute('poster') ?? '') });
+      return m === null || m === undefined ? [{ t: 'p', c: [{ t: 'a', h: location.href, c: [kind === 'audio' ? 'Listen on the site' : 'Watch the video on the site'] }] }] : [{ t: 'media', m }];
+    };
+    const gallery = () => {
+      if (galleryPlaced) return [];
+      galleryPlaced = true;
+      const seen = new Set(), items = [];
+      for (const a of group.links) {
+        if (seen.has(a.href) || items.length >= MOST_PAGES) continue;
+        seen.add(a.href);
+        items.push({ page: a.href, small: miniature(a) });
+      }
+      return [{ t: 'gallery', direct: group.direct, items }];
+    };
+    const list = (nodes, depth, pre) => {
+      const out = [];
+      for (const node of nodes) {
+        for (const one of describeNode(node, depth, pre)) {
+          if (typeof one === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += one; else out.push(one);
+        }
+      }
+      return out;
+    };
+    const describeNode = (node, depth, pre) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.data ? [pre ? node.data : node.data.replace(/\s+/g, ' ')] : [];
+      if (node.nodeType !== Node.ELEMENT_NODE) return [];
+      const name = node.localName;
+      if (inside.has(node)) return gallery();
+      if (name === 'img') return shows(node) ? picture(node) : [];
+      if (name === 'video' || name === 'audio') return shows(node) || name === 'audio' && node.controls ? film(node) : [];
+      if (name === 'iframe') {
+        const url = web(node.src);
+        return url && PLAYERS.test(new URL(url).hostname) ? [{ t: 'p', c: [{ t: 'a', h: url.replace(/youtube(-nocookie)?\.com\/embed\/([\w-]+).*/, 'youtube.com/watch?v=$2'), c: [tidy(node.title) || 'Watch the video on the site'] }] }] : [];
+      }
+      if (name === 'noscript') {   // the picture for browsers without scripts, where the page has none for the others
+        if (node.parentElement?.querySelector('img') && [...node.parentElement.querySelectorAll('img')].some(i => address(i))) return [];
+        const img = new DOMParser().parseFromString(node.textContent, 'text/html').querySelector('img');
+        const m = img ? add('photo', address(img)) : null;
+        return m === null || m === undefined ? [] : [{ t: 'media', m }];
+      }
+      if (name === 'br' || name === 'hr') return [{ t: name }];
+      if (skips(node)) return [];
+      const c = list(kids(node), depth + 1, pre || name === 'pre');
+      if (!c.some(one => typeof one !== 'string' || one.trim())) return c.length && !pre ? [' '] : c;
+      if (depth > 80) return c;
+      if (name === 'a') {
+        const h = web(node.getAttribute('href') ?? '');
+        return h && !(c.every(one => one.t === 'media')) ? [{ t: 'a', h, c }] : c;
+      }
+      const t = SAME[name] ?? (KEEP.has(name) ? name : null);
+      if (t) return [{ t, c }];
+      if (/^(inline|contents|ruby)/.test(getComputedStyle(node).display)) return c;
+      return c.length === 1 && typeof c[0] === 'object' && !['a', 'em', 'strong', 'code'].includes(c[0].t) ? c : [{ t: 'div', c }];
+    };
+    const content = list([root], 0, false);
+    // Miniatures outside what was taken for the page.
+    if (inside.size && !galleryPlaced) content.push(...gallery());
+    const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
+    const title = (headings.length === 1 ? tidy(headings[0].textContent) : null) ?? meta('og:title', 'twitter:title') ?? (tidy(document.title) || location.hostname);
+    const published = meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
+    return { version: 1, url: location.href, title: title.slice(0, 300), site: (meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
+             author: (meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
+             picture: web(meta('og:image', 'og:image:url') ?? ''), language: document.documentElement.lang || null,
+             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
+  };
+
+  // ---- The handle ----
+  const handle = document.createElement('div');
+  const style = { all: 'initial', position: 'fixed', right: '0', top: '50%', transform: 'translateY(-50%)', 'z-index': '2147483647', padding: '10px 6px',
+    'writing-mode': 'vertical-rl', font: '600 12px -apple-system, sans-serif', color: '#fff', background: 'rgba(60, 60, 67, .85)', 'border-radius': '8px 0 0 8px', cursor: 'grab', 'user-select': 'none',
+    '-webkit-user-drag': 'element', 'max-height': '80vh' };
+  for (const [name, value] of Object.entries(style)) handle.style.setProperty(name, value, 'important');
+  handle.draggable = true;
+  handle.title = 'Drag this into Gist to save the page';
+  const say = text => { handle.textContent = text; };
+  say('Drag to Gist');
+  let calm;
+  const tell = text => { say(text); clearTimeout(calm); calm = setTimeout(() => say('Drag to Gist'), 8000); };
+  handle.addEventListener('dragstart', event => {
+    event.stopImmediatePropagation();
+    const { dataTransfer } = event;
+    try {
+      const page = describe(), json = JSON.stringify(page);
+      if (!page.content.length || json.length > 12_000_000) tell('Only the link');
+      else {
+        dataTransfer.setData(TYPE, json);
+        if (page.unread) tell(`${page.unread} pictures aren’t loaded: scroll to the end first`);
+      }
+    } catch (error) { console.warn('Gist: only the link comes along.', error); tell('Only the link'); }
+    dataTransfer.setData('text/uri-list', location.href);
+    dataTransfer.setData('text/plain', location.href);
+    dataTransfer.effectAllowed = 'copyLink';
+  }, true);
+  const place = () => { if (!handle.isConnected && innerWidth >= 480) document.documentElement.append(handle); };
+  place();
+  window.navigation?.addEventListener('navigatesuccess', place);
+})();

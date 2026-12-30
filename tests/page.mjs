@@ -1,0 +1,95 @@
+// The extension's handle on made-up websites: an article, comics of three kinds, a list of works. Works on Linux too:  node tests/page.mjs
+// With addresses, says instead what it would take from those real pages:  node tests/page.mjs https://…
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const script = readFileSync(new URL('../extension/page.js', import.meta.url), 'utf8');
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
+const drag = async page => {   // a real drag; what the page put in it
+  await page.evaluate(script);
+  await page.evaluate(() => { window.got = null; addEventListener('dragend', () => {}, { once: true });
+    const set = DataTransfer.prototype.setData; window.got = {}; DataTransfer.prototype.setData = function (t, v) { window.got[t] = v; return set.call(this, t, v); }; });
+  const box = await page.locator('html > div').last().boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+  await page.mouse.move(box.x - 40, box.y + 60, { steps: 5 }); await page.mouse.up();
+  const got = await page.evaluate(() => window.got);
+  return { ...got, page: got['application/x-gist-page'] && JSON.parse(got['application/x-gist-page']) };
+};
+const flat = nodes => nodes.flatMap(n => (typeof n === 'string' ? [n] : [n, ...flat(n.c ?? [])]));
+const BLOCKS = /^(p|h\d|div|li|pre|figcaption|td)$/;
+const read = nodes => nodes.map(n => (typeof n === 'string' ? n : BLOCKS.test(n.t) ? ` ${read(n.c ?? [])} ` : read(n.c ?? []))).join('');
+const text = p => read(p.content).replace(/\s+/g, ' ').trim();
+const kinds = (p, t) => flat(p.content).filter(n => n.t === t);
+
+const browser = await chromium.launch(), context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+if (process.argv.length > 2) {
+  for (const url of process.argv.slice(2)) {
+    const page = await context.newPage();
+    try {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); await page.waitForTimeout(3000);
+      const started = Date.now(), { page: p } = await drag(page), t = p ? text(p) : '';
+      console.log(`\n${url}\n  ${p ? `"${p.title}" · ${t.length} characters, ${p.media.length} media, ${kinds(p, 'gallery').map(g => `${g.items.length} miniatures (${g.direct ? 'direct' : 'pages'})`)} unread ${p.unread}, ${JSON.stringify(p).length >> 10} KB, ${Date.now() - started} ms` : 'ONLY THE LINK'}`);
+      if (p) console.log(`  begins: ${t.slice(0, 160)}\n  ends: ${t.slice(-160)}\n  media: ${p.media.slice(0, 4).map(m => `${m.kind} ${m.url.slice(0, 110)} ${m.width}x${m.height}`).join('\n         ')}\n  gallery: ${JSON.stringify(kinds(p, 'gallery')[0]?.items.slice(0, 2) ?? null)}`);
+    } catch (error) { console.log(`\n${url}\n  ${error.message.split('\n')[0]}`); }
+    await page.close();
+  }
+  await browser.close(); process.exit(0);
+}
+
+const image = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="teal"/></svg>`;
+const around = (title, body) => `<!doctype html><html lang=en><meta charset=utf-8><title>${title} | Site</title><meta property="og:site_name" content="The Site"><body>
+  <header><nav><a href="/">Home</a><a href="/about">About us</a></nav></header>${body}<div class="cookie-banner">We use cookies.</div><footer>© The Site</footer>`;
+const words = 'Many words follow here, and they say something about it. '.repeat(12);
+const sites = {
+  '/article': around('A walk', `<div class=page><main><article><h1>A walk</h1><p>First <b>bold</b> words, <a href="/other">another page</a>.</p><p>${words}</p>
+    <div class="ad-slot">Buy this!</div><figure><img src="/i/800x500/small.jpg" srcset="/i/800x500/small.jpg 400w, /i/1600x1000/large.jpg 1600w" alt="A tree"><figcaption>The tree</figcaption></figure>
+    <p style="display:none">Hidden words</p><ul><li>One</li><li>Two</li></ul><pre>a
+  b</pre><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/i/900x600/late.jpg" width=900 height=600><video src="/film.mp4" poster="/i/400x300/still.jpg"></video>
+    <iframe src="https://www.youtube.com/embed/abc123?x=1" title="A film"></iframe><img src="/i/20x20/icon.png"><script>1</script></article></main><aside>Most read</aside><div class="related-posts"><p>Read this too</p></div></div>`),
+  '/comic/chapter-3': around('Comic, chapter 3', `<div class=reader>${[1, 2, 3, 4, 5, 6].map(n => (n < 3 ? `<img src="/i/800x1200/p${n}.jpg">` : `<img class=lazy src="/i/1x1/blank.gif" data-src="/i/800x1200/p${n}.jpg">`)).join('')}</div><div><a href="/comic/chapter-2">Previous</a><a href="/comic/chapter-4">Next</a></div>`),
+  '/g/55/': around('Gallery', `<div id=info><h1>The whole comic</h1><p>By Ada</p></div><div class=thumbs>${Array.from({ length: 12 }, (_, i) => `<div class=thumb><a href="/g/55/${i + 1}/"><img data-src="/i/200x300/${i + 1}t.jpg" src="/i/200x300/x.jpg" width=200 height=300></a></div>`).join('')}</div>
+    <div class="related">${[7, 8, 9, 10, 11].map(n => `<a href="/g/${n}/"><img src="/i/200x300/c${n}.jpg"></a>`).join('')}</div>`),
+  '/photos': around('Photos', `<main><h1>Photos</h1><div>${[1, 2, 3, 4].map(n => `<a href="/i/3000x2000/big${n}.jpg"><img src="/i/300x200/${n}.jpg"></a>`).join('')}</div></main>`),
+  '/s/aa/9-1': around('Codes', `<main>${[1, 2, 3, 4, 5].map(n => `<a href="/s/${'abcde'[n - 1]}${n}f/9-${n}"><div style="display:inline-block;width:100px;height:140px;background:url(/i/100x140/s${n}.jpg)"></div></a>`).join('')}</main>`),
+  '/works': around('All comics', `<main><h1>All comics</h1>${[31, 77, 12, 90, 5].map(n => `<div><a href="/g/${n}/"><img src="/i/200x300/w${n}.jpg"></a><a href="/g/${n}/">Comic ${n}</a></div>`).join('')}</main>`),
+  '/comic/': around('Chapters', `<main><h1>A comic</h1>${[1, 2, 3, 4, 5].map(n => `<div><a href="/comic/chapter-${n}"><img src="/i/200x120/ch${n}.jpg"><span>Chapter ${n}</span></a></div>`).join('')}</main>`),
+  '/one-by-one': around('Reader', `<div id=reader>${[1, 2, 3, 4].map(n => `<div style="${n > 1 ? 'display:none' : ''}"><img src="/i/800x1200/r${n}.jpg"></div>`).join('')}</div>`),
+  '/unloaded': around('Reader', `<div id=reader><img src="/i/800x1200/r1.jpg"><img style="width:800px;height:1200px"><img style="width:800px;height:1200px"></div>`),
+};
+await context.route('**/*', route => {
+  const url = new URL(route.request().url()), picture = url.pathname.match(/^\/i\/(\d+)x(\d+)\//);
+  if (picture) return route.fulfill({ contentType: 'image/svg+xml', body: image(picture[1], picture[2]) });
+  return sites[url.pathname] ? route.fulfill({ contentType: 'text/html', body: sites[url.pathname] }) : route.abort();
+});
+const page = await context.newPage(), at = 'https://site.example';
+const take = async path => { await page.goto(at + path); await page.waitForTimeout(150); return drag(page); };
+const names = p => p.media.map(m => m.url.split('/').pop());
+
+let got = await take('/article'), p = got.page;
+check(got['text/uri-list'] === `${at}/article`, 'article: the link is still there');
+check(p?.title === 'A walk' && p.site === 'The Site' && p.titleInside, 'article: title and site');
+check(text(p).startsWith('A walk First bold words, another page. Many') && !/Home|cookies|Buy|Most read|Read this|Hidden|©/.test(text(p)), 'article: its words, without menus, adverts, hidden parts and what else to read');
+check(JSON.stringify(names(p)) === '["large.jpg","late.jpg","film.mp4"]', `article: the largest version of a picture, one not loaded yet, the video; no icon (${names(p)})`);
+check(kinds(p, 'a').map(a => a.h).join(' ') === `${at}/other https://www.youtube.com/watch?v=abc123`, 'article: links stay links, a YouTube video becomes one');
+check(kinds(p, 'li').length === 2 && kinds(p, 'strong').length === 1 && kinds(p, 'pre')[0].c[0] === 'a\n  b' && kinds(p, 'figcaption').length === 1, 'article: lists, bold words, code, captions');
+
+p = (await take('/comic/chapter-3')).page;
+check(names(p).join() === 'p1.jpg,p2.jpg,p3.jpg,p4.jpg,p5.jpg,p6.jpg' && !p.unread, `chapter: all its pages in order, also those not loaded yet (${names(p)})`);
+p = (await take('/g/55/')).page;
+let g = kinds(p, 'gallery');
+check(g.length === 1 && g[0].items.length === 12 && !g[0].direct && g[0].items[11].page === `${at}/g/55/12/` && g[0].items[11].small === `${at}/i/200x300/12t.jpg`, 'miniatures: each with its page, none of other comics');
+check(p.title === 'The whole comic' && text(p).includes('By Ada') && !p.media.length, 'miniatures: title and facts');
+g = kinds((await take('/photos')).page, 'gallery');
+check(g[0]?.direct && g[0].items.length === 4 && g[0].items[0].page === `${at}/i/3000x2000/big1.jpg`, 'miniatures that lead straight to pictures');
+g = kinds((await take('/s/aa/9-1')).page, 'gallery');
+check(g[0]?.items.length === 5 && g[0].items[4].small === `${at}/i/100x140/s5.jpg`, 'miniatures drawn as backgrounds, on a site with a code per page');
+p = (await take('/works')).page;
+check(!kinds(p, 'gallery').length && p.media.length === 5 && kinds(p, 'a').some(a => a.h === `${at}/g/31/`), 'a list of works: pictures and links, not every work');
+p = (await take('/comic/')).page;
+check(!kinds(p, 'gallery').length && kinds(p, 'a').length === 5, 'a list of chapters: links, not every chapter');
+p = (await take('/one-by-one')).page; check(names(p).length === 4, 'a reader that shows one page at a time: all of them');
+p = (await take('/unloaded')).page;
+check(p.unread === 2 && await page.getByText('2 pictures aren’t loaded').count() === 1, 'pictures the page hasn’t loaded: says so');
+await browser.close();
+console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);

@@ -1,0 +1,12 @@
+name: Pages
+on: push
+permissions: { contents: read }
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          npm i --silent --no-save playwright@1.56 && npx playwright install --with-deps chromium > /dev/null 2>&1
+          node tests/page.mjs https://en.wikipedia.org/wiki/Comics https://xkcd.com/1190/ https://www.bbc.com/news https://www.theguardian.com/international https://arstechnica.com/ https://news.ycombinator.com/item?id=1 https://developer.mozilla.org/en-US/docs/Web/HTML/Element/img https://github.com/microsoft/playwright https://www.smbc-comics.com/ https://www.gocomics.com/calvinandhobbes/2014/01/01 https://www.webtoons.com/en/fantasy/tower-of-god/list?title_no=95 "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1" https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html https://www.peppercarrot.com/en/webcomics/index.html https://digitalcomicmuseum.com/ https://comicbookplus.com/?dlid=15001 https://www.nasa.gov/image-of-the-day/ https://www.allrecipes.com/recipe/10813/best-chocolate-chip-cookies/ https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array https://commons.wikimedia.org/wiki/Category:Comics https://www.questionablecontent.net/ https://mangadex.org/ https://www.youtube.com/watch?v=jNQXAC9IVRw https://vimeo.com/76979871 https://medium.com/
