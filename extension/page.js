@@ -106,6 +106,34 @@
     const behind = [a, ...[...a.querySelectorAll('*')].slice(0, 4)].map(e => getComputedStyle(e).backgroundImage.match(/^url\("(.+?)"\)/)?.[1]).find(Boolean);
     return behind ? web(behind) : null;
   };
+  // The other pages of the miniatures, where there are too many for one: links to this same address with another page number.
+  const otherPages = () => {
+    const here = new URL(location.href);
+    here.hash = '';
+    const NAMED = /^(p|page|pg|pagina|seite|thumbs?_?page)$/i, paged = /\/(?:page|p)[-/]?(\d+)\/?$/i;
+    const bare = url => { const u = new URL(url); u.hash = ''; u.pathname = u.pathname.replace(paged, '/'); for (const n of [...u.searchParams.keys()]) if (NAMED.test(n)) u.searchParams.delete(n); return u.href.replace(/\/(?=\?|$)/, ''); };
+    const found = new Map();   // number -> address
+    let sample = null;
+    for (const a of document.querySelectorAll('a[href]')) {
+      const href = web(a.getAttribute('href'));
+      if (!href || new URL(href).origin !== here.origin || bare(href) !== bare(here.href)) continue;
+      const u = new URL(href), name = [...u.searchParams.keys()].find(n => NAMED.test(n)), n = Number(name ? u.searchParams.get(name) : u.pathname.match(paged)?.[1] ?? NaN);
+      if (!Number.isInteger(n)) continue;
+      u.hash = '';
+      found.set(n, u.href);
+      if (!sample || n > sample.n) sample = { n, name, href: u.href };
+    }
+    if (!sample || sample.n > 200) return [];
+    for (let n = 1; n < sample.n; n++) {   // long lists of pages leave some out: 1 2 3 … 9
+      if (found.has(n)) continue;
+      const u = new URL(sample.href);
+      if (sample.name) u.searchParams.set(sample.name, n); else u.pathname = u.pathname.replace(/(\d+)(\/?)$/, `${n}$2`);
+      found.set(n, u.href);
+    }
+    const current = Number([...here.searchParams].find(([n]) => NAMED.test(n))?.[1] ?? here.pathname.match(paged)?.[1] ?? NaN);
+    const others = [...found].filter(([n]) => n !== current).sort((a, b) => a[0] - b[0]).map(([, url]) => url);
+    return others;   // the first too, even when it's probably this one: some sites count from 0. Gist keeps no page twice.
+  };
   const miniatures = () => {
     const links = [...document.querySelectorAll('a[href]')].filter(a => web(a.getAttribute('href')) && !a.closest('nav, header, footer, aside') && miniature(a));
     const direct = links.filter(a => isPicture(a.href));
@@ -121,7 +149,7 @@
       if (!group.some(g => g.a.href === a.href)) group.push({ a, n: Number(last[0]) });
     }
     const counts = group => group.slice(1).filter((g, i) => g.n === group[i].n + 1).length;
-    const best = [...groups.values()].filter(g => g.length >= 4 && counts(g) >= (g.length - 1) * 0.9 && g[0].n <= 1).sort((x, y) => y.length - x.length)[0];
+    const best = [...groups.values()].filter(g => g.length >= 4 && counts(g) >= (g.length - 1) * 0.9 && (g[0].n <= 1 || otherPages().length)).sort((x, y) => y.length - x.length)[0];
     return best ? { links: best.map(g => g.a), direct: false } : null;
   };
 
@@ -164,7 +192,7 @@
         seen.add(a.href);
         items.push({ page: a.href, small: miniature(a) });
       }
-      return [{ t: 'gallery', direct: group.direct, items }];
+      return [{ t: 'gallery', direct: group.direct, items, more: otherPages() }];
     };
     const list = (nodes, depth, pre) => {
       const out = [];
