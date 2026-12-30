@@ -68,7 +68,7 @@
     if (heading && ELSEWHERE.test(tidy(heading.textContent)) && !e.querySelector('h1')) return true;
     return JUNK.test(e.id) || JUNK.test(e.getAttribute('class') ?? '');
   };
-  const skips = e => never(e) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') || !shows(e) || isAside(e);
+  const skips = e => never(e) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') && !((weights.get(e) ?? 0) > whole * 0.4) || !shows(e) || isAside(e);
 
   // A chapter: large pictures below each other, that lead nowhere, with hardly a word between them.
   const strip = () => {
@@ -79,6 +79,8 @@
       for (const box of [parent, parent.parentElement, parent.parentElement?.parentElement]) if (box && box !== document.body && box !== document.documentElement) boxes.set(box, (boxes.get(box) ?? 0) + 1);
     }
     const [best, count] = [...boxes].sort((a, b) => b[1] - a[1] || (a[0].contains(b[0]) ? 1 : -1))[0] ?? [];   // of equals the innermost
+    const tops = best ? [...best.querySelectorAll('img')].map(i => i.getBoundingClientRect()).filter(r => r.width > 1 && r.height > 1).map(r => Math.round(r.top)) : [];
+    if (new Set(tops).size < tops.length || (weights.get(best) ?? 0) < whole * 0.4) return null;   // beside each other, or a small part of the page: pictures to leaf through
     return count >= 4 && tidy(best.innerText).length < 60 * count && best.querySelectorAll('img').length < count * 1.5 ? best : null;
   };
 

@@ -66,8 +66,14 @@ const visit = async ({ kind, url }, index) => {
     const got = await limit(page.evaluate(script => { const f = new Function(script); f(); const handle = document.documentElement.lastElementChild, data = new DataTransfer(), t = performance.now();
       handle.dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true, cancelable: true })); return { json: data.getData('application/x-gist-page'), ms: Math.round(performance.now() - t), says: handle.textContent }; }, script), 40, 'the drag');
     r.ms = got.ms; r.says = got.says === 'Drag to Gist' ? undefined : got.says; r.problems = problems.length ? problems : undefined;
+    r.lost = got.json ? await page.evaluate(json => { const html = JSON.parse(json).original?.html ?? '', kept = new DOMParser().parseFromString(html, 'text/html').documentElement.textContent + html, lost = [];
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode() && lost.length < 4) { const t = walk.currentNode, e = t.parentElement, text = t.data.trim();
+        if (text.length > 4 && !kept.includes(text) && e.checkVisibility({ visibilityProperty: true }) && !(globalThis.leftOut ?? []).some(l => l.contains(e)) && !e.closest('dialog, noscript, script, style')) {
+          const way = []; for (let up = e; up && way.length < 5; up = up.parentElement ?? up.getRootNode().host) way.push(`${up.localName}${up.id ? `#${up.id}` : ''}${up.getAttribute('class') ? `.${up.getAttribute('class').slice(0, 30)}` : ''}`); lost.push(`"${text.slice(0, 30)}" in ${way.join(' < ')}`); } }
+      return lost; }, got.json) : [];
     // Ads and what lay over the page aren't in the copy.
-    await page.evaluate(() => { for (const e of [...(globalThis.leftOut ?? []), document.documentElement.lastElementChild, ...[...document.querySelectorAll('iframe')].filter(f => !/youtube|vimeo/.test(f.src))]) e.style?.setProperty('display', 'none', 'important');
+    await page.evaluate(() => { for (const e of [...(globalThis.leftOut ?? []), ...document.querySelectorAll('dialog'), document.documentElement.lastElementChild, ...[...document.querySelectorAll('iframe')].filter(f => !/youtube|vimeo/.test(f.src))]) e.style?.setProperty('display', 'none', 'important');
       for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important'); });
     await page.waitForTimeout(300);
     const real = await limit(page.evaluate(look), 20, 'looking'), top = await page.screenshot({ timeout: 20000 });
@@ -103,7 +109,7 @@ const visit = async ({ kind, url }, index) => {
 const results = [], queue = list.map((site, index) => [site, index * shards + shard]);
 const say = r => { const n = v => (v === undefined || v === null ? '  –' : v.toFixed(2)); 
   console.log(r.away ? `away  ${r.kind.padEnd(10)} ${r.url.slice(0, 90)}  (${r.away})`
-    : `${r.bad.length ? 'LOOK  ' : 'ok    '}${r.kind.padEnd(10)} words ${n(r.words)} pics ${n(r.images)} height ${n(r.height)} top ${n(r.top)} below ${n(r.below)} | reader ${n(r.reader)} menu ${n(r.menu)} ${String(r.readerWords ?? '–').padStart(6)} w ${r.photos ?? ''} | ${r.ms ?? '–'} ms ${r.mb ?? '–'} MB  ${r.url.slice(0, 90)}${r.bad.length ? `\n         ${r.bad.join('; ')}` : ''}${r.says ? `\n         says: ${r.says}` : ''}${r.missed && r.bad.length ? `\n         missed: ${r.missed.slice(0, 6).join(' ')}` : ''}${r.slow ? `\n         slow: ${r.slow.slice(0, 4).join(' ')}` : ''}${r.problems ? `\n         ${r.problems.join('; ')}` : ''}`); };
+    : `${r.bad.length ? 'LOOK  ' : 'ok    '}${r.kind.padEnd(10)} words ${n(r.words)} pics ${n(r.images)} height ${n(r.height)} top ${n(r.top)} below ${n(r.below)} | reader ${n(r.reader)} menu ${n(r.menu)} ${String(r.readerWords ?? '–').padStart(6)} w ${r.photos ?? ''} | ${r.ms ?? '–'} ms ${r.mb ?? '–'} MB  ${r.url.slice(0, 90)}${r.bad.length ? `\n         ${r.bad.join('; ')}` : ''}${r.says ? `\n         says: ${r.says}` : ''}${r.lost?.length && r.words < 0.98 ? `\n         lost: ${r.lost.join(' ; ')}` : ''}${r.missed && r.bad.length ? `\n         missed: ${r.missed.slice(0, 6).join(' ')}` : ''}${r.slow ? `\n         slow: ${r.slow.slice(0, 4).join(' ')}` : ''}${r.problems ? `\n         ${r.problems.join('; ')}` : ''}`); };
 await Promise.all([1, 2, 3].map(async () => { while (queue.length) { const [site, index] = queue.shift(); const r = await limit(visit(site, index), 260, 'all of it').catch(e => ({ ...site, id: String(index), bad: [e.message] })); results.push(r); say(r); } }));
 writeFileSync(`${folder}/results-${shard}.json`, JSON.stringify(results));
 const seen = results.filter(r => !r.away);
