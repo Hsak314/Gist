@@ -12,6 +12,7 @@ Code is written and tested in the cloud, here. The owner's Mac only does the fin
 3. Update **State** below, and **Decisions** for big ones. Commit code and notes together.
 4. `bash send.sh` pushes the branch. GitHub's Mac compiles it, runs `tests/run.sh` and, if all passes, moves `main` to it.
    No pull request needed. `bash send.sh wait` says how it went. It failed: fix, commit, send again.
+   No Mac free there and the owner wants it now: `bash send.sh here` on their Mac compiles it, runs nothing, and moves `main`.
 5. Tell the owner what to try, what wasn't tested, and the line that puts the dev version on their Mac: in the private repository
    `apps`, `sync.sh dev "Gist"`.
 
@@ -35,7 +36,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
-- 2026-12-30: no AirPlay in the video player: its button first searches the network. Picture in picture instead.
+- 2026-12-30: own video controls (`VideoView.swift`). In macOS's player the scrubber couldn't be dragged inside a post, and its AirPlay
+  button first searches the network. Not found out why the scrubber was stuck.
 - 2026-12-30: a stream is joined without re-encoding, from its best version, and only from the server its index is on.
 - 2026-12-30: a download is tried three times (Redgifs each time with a new pass, then its smaller file), a post says why something is
   missing, and Try Again fetches only that. A real Redgifs video had failed once on a Mac for a reason nobody could see.

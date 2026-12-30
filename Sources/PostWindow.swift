@@ -1,4 +1,3 @@
-import AVKit
 import SwiftUI
 
 /// The special view of a saved post. Everything in it comes from the saved copy, so it needs no network.
@@ -48,7 +47,7 @@ private final class PostWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
             var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
-            while let part = view, !(part is AVPlayerView) { view = part.superview }
+            while let part = view, !(part is VideoView) { view = part.superview }
             if let scroller = view?.enclosingScrollView { return scroller.scrollWheel(with: event) }
         }
         super.sendEvent(event)
@@ -232,15 +231,7 @@ private struct Photo: NSViewRepresentable {
 
 private struct Player: NSViewRepresentable {
     let file: URL
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        let player = AVPlayer(url: file)
-        player.allowsExternalPlayback = false   // no AirPlay: its button first searches the network for screens
-        view.player = player
-        view.controlsStyle = .inline
-        view.allowsPictureInPicturePlayback = true
-        return view
-    }
-    func updateNSView(_ view: AVPlayerView, context: Context) {}
-    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) { view.player?.pause(); view.player = nil }
+    func makeNSView(context: Context) -> VideoView { VideoView(file: file) }
+    func updateNSView(_ view: VideoView, context: Context) {}
+    static func dismantleNSView(_ view: VideoView, coordinator: ()) { view.stop() }
 }
