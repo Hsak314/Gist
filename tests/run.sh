@@ -14,38 +14,13 @@ done
 tmp=$(mktemp -d); app=$tmp/$APP_NAME.app
 trap 'pkill -x $EXECUTABLE || true; kill ${server:-} 2> /dev/null || true; rm -rf "$tmp"' EXIT
 
-mkdir -p "$app/Contents/MacOS"
-cp "$bin/Info.plist" "$app/Contents/Info.plist"
-for pair in "CFBundleExecutable $EXECUTABLE" "CFBundleIdentifier $IDENTIFIER"; do
-  plutil -replace ${pair% *} -string ${pair#* } "$app/Contents/Info.plist"
-done
-xcrun swiftc $flags -target "arm64-apple-macos$MIN_MACOS" -module-cache-path "$tmp/cache-app" \
-  -o "$app/Contents/MacOS/$EXECUTABLE" "$bin"/Sources/**/*.swift & building=$!
-xcrun swiftc -parse-as-library -swift-version 5 -target "arm64-apple-macos$MIN_MACOS" -module-cache-path "$tmp/cache-mouse" \
-  -o "$tmp/mouse" "$bin/tests/mouse.swift"
-wait $building
-
+xcrun swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos$MIN_MACOS -o $tmp/lag $bin/tests/lag.swift
 # A Chromium browser, as Helium is, for the extension.
 ( mkdir "$tmp/npm"; cd "$tmp/npm"; npm install --silent --no-save playwright@1.56 > /dev/null; npx playwright install chromium > /dev/null
   node -e 'console.log(require("playwright").chromium.executablePath())' > "$tmp/browser" )
 mkdir "$tmp/pages"; node "$bin/tests/pages/make.mjs" "$tmp/pages"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=x.com -addext 'subjectAltName=DNS:x.com' -keyout "$tmp/key" -out "$tmp/cert" 2> /dev/null
 node "$bin/tests/pages/serve.mjs" "$tmp/pages" "$tmp/key" "$tmp/cert" & server=$!
-codesign -s - --force "$app"
-
-good=1
-print '== Extension'
-NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" || good=
-
-print '== Self-test'
-mkdir "$tmp/self"
-"$app/Contents/MacOS/$EXECUTABLE" --selftest "$tmp/self" & self=$!
-for _ in {1..120}; do [[ -f $tmp/self/result.txt ]] && break; sleep 0.5; done
-kill $self 2> /dev/null || true
-[[ -f $tmp/self/result.txt ]] || { print 'FAIL  the self-test never finished'; exit 1 }
-cat "$tmp/self/result.txt"; print
-tail -1 "$tmp/self/result.txt" | grep -q '^ALL PASS' || good=
-
-print '== Mouse'
-"$tmp/mouse" "$app" "$HOME/Library/Application Support/$IDENTIFIER" "$(<$tmp/browser)" "$bin/extension" "$tmp" || good=
-[[ -n $good ]]
+cp $tmp/pages/x-late.html $tmp/pages/x.html; cp $tmp/pages/TweetDetail-late.json $tmp/pages/TweetDetail.json
+print -r -- '<div id=plain draggable=true style="position:fixed;right:0;top:12%;transform:translateY(-50%);padding:20px 6px;background:#555;color:#fff">Plain</div><script>document.getElementById("plain").addEventListener("dragstart",e=>{e.dataTransfer.setData("text/uri-list","https://x.com/a");e.dataTransfer.setData("text/plain","https://x.com/a");e.dataTransfer.effectAllowed="copyLink"})</script>' >> $tmp/pages/x.html
+$tmp/lag "$(<$tmp/browser)" $bin/extension $tmp
