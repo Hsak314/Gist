@@ -5,22 +5,39 @@ import SwiftUI
 final class PostWindowController: NSWindowController, NSWindowDelegate {
     private let onClose: () -> Void
 
-    init(_ post: Post, folder: URL, onClose: @escaping () -> Void) {
+    private let folder: URL
+    private let complete: (@escaping (Post?) -> Void) -> Void
+
+    init(_ post: Post, folder: URL, complete: @escaping (@escaping (Post?) -> Void) -> Void, onClose: @escaping () -> Void) {
+        self.folder = folder
+        self.complete = complete
         self.onClose = onClose
         let window = PostWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = post.site == .x ? "Post on X" : post.place ?? "Post on Reddit"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: PostView(post: post, folder: folder))
         window.contentMinSize = CGSize(width: 380, height: 300)
         window.setContentSize(CGSize(width: 600, height: 760))
         window.center()
         super.init(window: window)
         window.delegate = self
+        show(post)
     }
+
+    private func show(_ post: Post, trying: Bool = false) {
+        let retry = Retry(running: trying) { [weak self] in
+            self?.show(post, trying: true)
+            self?.complete { done in self?.show(done ?? post) }
+        }
+        let view = PostView(post: post, folder: folder, retry: retry)
+        if let host = window?.contentView as? NSHostingView<PostView> { host.rootView = view } else if !closed { window?.contentView = NSHostingView(rootView: view) }
+    }
+    private var closed = false
+
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) {
+        closed = true
         window?.contentView = nil   // stops its videos
         onClose()
     }
@@ -38,16 +55,23 @@ private final class PostWindow: NSWindow {
     }
 }
 
+/// Downloading again what is missing.
+struct Retry {
+    var running = false
+    var start: () -> Void = {}
+}
+
 struct PostView: View {
     let post: Post
     let folder: URL
+    var retry = Retry()
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                EntryView(entry: post.main, title: post.title, folder: folder, isMain: true)
+                EntryView(entry: post.main, title: post.title, folder: folder, isMain: true, retry: retry)
                 if let quote = post.quote {
-                    EntryView(entry: quote, folder: folder).padding(12)
+                    EntryView(entry: quote, folder: folder, retry: retry).padding(12)
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
                 }
                 HStack(spacing: 18) {
@@ -59,7 +83,7 @@ struct PostView: View {
                 }
                 Divider()
                 ForEach(Array(post.replies.enumerated()), id: \.offset) { _, reply in
-                    EntryView(entry: reply, folder: folder, likes: post.site == .x ? "heart" : "arrow.up")
+                    EntryView(entry: reply, folder: folder, likes: post.site == .x ? "heart" : "arrow.up", retry: retry)
                     Divider()
                 }
                 if post.replies.isEmpty {
@@ -87,6 +111,7 @@ private struct EntryView: View {
     let folder: URL
     var isMain = false
     var likes: String?   // its symbol, where the number isn't shown elsewhere
+    let retry: Retry
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -104,7 +129,7 @@ private struct EntryView: View {
             }
             if let title { Text(title).font(.title2.bold()).textSelection(.enabled) }
             if !entry.text.isEmpty { Text(Self.linked(entry.text)).font(isMain ? .title3 : .body).textSelection(.enabled) }
-            ForEach(Array(entry.media.enumerated()), id: \.offset) { _, media in MediaView(media: media, folder: folder) }
+            ForEach(Array(entry.media.enumerated()), id: \.offset) { _, media in MediaView(media: media, folder: folder, retry: retry) }
             if let likes, let number = entry.likes {
                 Label(number.formatted(.number.notation(.compactName)), systemImage: likes).font(.callout).foregroundStyle(.secondary)
             }
@@ -134,6 +159,7 @@ private struct EntryView: View {
 private struct MediaView: View {
     let media: Post.Media
     let folder: URL
+    let retry: Retry
 
     var body: some View {
         Group {
@@ -144,8 +170,12 @@ private struct MediaView: View {
                     Photo(image: image).aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
                 }
             } else {
-                Label("This \(media.kind == .video ? "video" : "photo") couldn’t be downloaded.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary).padding(12).frame(maxWidth: .infinity).background(.quaternary)
+                VStack(spacing: 6) {
+                    Label("This \(media.kind == .video ? "video" : "photo") couldn’t be downloaded.", systemImage: "exclamationmark.triangle")
+                    if let problem = media.problem, !problem.isEmpty { Text(problem).font(.callout).textSelection(.enabled) }
+                    Button(retry.running ? "Downloading…" : "Try Again", action: retry.start).disabled(retry.running)
+                }
+                .foregroundStyle(.secondary).padding(12).frame(maxWidth: .infinity).background(.quaternary)
             }
         }
         .frame(maxHeight: 560)

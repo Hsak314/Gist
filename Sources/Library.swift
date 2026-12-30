@@ -61,6 +61,15 @@ final class Library {
         return try? JSONDecoder().decode(Post.self, from: data)
     }
 
+    /// Tries again to download what a post is missing. Answers on the main thread; nil if it couldn't be saved.
+    func complete(_ item: Item, then: @escaping (Post?) -> Void) {
+        guard let post = post(of: item) else { return then(nil) }
+        work.addOperation { [self] in
+            let done = try? posts.save(post, in: content(of: item))
+            DispatchQueue.main.async { then(done) }
+        }
+    }
+
     private func folder(of item: Item) -> URL { itemsFolder.appending(path: item.id.uuidString, directoryHint: .isDirectory) }
 
     // MARK: Saving

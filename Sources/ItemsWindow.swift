@@ -153,7 +153,8 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     }
 
     private func show(_ post: Post, of item: Item) {
-        let window = postWindows[item.id] ?? PostWindowController(post, folder: library.content(of: item)) { [weak self] in self?.postWindows[item.id] = nil }
+        let window = postWindows[item.id] ?? PostWindowController(post, folder: library.content(of: item), complete: { [library] in library.complete(item, then: $0) },
+                                                                 onClose: { [weak self] in self?.postWindows[item.id] = nil })
         postWindows[item.id] = window
         window.showWindow(nil)
     }

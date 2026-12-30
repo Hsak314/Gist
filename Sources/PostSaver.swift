@@ -3,7 +3,10 @@ import UniformTypeIdentifiers
 
 /// Downloads a post's photos and videos. Only the files themselves, without cookies: never a page of X or Reddit.
 final class PostSaver {
-    private struct Refused: Error {}
+    private struct Refused: LocalizedError {
+        var why: String, forGood = false
+        var errorDescription: String? { why }
+    }
     private let session: URLSession
 
     init(_ configuration: URLSessionConfiguration = .ephemeral) {
@@ -15,20 +18,23 @@ final class PostSaver {
     /// Redgifs ties its files to the browser that asked for them.
     private static let browser = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 
-    /// Puts everything it can get, and post.json, in `folder`. What can't be downloaded has no file name. Not for the main thread.
+    /// Puts everything it can get, and post.json, in `folder`. What can't be downloaded has no file name; saving again tries only that.
+    /// Not for the main thread.
     func save(_ post: Post, in folder: URL) throws -> Post {
         var post = post
         let entries = [post.main] + (post.quote.map { [$0] } ?? []) + post.replies
         var wanted: [(url: String, kind: Post.Media.Kind)] = []
-        for one in entries.flatMap({ $0.media.map { ($0.url, $0.kind) } }) + entries.compactMap({ $0.author.picture.map { ($0, .photo) } })
+        for one in entries.flatMap({ $0.media.filter { $0.file == nil }.map { ($0.url, $0.kind) } })
+            + entries.compactMap({ $0.author.file == nil ? $0.author.picture.map { ($0, .photo) } : nil })
         where !wanted.contains(where: { $0.url == one.0 }) { wanted.append(one) }
 
+        let round = entries.contains { $0.author.file != nil || $0.media.contains { $0.file != nil || $0.problem != nil } } ? "\(UUID().uuidString.prefix(4))-" : ""
         var got: [String: Post.Media] = [:]
         let lock = NSLock(), all = DispatchGroup()
         for (index, one) in wanted.enumerated() {
             all.enter()
             Task.detached { [self] in
-                let media = try? await download(one.url, one.kind, as: "\(index + 1)", in: folder)
+                let media = await patiently(one.url, one.kind, as: "\(round)\(index + 1)", in: folder)
                 lock.withLock { got[one.url] = media }
                 all.leave()
             }
@@ -36,8 +42,8 @@ final class PostSaver {
         all.wait()
 
         func fill(_ entry: inout Post.Entry) {
-            entry.media = entry.media.map { got[$0.url] ?? $0 }
-            entry.author.file = entry.author.picture.flatMap { got[$0]?.file }
+            entry.media = entry.media.map { $0.file == nil ? got[$0.url] ?? $0 : $0 }
+            entry.author.file = entry.author.file ?? entry.author.picture.flatMap { got[$0]?.file }
         }
         fill(&post.main)
         if var quote = post.quote { fill(&quote); post.quote = quote }
@@ -46,13 +52,39 @@ final class PostSaver {
         return post
     }
 
-    private func download(_ address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL) async throws -> Post.Media {
-        guard let page = URL(string: address) else { throw Refused() }
-        let request = page.host() == "www.redgifs.com" ? try await redgifs(page.lastPathComponent) : URLRequest(url: page)
-        let (temporary, response) = try await session.download(for: request)
+    /// Three tries, unless it's gone for good. Never fails: says why instead.
+    private func patiently(_ address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL) async -> Post.Media {
+        var why = ""
+        for wait in [0, 1, 4] {
+            try? await Task.sleep(for: .seconds(wait))
+            do {
+                guard let page = URL(string: address) else { throw Refused(why: "Not an address", forGood: true) }
+                // Each try asks Redgifs for a new pass: a pass is tied to the network address that asked for it, and a Mac can have two.
+                let sources = page.host() == "www.redgifs.com" ? try await redgifs(page.lastPathComponent) : [page]
+                for (index, source) in sources.enumerated() {
+                    do { return try await download(source, for: address, kind, as: name, in: folder) }
+                    catch where index < sources.count - 1 { why = error.localizedDescription }
+                }
+            } catch {
+                why = error.localizedDescription
+                if (error as? Refused)?.forGood == true { break }
+            }
+        }
+        return Post.Media(kind: kind, url: address, problem: why)
+    }
+
+    private static func check(_ response: URLResponse) throws {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0, host = response.url?.host() ?? "the server"
+        if status != 200 { throw Refused(why: "\(host) answered \(status)", forGood: status == 404 || status == 410) }
+    }
+
+    private func download(_ source: URL, for address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL) async throws -> Post.Media {
+        let (temporary, response) = try await session.download(from: source)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200, let mime = response.mimeType,
-              mime.hasPrefix(kind == .video ? "video/" : "image/") else { throw Refused() }
+        try Self.check(response)
+        guard let mime = response.mimeType, mime.hasPrefix(kind == .video ? "video/" : "image/") else {
+            throw Refused(why: "\(source.host() ?? "The server") sent no \(kind.rawValue) but \(response.mimeType ?? "something unknown")")
+        }
         let file = "\(name).\(UTType(mimeType: mime)?.preferredFilenameExtension ?? (kind == .video ? "mp4" : "jpg"))"
         let saved = folder.appending(path: file)
         try FileManager.default.moveItem(at: temporary, to: saved)
@@ -65,18 +97,21 @@ final class PostSaver {
         return media
     }
 
-    /// Redgifs gives anyone a pass for the day, and with it the address of the video.
-    private func redgifs(_ id: String) async throws -> URLRequest {
+    /// Redgifs gives anyone a pass for the day, and with it the addresses of the video, the best first.
+    private func redgifs(_ id: String) async throws -> [URL] {
         struct Pass: Decodable { let token: String }
         struct Answer: Decodable { struct Gif: Decodable { let urls: [String: String?] }; let gif: Gif }
         func ask<T: Decodable>(_ path: String, _ pass: String? = nil) async throws -> T {
             var request = URLRequest(url: URL(string: "https://api.redgifs.com/v2/")!.appending(path: path))
             if let pass { request.setValue("Bearer \(pass)", forHTTPHeaderField: "Authorization") }
-            return try JSONDecoder().decode(T.self, from: await session.data(for: request).0)
+            let (data, response) = try await session.data(for: request)
+            try Self.check(response)
+            return try JSONDecoder().decode(T.self, from: data)
         }
         let pass: Pass = try await ask("auth/temporary")
         let answer: Answer = try await ask("gifs/\(id.lowercased())", pass.token)
-        guard let url = ["hd", "sd"].lazy.compactMap({ answer.gif.urls[$0] ?? nil }).first.flatMap(URL.init), url.scheme == "https" else { throw Refused() }
-        return URLRequest(url: url)
+        let found = ["hd", "sd"].compactMap { answer.gif.urls[$0] ?? nil }.compactMap { URL(string: $0) }.filter { $0.scheme == "https" }
+        if found.isEmpty { throw Refused(why: "Redgifs gave no address for it") }
+        return found
     }
 }

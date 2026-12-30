@@ -16,6 +16,8 @@ struct Post: Codable, Hashable {
         /// Its name in Content/. Nil if it couldn't be downloaded.
         var file: String?
         var width: Double?, height: Double?
+        /// Why it couldn't be downloaded.
+        var problem: String?
     }
     struct Entry: Codable, Hashable {
         var author: Author

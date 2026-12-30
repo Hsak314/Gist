@@ -200,9 +200,15 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(sameBytes(posted, png), "post: photo saved, and it's the tile's picture")
         let clip = post?.main.media.first { $0.kind == .video }?.file
         check(clip.flatMap { try? Data(contentsOf: library.content(of: posted!).appending(path: $0)) } == PretendWeb.video, "post: Redgifs video saved")
+        check(PretendWeb.asked.contains("h.mp4") && PretendWeb.passes == 2, "post: Redgifs refused the first pass and the large file; a new pass and the smaller one worked")
+        check(post?.main.media[2].problem == "i.redd.it answered 404", "post: says why a photo is missing")
+        PretendWeb.goneIsBack = true
+        let completed: Post? = await withCheckedContinuation { back in library.complete(posted!) { back.resume(returning: $0) } }
+        check(completed.flatMap { $0.main.media[2].file }.flatMap { try? Data(contentsOf: library.content(of: posted!).appending(path: $0)) } == png
+              && completed?.main.media[0].file == post?.main.media[0].file && library.post(of: posted!) == completed, "post: Try Again gets what was missing and keeps the rest")
         check(post?.main.media.count == 3 && post?.main.media[2].file == nil, "post: a photo that's gone is marked; one from elsewhere isn't even asked for")
         check(post?.replies.count == 20 && post?.replies.last?.text == "Comment 20" && post?.replies[0].author.file == nil, "post: the first 20 comments")
-        check(PretendWeb.asked.allSatisfy { $0.hasSuffix("redd.it") || $0.hasSuffix("redgifs.com") }, "post: only its own files were asked for")
+        check(PretendWeb.asked.allSatisfy { $0.hasSuffix("redd.it") || $0.hasSuffix("redgifs.com") || $0 == "h.mp4" }, "post: only its own files were asked for")
         let relinked = await dragOut("post", posted)
         check(relinked?.kind == .link && relinked?.url == address && relinked?.post == nil, "post dragged out: its link")
         let fake = await drop("post from another site", postDrag(json.replacingOccurrences(of: "www.reddit.com", with: "evil.example"), address))
@@ -353,7 +359,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 final class PretendWeb: URLProtocol {
     static var photo = Data()
     static let video = Data("not really a video".utf8)
-    private(set) static var asked: Set<String> = []
+    private(set) static var asked: Set<String> = [], passes = 0
+    static var goneIsBack = false
     private static let lock = NSLock()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -361,14 +368,22 @@ final class PretendWeb: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         let url = request.url!
-        _ = Self.lock.withLock { Self.asked.insert(url.host() ?? "") }
+        let passes = Self.lock.withLock {
+            Self.asked.insert(url.host() ?? "")
+            if url.lastPathComponent == "h.mp4" { Self.asked.insert("h.mp4") }
+            if url.lastPathComponent == "temporary" { Self.passes += 1 }
+            return Self.passes
+        }
         let hasPass = request.value(forHTTPHeaderField: "Authorization") == "Bearer pass"
         let (status, type, data): (Int, String, Data) = switch url.absoluteString {
         case "https://i.redd.it/one.png": (200, "image/png", Self.photo)
+        case "https://i.redd.it/gone.png" where Self.goneIsBack: (200, "image/png", Self.photo)
+        case "https://api.redgifs.com/v2/gifs/happycat" where passes == 1: (401, "application/json", Data("{}".utf8))
         case "https://api.redgifs.com/v2/auth/temporary": (200, "application/json", Data(#"{"token":"pass"}"#.utf8))
         case "https://api.redgifs.com/v2/gifs/happycat" where hasPass:
             (200, "application/json", Data(#"{"gif":{"urls":{"sd":"https://media.redgifs.com/s.mp4","hd":"https://media.redgifs.com/h.mp4","html":null}}}"#.utf8))
-        case "https://media.redgifs.com/h.mp4": (200, "video/mp4", Self.video)
+        case "https://media.redgifs.com/h.mp4": (403, "text/html", Data())
+        case "https://media.redgifs.com/s.mp4": (200, "video/mp4", Self.video)
         default: (404, "text/html", Data("Not found".utf8))
         }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": type])!, cacheStoragePolicy: .notAllowed)

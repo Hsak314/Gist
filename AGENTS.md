@@ -31,6 +31,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - Next: what comes next, and the name.
 
 ## Decisions
+- 2026-12-30: a download is tried three times (Redgifs each time with a new pass, then its smaller file), a post says why something is
+  missing, and Try Again fetches only that. A real Redgifs video had failed once on a Mac for a reason nobody could see.
 - 2026-12-30: scrolling over a video scrolls the post. macOS's player keeps it for itself otherwise, and the replies couldn't be reached.
 - 2026-12-29: a tile takes the first press while another app is in front, as in Finder. Before, that press only brought the app
   forward, and the drag was lost.
