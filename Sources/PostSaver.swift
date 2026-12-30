@@ -32,7 +32,7 @@ final class PostSaver {
             }
         }
         all.wait()
-        if allowance.isDeclined { throw Allowance.Declined() }
+        try allowance.settle()
 
         func fill(_ entry: inout Post.Entry) {
             entry.media = entry.media.map { old in
