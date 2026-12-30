@@ -93,6 +93,23 @@ final class Downloads {
         throw URLError(.unknown)
     }
 
+    /// A picture or font that a page's own look needs. Nothing, when it can't be had: the page then shows without it.
+    func part(_ url: URL, as name: String, in folder: URL, _ terms: Terms) async -> String? {
+        await terms.gate.enter()
+        defer { Task { await terms.gate.leave() } }
+        for wait in [0, 1] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard (try? await terms.allowance.turn()) != nil, let ask = try? request(url, terms) else { return nil }
+            guard let (data, response) = try? await session.data(for: ask, delegate: Watcher(Progress(), terms, nil)), (try? Self.check(response)) != nil else { continue }
+            let mime = response.mimeType ?? "", start = data.prefix(4)
+            let font = [Data("wOF2".utf8): "woff2", Data("wOFF".utf8): "woff", Data("OTTO".utf8): "otf", Data([0, 1, 0, 0]): "ttf", Data("true".utf8): "ttf"][Data(start)]
+            guard let type = font ?? (mime.hasPrefix("image/") ? UTType(mimeType: mime)?.preferredFilenameExtension : nil) else { return nil }
+            terms.allowance.report(name, got: Int64(data.count), whole: Int64(data.count), isPhoto: false)
+            return (try? data.write(to: folder.appending(path: "\(name).\(type)"))) == nil ? nil : "\(name).\(type)"
+        }
+        return nil
+    }
+
     private func download(_ source: URL, for address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL, _ progress: Progress, _ terms: Terms) async throws -> Post.Media {
         if source.pathExtension == "m3u8" {
             let file = "\(name).mp4", saved = folder.appending(path: file)

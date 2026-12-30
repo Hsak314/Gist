@@ -293,6 +293,30 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let mended: Page? = await withCheckedContinuation { back in library.complete(page: walked!) { back.resume(returning: $0) } }
         check(mended?.missing == 1 && fm.fileExists(atPath: library.content(of: walked!).appending(path: "Pictures/002.png").path) && library.page(of: walked!)?.missing == 1, "web page: Try Again gets what was missing")
 
+        // The same page with its own look: styles that name other styles, a font in use and one not, an icon, a part with its own styles
+        let looks = #","original":{"html":"<h1 class='a'>Own look</h1><img src='gist:0'><svg><g>gist-use:0#cat;</g></svg><script>document.title='ran'</script><x-box><template shadowrootmode='open'><style>gist-sheets:0</style><b>Inside</b></template></x-box>","root":[["class","dark"],["onclick","alert(1)"]],"body":[],"sheets":[{"url":"https://site.example/look/one.css"},{"css":"b { color: red }</style><script>1</script>"}],"shadows":[[{"css":"b { color: rgb(7, 8, 9) }"}]],"files":["https://site.example/tree.png"],"sprites":["https://site.example/look/icons.svg"],"fonts":[{"family":"\"Fine\"","weight":"400","style":"normal","range":"U+0-FF"}],"loaded":["https://site.example/look/back.png"],"width":1000}}"#
+        let dressed = await drop("own look", pageDrag(String(pageJSON(walk, words, ["https://site.example/tree.png"]).dropLast()) + looks, walk)).first
+        if let dressed, let page = library.page(of: dressed) {
+            let place = library.content(of: dressed), html = (try? String(contentsOf: place.appending(path: Original.fileName), encoding: .utf8)) ?? ""
+            let files = (try? fm.contentsOfDirectory(atPath: place.appending(path: Original.folder).path))?.sorted() ?? []
+            check(page.originalWidth == 1000 && page.original == nil && files.count == 2 && files.contains { $0.hasSuffix(".woff2") }, "own look: its font and picture beside it, once, and only those in use (\(files))")
+            check(!html.contains("<script") && !html.contains("onclick") && !html.contains("https://") && html.contains("default-src 'none'"), "own look: nothing that runs or asks for something")
+            let window = PageWindowController(page, folder: place, complete: { $0(nil); return Progress() }, onClose: {})
+            window.show(original: true)
+            window.showWindow(nil)
+            for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
+            try await Task.sleep(for: .milliseconds(300))
+            func ask(_ script: String) async -> String { (try? await window.web.evaluateJavaScript(script)).map { "\($0)" } ?? "nothing" }
+            let seen = await ask("[getComputedStyle(document.querySelector('h1')).color, getComputedStyle(document.querySelector('x-box').shadowRoot.querySelector('b')).color, document.images[0].naturalWidth > 0, document.querySelectorAll('svg svg path').length, document.title].join(' | ')")
+            check(seen == "rgb(1, 2, 3) | rgb(7, 8, 9) | true | 1 | A walk", "own look: drawn with its styles, picture and icon (\(seen))")
+            check(window.window!.frame.width >= min(1000, NSScreen.main?.visibleFrame.width ?? 1000), "own look: as wide as it was in the browser")
+            window.show(original: false)
+            for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
+            let back = await ask("document.querySelector('h1')?.textContent ?? ''")
+            check(window.isOriginal == false && back == "A walk", "own look: and back to Gist's (\(back))")
+            window.close()
+        } else { check(false, "own look: saved") }
+
         func comic(_ name: String, _ count: Int) -> String {
             let leaves = (1...count).map { #"{"page":"https://site.example/\#(name)/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
             return pageJSON("https://site.example/\(name)/", #"{"t":"p","c":["By Ada"]},{"t":"div","c":[{"t":"gallery","direct":false,"items":[\#(leaves)]}]}"#, [])
@@ -569,6 +593,14 @@ final class PretendWeb: URLProtocol {
             case "tree.png", "big", "small": (type, data) = ("image/png", photo)
             case "gone.png" where Self.goneIsBack: (type, data) = ("application/octet-stream", photo)
             case "large": (type, data) = ("image/png", photo + Data(count: 3_000_000))
+            case "look":
+                switch parts.last {
+                case "one.css": (type, data) = ("text/css", Data("@import 'two.css';\n@font-face { font-family: Fine; src: url(fine.woff2) format('woff2'); unicode-range: U+0000-00FF }\n@font-face { font-family: Fine; font-weight: 700; src: url(bold.woff2) }\nbody { background: url(back.png) } i { background: url(unused.png) }".utf8))
+                case "two.css": (type, data) = ("text/css", Data("h1 { color: rgb(1, 2, 3) }".utf8))
+                case "icons.svg": (type, data) = ("image/svg+xml", Data("<svg><symbol id='dog'></symbol><symbol id='cat' viewBox='0 0 9 9'><path d='M0 0h9v9z'/></symbol></svg>".utf8))
+                case "back.png", "unused.png": (type, data) = ("image/png", photo)
+                default: (type, data) = ("font/woff2", Data("wOF2 not really".utf8))
+                }
             case "comic":   // also the next page's picture, a logo, and an icon
                 let n = Int(parts.last ?? "") ?? 0
                 (type, data) = ("text/html", Data("<img src='/logo.png' width=400 height=90><img src='/i/\(n).png' width=16 height=16><a href='/comic/\(n + 1)/'><img class=x data-src=\"/big/comic\(n).png\" src='data:image/gif;base64,R0'></a><img src='/big/comic\(n + 1).png'>".utf8))

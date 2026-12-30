@@ -71,6 +71,8 @@ struct Page: Codable {
     var media: [Post.Media]
     /// Pictures the browser hadn't loaded, so that nothing is known about them.
     var unread: Int?
+    /// Its own look, until it's saved; then only how wide it was.
+    var original: Original?, originalWidth: Double?
 
     static let mostLeaves = 2000
     static let fileName = "page.json", shown = "Page.html"
@@ -129,7 +131,7 @@ struct Page: Codable {
 
     // MARK: Showing it
 
-    private static func escape(_ text: String) -> String {
+    static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
     private static func link(_ address: String?) -> String? {
@@ -250,6 +252,8 @@ extension Page {
         page.site = String(site.prefix(100))
         page.media = media.prefix(1000).map(clean)
         page.leaves = leaves.prefix(Self.mostLeaves).map { Leaf(page: $0.page, small: $0.small) }
+        page.originalWidth = nil
+        if let look = original, look.html.utf8.count > 12_000_000 || look.files.count > 2000 { page.original = nil }
         page.more = Array(more.filter { URL(string: $0)?.host() == URL(string: url)?.host() }.prefix(200))
         return page
     }

@@ -312,6 +312,105 @@
              rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
   };
 
+  // ---- Its own look ----
+  // The page as the site draws it: its parts without anything that runs, and which style sheets it uses. The app downloads those.
+  // `gist:3` stands for the fourth of `files`.
+  const original = () => {
+    const files = [], places = new Map(), sprites = [], MOST = 400;
+    const file = url => {
+      if (!url) return null;
+      if (/^data:image\//.test(url)) return url.length < 200_000 ? url : null;
+      const u = web(url);
+      if (!u || !places.has(u) && files.length >= MOST) return null;
+      if (!places.has(u)) { places.set(u, files.length); files.push(u); }
+      return `gist:${places.get(u)}`;
+    };
+    const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const GONE = new Set(['script', 'noscript', 'template', 'link', 'meta', 'base', 'title', 'object', 'embed', 'style', 'audio', 'source', 'track', 'dialog']);
+    const EMPTY = new Set(['area', 'br', 'col', 'hr', 'img', 'input', 'wbr']);
+    const styled = css => css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/g, (_, a, b, c) => `url("${file((a ?? b ?? c).trim()) ?? 'data:,'}")`);
+    const attributes = e => [...e.attributes].filter(({ name }) => !/^on|^(nonce|integrity|src|srcset|sizes|loading|action|formaction|ping|target|poster|autofocus|srcdoc|background|http-equiv|download|contenteditable|tabindex)$/i.test(name) && /^[\w:.-]+$/.test(name) && !/^data-(?!theme|color|mode|style|layout|variant|size|state|type|dark|bs-)/i.test(name))
+      .flatMap(({ name, value }) => {
+        if (name === 'style') return [[name, styled(value)]];
+        if (/(^|:)href$/i.test(name)) return value.startsWith('#') ? [[name, value]] : e.localName === 'a' ? (web(value) ? [['href', web(value)]] : []) : [];
+        return [[name, value]];
+      });
+    const sheet = s => {   // its address, or what is written in it
+      try {
+        if (s.disabled || s.media?.mediaText && !matchMedia(s.media.mediaText).matches) return [];
+        if (s.href) return [{ url: s.href }];
+        const written = s.ownerNode?.textContent ?? '';
+        // Scripts can change it without a trace in what is written; as in Chromium, what is written counts only when it's still so.
+        const now = [...s.cssRules];
+        let isSame = false;
+        if (written.trim()) try {
+          const fresh = new CSSStyleSheet(); fresh.replaceSync(written);
+          isSame = /@import/i.test(written) || fresh.cssRules.length === now.length;
+        } catch { isSame = true; }
+        return [{ css: isSame ? written : now.map(r => r.cssText).join('\n') }];
+      } catch { return []; }
+    };
+    const sheets = root => [...root.styleSheets, ...(root.adoptedStyleSheets ?? [])].flatMap(sheet);
+    const box = (e, more = '') => { const { width, height } = e.getBoundingClientRect(); return `display:inline-block;width:${Math.round(width)}px;height:${Math.round(height)}px;max-width:100%;${more}`; };
+    const shadows = [];
+    // What lies over the page can't be closed without scripts. The rule for the middle of the window is Chromium's.
+    const inTheWay = e => {
+      const s = getComputedStyle(e);
+      if (s.position !== 'fixed' || s.display === 'none') return false;
+      const r = e.getBoundingClientRect(), x = innerWidth / 2, y = innerHeight / 2;
+      return Number(s.zIndex) >= 50 && r.left <= x && r.right >= x && r.top <= y && r.bottom >= y
+        || /cookie|consent|gdpr|onetrust|didomi|paywall|backdrop/i.test(`${e.id} ${e.getAttribute('class') ?? ''}`);
+    };
+    const shadowOf = e => { try { return chrome.dom.openOrClosedShadowRoot(e); } catch { return e.shadowRoot; } };
+    const film = filmID();
+    const write = (node, depth) => {
+      if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
+      if (node.nodeType !== Node.ELEMENT_NODE || node === handle || depth > 200) return '';
+      const name = node.localName;
+      if (GONE.has(name) || node.hidden === true || !/^[a-z][\w.-]*$/i.test(name)) return '';
+      if (node.id === 'movie_player' && film) return `<img src="${file(`https://i.ytimg.com/vi/${film}/maxresdefault.jpg`)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
+      if (name === 'iframe') {
+        const url = web(node.getAttribute('src') ?? '');
+        return url && PLAYERS.test(new URL(url).hostname) ? `<a href="${escape(url)}" style="${box(node, 'background:#222;color:#fff;text-align:center;padding-top:20px;box-sizing:border-box')}">Watch on ${escape(new URL(url).hostname.replace(/^www\./, ''))}</a>` : '';
+      }
+      if (name === 'video' || name === 'canvas') {
+        let still = name === 'video' ? file(node.getAttribute('poster')) : null;
+        if (name === 'canvas') try { const data = node.width * node.height < 4e6 ? node.toDataURL('image/webp', 0.8) : ''; still = data.length < 400_000 ? data : null; } catch { /* another site's */ }
+        return `<${still ? 'img' : 'span'} class="${escape(node.getAttribute('class') ?? '')}" style="${box(node, `object-fit:cover;${name === 'video' ? 'background:#222' : ''}`)}"${still ? ` src="${still}" alt=""` : ''}>${still ? '' : '</span>'}`;
+      }
+      if (name === 'use') {   // an icon out of a file with many
+        const [url, id] = (node.getAttribute('href') ?? node.getAttribute('xlink:href') ?? '').split('#');
+        if (url && id && web(url)) {
+          if (!sprites.includes(web(url))) sprites.push(web(url));
+          return `<g class="${escape(node.getAttribute('class') ?? '')}">gist-use:${sprites.indexOf(web(url))}#${escape(encodeURIComponent(id))};</g>`;
+        }
+      }
+      if (inTheWay(node)) return '';
+      const own = attributes(node);
+      if (name === 'img') { const src = file(node.complete && node.naturalWidth > 1 && !isLarge(node) ? node.currentSrc || node.src : address(node)); if (src) own.push(['src', src]);
+        // A sharper file than the one shown would take more room.
+        const { width, height } = node.getBoundingClientRect();
+        if (src && width && !node.hasAttribute('width') && !node.hasAttribute('height') && node.hasAttribute('srcset')) own.push(['width', Math.round(width)], ['height', Math.round(height)]); }
+      if (name === 'input') { if (node.type === 'password' || node.type === 'hidden') return ''; own.push(['value', node.value], ['disabled', '']); }
+      if (name === 'details' && node.open && !node.hasAttribute('open')) own.push(['open', '']);
+      const start = `<${name}${own.map(([n, v]) => ` ${n}="${escape(v)}"`).join('')}>`;
+      if (EMPTY.has(name)) return start;
+      let inside = '';
+      const shadow = shadowOf(node);
+      if (shadow) {
+        inside = `<template shadowrootmode="open"><style>gist-sheets:${shadows.push(sheets(shadow)) - 1}</style>${[...shadow.childNodes].map(n => write(n, depth + 1)).join('')}</template>`;
+      }
+      if (name === 'textarea') return `${start}${escape(node.value)}</${name}>`;
+      return `${start}${inside}${[...node.childNodes].map(n => write(n, depth + 1)).join('')}</${name}>`;
+    };
+    const html = [...document.body.childNodes].map(n => write(n, 0)).join('');
+    if (html.length > 6_000_000) return null;
+    const loaded = performance.getEntriesByType('resource').filter(r => /^(css|link|img|other|early-hints)$/.test(r.initiatorType)).map(r => r.name).filter(n => n.length < 2000);
+    // Browsers don't say which fonts another site's style sheet loaded, but do say which are in use.
+    const fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => ({ family: f.family, weight: f.weight, style: f.style, range: f.unicodeRange }));
+    return { html, root: attributes(document.documentElement), body: attributes(document.body), sheets: sheets(document), shadows, files, sprites, fonts, loaded, width: innerWidth, quirks: document.compatMode === 'BackCompat' };
+  };
+
   // ---- The handle ----
   const handle = document.createElement('div');
   const style = { all: 'initial', position: 'fixed', right: '0', top: '50%', transform: 'translateY(-50%)', 'z-index': '2147483647', padding: '10px 6px',
@@ -348,7 +447,10 @@
     event.stopImmediatePropagation();
     const { dataTransfer } = event;
     try {
-      const page = describe(), json = JSON.stringify(page);
+      const page = describe();
+      try { page.original = original(); } catch (error) { console.warn('Gist: without its own look.', error); }
+      let json = JSON.stringify(page);
+      if (json.length > 12_000_000) { delete page.original; json = JSON.stringify(page); }
       if (!page.content.length || json.length > 12_000_000) tell('Only the link');
       else {
         dataTransfer.setData(TYPE, json);

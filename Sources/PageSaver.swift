@@ -15,7 +15,12 @@ final class PageSaver {
             done.signal()
         }
         done.wait()
-        let page = try result.get()
+        var page = try result.get()
+        if let look = page.original {
+            try Data(look.html.utf8).write(to: folder.appending(path: Original.fileName))
+            page.originalWidth = look.width
+            page.original = nil
+        }
         try Data(page.plainText.utf8).write(to: folder.appending(path: "Page.txt"))
         try Data(page.html.utf8).write(to: folder.appending(path: Page.shown))
         try JSONEncoder().encode(page).write(to: folder.appending(path: Page.fileName))
@@ -43,7 +48,9 @@ final class PageSaver {
             case .miniature: 1
             }
         }
-        progress.totalUnitCount = max(1, jobs.reduce(0) { $0 + weight($1) })
+        let dressing = Progress(totalUnitCount: 1), looks: Int64 = page.original == nil ? 0 : 40
+        progress.totalUnitCount = max(1, jobs.reduce(0) { $0 + weight($1) } + looks)
+        if looks > 0 { progress.addChild(dressing, withPendingUnitCount: looks) }
 
         let finder = pages.isEmpty || page.isDirect ? nil : await finder(leaves, terms)
         // Pages that come later get names of their own, as what is saved keeps its name.
@@ -90,9 +97,26 @@ final class PageSaver {
                 }
             }
         }
+        if var look = page.original {
+            // Pictures that are there already aren't downloaded twice.
+            let here = Dictionary(page.media.compactMap { one in one.file.map { (one.url, $0) } }, uniquingKeysWith: { first, _ in first })
+            try FileManager.default.createDirectory(at: folder.appending(path: Original.folder), withIntermediateDirectories: true)
+            let count = Count()
+            look.html = await look.dressed(title: page.title, at: page.url, file: { [downloads] url in
+                if let file = here[url.absoluteString] { return file }
+                return await downloads.part(url, as: "\(Original.folder)/\(Self.number(count.next()))", in: folder, terms)
+            }, text: { [downloads] url in try? await downloads.text(url, terms) })
+            page.original = look
+        }
+        dressing.completedUnitCount = 1
         try await allowance.turn()
         if !leaves.isEmpty { page.leaves = leaves }
         return page
+    }
+    private final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last = -1
+        func next() -> Int { lock.withLock { last += 1; return last } }
     }
     private static func number(_ index: Int) -> String { String(format: "%03d", index + 1) }
 
