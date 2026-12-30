@@ -85,6 +85,9 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
             return tile
         }
 
+        grid.identify = { [unowned self] in source.itemIdentifier(for: $0) }
+        grid.find = { [unowned self] in source.indexPath(for: $0) }
+
         let scroll = NSScrollView()
         scroll.documentView = grid
         scroll.hasVerticalScroller = true
@@ -254,18 +257,46 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     }
 }
 
-/// Double-clicking a tile opens it; right-clicking selects it first, as in Finder.
+/// Double-clicking a tile opens it; right-clicking selects it first, as in Finder. Shift-clicking selects everything from the last
+/// clicked tile to this one.
 final class ItemsGrid: NSCollectionView {
     var onOpen: (IndexPath) -> Void = { _ in }
+    /// Which item is at a place, and where an item is: things arrive while others are selected.
+    var identify: (IndexPath) -> UUID? = { _ in nil }, find: (UUID) -> IndexPath? = { _ in nil }
     var dragBegan = false
+    private var last: UUID?, range: Set<IndexPath> = []
 
     override func mouseDown(with event: NSEvent) {
         let path = indexPathForItem(at: convert(event.locationInWindow, from: nil))
         dragBegan = false
+        if event.modifierFlags.contains(.shift), let path {
+            let start = last.flatMap(find) ?? selectionIndexPaths.min() ?? path, new = Self.all(from: start, to: path)
+            // Another ⇧-click changes the range; with ⌘ what else is selected stays.
+            deselectItems(at: (event.modifierFlags.contains(.command) ? range : selectionIndexPaths).subtracting(new))
+            selectItems(at: new, scrollPosition: [])
+            range = new
+            last = identify(start)
+            window?.makeFirstResponder(self)
+            return
+        }
+        range = []
+        last = path.flatMap(identify)
         super.mouseDown(with: event)   // selects, or starts a drag
         guard event.clickCount == 2, !dragBegan, let path,
               event.modifierFlags.isDisjoint(with: [.command, .shift, .control]) else { return }
         onOpen(path)
+    }
+
+    /// All in one section.
+    static func all(from: IndexPath, to: IndexPath) -> Set<IndexPath> {
+        Set((min(from.item, to.item)...max(from.item, to.item)).map { IndexPath(item: $0, section: to.section) })
+    }
+
+    /// ⌘⌫ is in the menu, as in Finder; ⌫ alone works too.
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == "\u{7f}", event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]), !selectionIndexPaths.isEmpty {
+            NSApp.sendAction(#selector(ItemsViewController.delete(_:)), to: nil, from: self)
+        } else { super.keyDown(with: event) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

@@ -71,6 +71,17 @@ check(p3?.replies[0].replyCount === 3 && p3.replies[0].reposts === 0 && p3.repli
 check(p3?.quote?.url === 'https://x.com/bob/status/2079000000000000002', 'X since late 2026: the address of the quoted post');
 check(p3?.quote?.text === 'The quoted one' && p3.quote.author.name === 'Bob' && p3.quote.author.handle === '@bob' && p3.quote.created && p3.quote.media.length === 1, 'X since late 2026: quoted post with its picture');
 check(JSON.stringify(p3?.replies.map(r => r.text)) === JSON.stringify([1, 2, 3, 4, 5].map(i => `Reply number ${i}`)) && p3.replies[0].likes === 7 && p3.replies[0].author.handle === '@reader1', 'X since late 2026: the replies; no advert, no "Discover more"');
+await page.evaluate(() => {   // videos that never played: one that React knows, one in the page's own script
+  const add = (id, react) => { const v = document.createElement('div'), i = document.createElement('img'); i.src = `https://pbs.twimg.com/amplify_video_thumb/${id}/img/z.jpg`; v.append(i); document.querySelector('#main').append(v);
+    if (react) v.__reactFiber$a = { memoizedProps: { children: [] }, return: { memoizedProps: { player: { media: { variants: [{ src: `https://video.twimg.com/amplify_video/${id}/vid/avc1/640x360/s.mp4?tag=9` }, { src: `https://video.twimg.com/amplify_video/${id}/vid/avc1/1920x1080/b.mp4?tag=9` }] } } }, return: null } }; };
+  add('501', true); add('502', false);
+  const s = document.createElement('script'); s.type = 'text/plain'; s.textContent = JSON.stringify({ a: 'https://video.twimg.com/ext_tw_video/502/pu/pl/m.m3u8?tag=1&v=2' }).replaceAll('/', '\\u002F').replace('&', '\\u0026'); document.body.append(s);
+  const views = document.querySelector('#main a[href$="/analytics"]'); views.removeAttribute('aria-label'); views.innerHTML = '<span>21M</span><span>Views</span>';
+});
+const silent = (await drag(handle())).post;
+check(silent?.main.media.some(m => m.url.endsWith('/501/vid/avc1/1920x1080/b.mp4?tag=9')), 'X since late 2026: a video that never played, from what draws it');
+check(silent?.main.media.some(m => m.url === 'https://video.twimg.com/ext_tw_video/502/pu/pl/m.m3u8?tag=1&v=2'), 'X since late 2026: a video that never played, from the page itself');
+check(silent?.main.views === 21e6, `X since late 2026: 21M views are 21 million (${silent?.main.views})`);
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor(); await drag(handle());
 check(await page.getByText('Only the link').count() === 1, 'the handle says so when only the link came along');
 

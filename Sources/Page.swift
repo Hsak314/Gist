@@ -14,12 +14,14 @@ struct Page: Codable {
         var t = "", c: [Node]?
         /// A link's address; a picture's place in `media`, and its description.
         var h: String?, m: Int?, a: String?
+        /// How it's shown: one of `styles`.
+        var s: String?
         /// Miniatures.
         var direct: Bool?, items: [Leaf]?
         /// Pages with the rest of them, until they have been read.
         var more: [String]?
 
-        private enum Key: CodingKey { case t, c, h, m, a, direct, items, more }
+        private enum Key: CodingKey { case t, c, h, m, a, s, direct, items, more }
         init(from decoder: Decoder) throws {
             if let text = try? decoder.singleValueContainer().decode(String.self) { self.text = text; return }
             let box = try decoder.container(keyedBy: Key.self)
@@ -28,6 +30,7 @@ struct Page: Codable {
             h = try box.decodeIfPresent(String.self, forKey: .h)
             m = try box.decodeIfPresent(Int.self, forKey: .m)
             a = try box.decodeIfPresent(String.self, forKey: .a)
+            s = try box.decodeIfPresent(String.self, forKey: .s)
             direct = try box.decodeIfPresent(Bool.self, forKey: .direct)
             items = try box.decodeIfPresent([Leaf].self, forKey: .items)
             more = try box.decodeIfPresent([String].self, forKey: .more)
@@ -43,6 +46,7 @@ struct Page: Codable {
             try box.encodeIfPresent(h, forKey: .h)
             try box.encodeIfPresent(m, forKey: .m)
             try box.encodeIfPresent(a, forKey: .a)
+            try box.encodeIfPresent(s, forKey: .s)
             try box.encodeIfPresent(direct, forKey: .direct)
             try box.encodeIfPresent(items, forKey: .items)
             try box.encodeIfPresent(more, forKey: .more)
@@ -133,7 +137,9 @@ struct Page: Codable {
         return escape(address)
     }
     private static let shownKinds: Set = ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "table", "thead", "tbody",
-                                          "tr", "td", "th", "figure", "figcaption", "sub", "sup", "dl", "dt", "dd"]
+                                          "tr", "td", "th", "figure", "figcaption", "sub", "sup", "dl", "dt", "dd", "span"]
+    /// Someone with a picture, their name, small print, a box, a button.
+    private static let styles: Set = ["person", "name", "small", "box", "button"]
 
     private static func tag(_ media: Post.Media, _ description: String? = nil) -> String {
         guard let file = media.file else {
@@ -164,7 +170,9 @@ struct Page: Codable {
                         let small = leaf.miniature?.file != nil ? leaf.miniature : leaf.picture?.file != nil ? leaf.picture : nil
                         return "<a href=\"#page\(index + 1)\">\(small.map { Self.tag($0, "Page \(index + 1)") } ?? "<b>\(index + 1)</b>")</a>"
                     }.joined() + "</nav>"
-                default: return Self.shownKinds.contains(node.t) ? "<\(node.t)>\(inside)</\(node.t)>" : inside
+                default:
+                    let style = node.s.flatMap { Self.styles.contains($0) ? " class=\"\($0)\"" : nil } ?? ""
+                    return Self.shownKinds.contains(node.t) ? "<\(node.t)\(style)>\(inside)</\(node.t)>" : inside
                 }
             }.joined()
         }
@@ -177,6 +185,7 @@ struct Page: Codable {
         }.joined() + "</section>"
         let date = published.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .long, time: .omitted) }
         let facts = [Self.link(url).map { "<a href=\"\($0)\">\(Self.escape(site))</a>" }, author.map(Self.escape), date.map(Self.escape)].compactMap { $0 }.joined(separator: " · ")
+        let isFilm = content.contains { $0.s == "person" }   // who made it and when is in it already
         let rest = more.isEmpty ? "" : "<p class=\"missing\">\(more.count) further pages of miniatures couldn’t be read, so some of this comic is missing. Try Again, or save those pages by themselves.</p>"
         let lost = (unread ?? 0) > 0 ? "<p class=\"missing\">\(unread!) pictures weren’t loaded in the browser when this was saved. To have them, scroll to the end of the page there and save it again.</p>" : ""
         return """
@@ -191,7 +200,7 @@ struct Page: Codable {
         </style>
         </head>
         <body class="\(isStrip && leaves.isEmpty ? "strip" : "")" id="top">
-        <header>\(titleInside == true ? "" : "<h1>\(Self.escape(title))</h1>")<p class="facts">\(facts)</p></header>
+        <header>\(titleInside == true ? "" : "<h1>\(Self.escape(title))</h1>")\(isFilm ? "" : "<p class=\"facts\">\(facts)</p>")</header>
         <main>\(show(content))</main>
         \(rest)\(lost)\(pages)
         </body>
@@ -203,9 +212,14 @@ struct Page: Codable {
     :root { color-scheme: light dark; }
     body { font: 17px/1.55 -apple-system, system-ui, sans-serif; max-width: 700px; margin: 0 auto; padding: 24px 20px 60px; overflow-wrap: break-word; }
     h1, h2, h3, h4 { line-height: 1.25; } h1 { font-size: 1.8em; margin: .4em 0; }
-    div { margin: .5em 0; } a { color: LinkText; text-decoration: none; } a:hover { text-decoration: underline; }
+    div { margin: .5em 0; } a { color: light-dark(#0066cc, #5eaaff); text-decoration: none; } a:hover { text-decoration: underline; }
     img, video { max-width: 100%; height: auto; border-radius: 8px; } audio { width: 100%; }
-    p img[width="48"][height="48"] { width: 36px; border-radius: 50%; vertical-align: middle; margin-inline-end: 4px; }
+    hr { border: 0; border-top: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); margin: 1.5em 0; }
+    .person { display: flex; gap: 12px; align-items: flex-start; margin: 18px 0; } .person > img { width: 40px; height: 40px; border-radius: 50%; flex: none; }
+    .name { flex: 1; min-width: 0; margin: 0; line-height: 1.4; } .name p { margin: .25em 0; } .name strong a { color: inherit; }
+    .small { color: GrayText; font-size: .82em; margin: 0; }
+    .button a { display: block; padding: 7px 16px; border-radius: 99px; font-size: .88em; font-weight: 600; color: Canvas; background: CanvasText; white-space: nowrap; } .button { margin: 0; align-self: center; }
+    .box { padding: 12px 16px; border-radius: 12px; background: color-mix(in srgb, CanvasText 6%, Canvas); font-size: .92em; } .box p { margin: .7em 0; } .box p:first-child { margin-top: 0; } .box p:last-child { margin-bottom: 0; }
     figure { margin: 1.2em 0; } figcaption, .facts, .missing { color: GrayText; font-size: .88em; }
     .missing { display: block; padding: 14px; border: 1px solid; border-radius: 8px; }
     pre { overflow-x: auto; padding: 12px; background: color-mix(in srgb, CanvasText 7%, Canvas); border-radius: 8px; } pre, code { font: .88em ui-monospace, monospace; }

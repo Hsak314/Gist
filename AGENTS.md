@@ -20,7 +20,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## State
 - 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open (a color opens the Colors panel),
-  dragging one or several items into other apps. What hovers is shown first in the library; what is being saved shows its progress.
+  dragging one or several items into other apps, ⇧-click for a range, ⌘⌫ to delete. What hovers is shown first in the library; what is being saved shows its progress.
 - **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
@@ -34,7 +34,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts). Dragging a link
   or the handle in Helium becomes slow over other apps; cause unknown.
-- Next: what the owner finds with real comics and iCloud; then the name.
+- Next, asked for by the owner: every saved page in two looks, the site's own (its CSS, never its scripts) and a native one drawn with
+  AppKit; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.

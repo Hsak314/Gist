@@ -24,12 +24,36 @@
   // Not the first bytes of a stream, which are an .mp4 too; of a stream only its index, from which Gist gets the pieces.
   const isFilm = url => /\.mp4(\?|$)/.test(url) ? !/\/\d+\/\d+\/\d+x\d+\/|\/aud\//.test(url) : /\/pl\/[^/]+\.m3u8/.test(url);
   const addFilm = url => { const id = filmID(url); if (id && isFilm(url)) films.set(id, (films.get(id) ?? new Set()).add(url)); };
+  const addFilms = text => {   // addresses are written in several ways: https:\/\/, https:\u002F\u002F
+    for (const [url] of text.replace(/\\u002f/gi, '/').replaceAll('\\/', '/').replaceAll('\\u0026', '&').matchAll(/https:\/\/video\.twimg\.com\/[^"'<>\\\s]+?\.(?:mp4|m3u8)[^"'<>\\\s]*/g)) addFilm(url);
+  };
+  // A video that hasn't played: the page knows its files all the same, in the notes of React, which draws it, or in its own scripts.
+  const lookForFilm = (element, id) => {
+    let left = 20000;
+    const been = new Set(), look = (value, depth) => {
+      if (typeof value === 'string') { if (value.includes('video.twimg.com')) addFilms(value); return; }
+      if (!value || typeof value !== 'object' || depth > 9 || left-- < 0 || been.has(value) || value instanceof Node || value === window) return;
+      been.add(value);
+      let parts = [];
+      try { parts = value instanceof Map || value instanceof Set ? [...value.values()] : Object.keys(value).filter(k => !/^(return|child|sibling|alternate|stateNode|_owner)$/.test(k)).map(k => value[k]); } catch { /* not for reading */ }
+      for (const part of parts) look(part, depth + 1);
+    };
+    for (let e = element, up = 0; e && up < 6; e = e.parentElement, up++) {
+      const key = Object.keys(e).find(k => k.startsWith('__reactFiber$'));
+      if (!key) continue;
+      for (let part = e[key], n = 0; part && n < 40 && !films.has(id); part = part.return, n++) { look(part.memoizedProps, 0); look(part.memoizedState, 0); }
+      break;
+    }
+    if (!films.has(id)) for (const { name } of performance.getEntriesByType('resource')) if (name.includes(id)) addFilm(name);
+    if (!films.has(id)) for (const script of document.scripts) if (script.textContent.includes(id)) addFilms(script.textContent);
+    if (!films.has(id)) console.warn(`Gist: no file known for the video ${id}.`, { looked: 20000 - left, react: been.size > 0, posts: seen.size, videos: films.size });
+  };
   const isData = url => /\/graphql\/|\/i\/api\/|^https:\/\/api\.(x|twitter)\.com\//.test(String(url));
   const longTexts = new Set();   // the page cuts long posts short; the data has them whole
   const read = text => {
     for (const [, raw] of text.matchAll(/"((?:[^"\\]|\\.){200,})"/g)) try { longTexts.add(JSON.parse(`"${raw}"`)); } catch { /* not text */ }
     if (longTexts.size > 2000) longTexts.clear();
-    for (const [url] of text.replaceAll('\\/', '/').matchAll(/https:\/\/video\.twimg\.com\/[^"\\\s]+?\.(?:mp4|m3u8)[^"\\\s]*/g)) addFilm(url);
+    addFilms(text);
     try { remember(JSON.parse(text)); } catch { /* not a post */ }
   };
   if (onX) {
@@ -104,10 +128,12 @@
     }
     return text;
   };
+  let thorough = false;   // only for a drag
   const film = video => {
     const id = filmID(video.poster ?? ''), size = url => { const [, w, h] = url.match(/\/(\d+)x(\d+)\//) ?? [0, 0, 0]; return w * h; };
     if (!id) return null;
     if (/tweet_video_thumb/.test(video.poster)) return `https://video.twimg.com/tweet_video/${id}.mp4`;
+    if (thorough && !films.has(id)) lookForFilm(video.element ?? video, id);
     return [...films.get(id) ?? []].sort((a, b) => size(b) - size(a))[0] ?? `https://video.twimg.com/${id}`;   // Gist then says how to get it
   };
   // X's site has two shapes: the older one names its parts (data-testid), the one since late 2026 doesn't.
@@ -136,8 +162,8 @@
     const at = all('[dir="ltr"]').find(e => /^@\w{1,15}$/.test(e.textContent.trim()));
     const name = old?.[1] ?? words(all('[dir="auto"]:not([lang])').find(e => at && e.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING));
     const handle = old ? `@${old[2]}` : at?.textContent.trim() ?? '';
-    const images = all('img').map(i => i.src).filter(Boolean).map(src => new URL(src)).filter(u => u.hostname === 'pbs.twimg.com');
-    const photos = images.filter(u => u.pathname.startsWith('/media/')), stills = images.filter(u => /_video_thumb\//.test(u.pathname)).map(u => ({ poster: u.href }));
+    const images = all('img').filter(i => i.src).map(i => Object.assign(new URL(i.src), { element: i })).filter(u => u.hostname === 'pbs.twimg.com');
+    const photos = images.filter(u => u.pathname.startsWith('/media/')), stills = images.filter(u => /_video_thumb\//.test(u.pathname)).map(u => ({ poster: u.href, element: u.element }));
     const clips = new Map();   // file -> its still picture
     for (const v of [...all('video'), ...stills]) { const file = film(v); if (file && !clips.has(file)) clips.set(file, v.poster); }
     for (const u of photos) u.searchParams.set('name', 'orig');
@@ -149,7 +175,7 @@
     };
   };
   const count = label => {
-    const [, digits, times] = label.match(/^\s*(\d[\d.,\s\u00a0\u202f’']*)([KMB]\b)?/) ?? [];
+    const [, digits, times] = label.match(/^\s*(\d[\d.,\s\u00a0\u202f’']*)([KMB](?![a-z]))?/) ?? [];
     if (!digits) return null;
     return times ? Math.round(parseFloat(digits.replace(',', '.')) * { K: 1e3, M: 1e6, B: 1e9 }[times]) : Number(digits.replace(/\D/g, ''));
   };
@@ -203,7 +229,8 @@
   const xPost = id => {
     let post = null;
     try { post = xData(id); if (post && !(post.main.author.handle.length > 1 && (post.main.text || post.main.media.length || post.quote))) post = null; } catch (error) { console.warn('Gist: X describes posts in a new way.', error); }
-    note();
+    thorough = true;
+    try { note(); } finally { thorough = false; }
     const page = shown.get(id);
     if (!page) return post;
     post ??= { site: 'x', url: `https://x.com/${page.entry.author.handle.slice(1) || 'i'}/status/${id}`, main: page.entry, reposts: page.reposts,
@@ -287,6 +314,21 @@
   Object.assign(handle.style, { position: 'fixed', right: '0', top: '50%', transform: 'translateY(-50%)', zIndex: '2147483647', padding: '10px 6px',
     writingMode: 'vertical-rl', font: '600 12px -apple-system, sans-serif', color: '#fff', background: 'rgba(60, 60, 67, .85)',
     borderRadius: '8px 0 0 8px', cursor: 'grab', userSelect: 'none' });
+  // The last resort for a video that no one knows the file of: let it start, without sound. Then the browser asks for the file.
+  handle.addEventListener('pointerenter', () => {
+    if (!onX) return;
+    thorough = true;
+    try { note(); } finally { thorough = false; }
+    const article = [...document.querySelectorAll('article')].find(a => statusID(a) === pageID());
+    for (const video of article?.querySelectorAll('video') ?? []) {
+      const id = filmID(video.poster ?? '');
+      if (!id || films.has(id) || !video.paused || /tweet_video_thumb/.test(video.poster)) continue;
+      const { muted } = video, end = Date.now() + 4000;
+      video.muted = true;
+      video.play().catch(() => {});
+      const stop = setInterval(() => { if (films.has(id) || Date.now() > end) { clearInterval(stop); video.pause(); video.muted = muted; } }, 100);
+    }
+  });
   handle.addEventListener('dragstart', event => {
     const post = add(event.dataTransfer, pageID()), url = post?.url ?? location.href;
     if (!post) { handle.textContent = 'Only the link'; setTimeout(() => { handle.textContent = 'Drag to Gist'; }, 5000); }
