@@ -63,9 +63,9 @@ final class PageView: NSScrollView {
     }
 
     private func parts(_ blocks: [Page.Block]) -> [Part] {
-        var parts: [Part] = [], text: [Page.Block] = []
+        var parts: [Part] = [], text: [Page.Block] = [], isQuote = false
         func flush() {
-            if !text.isEmpty { parts.append(words(text)) }
+            if !text.isEmpty { parts.append(isQuote ? Box([words(text)], isQuote: true) : words(text)) }
             text = []
         }
         for block in blocks {
@@ -73,7 +73,14 @@ final class PageView: NSScrollView {
             case .paragraph(let one) where one.kind == .code:
                 flush()
                 parts.append(Box([words([one])]))
-            case .paragraph, .table: text.append(block)
+            case .paragraph(let one):
+                if (one.quotes > 0) != isQuote { flush() }
+                isQuote = one.quotes > 0
+                text.append(block)
+            case .table:
+                if isQuote { flush() }
+                isQuote = false
+                text.append(block)
             case .divider: flush(); parts.append(Line())
             case .box(let inner): flush(); parts.append(Box(self.parts(inner)))
             case .miniatures: flush(); parts.append(miniatures())
@@ -92,6 +99,7 @@ final class PageView: NSScrollView {
     private func words(_ paragraphs: [Page.Paragraph]) -> Words { words(paragraphs.map(Page.Block.paragraph)) }
     private func words(_ blocks: [Page.Block]) -> Words {
         let part = Words(Styled.text(blocks, isRightToLeft: page.rightToLeft == true))
+        part.isRightToLeft = page.rightToLeft == true
         texts.append(part)
         return part
     }
@@ -206,22 +214,28 @@ final class Below: NSView, Part {
     }
 }
 
-/// Parts on a shaded ground.
+/// Parts on a shaded ground, or a quote, with a line beside it.
 private final class Box: NSView, Part {
-    private let inside = Below()
-    init(_ parts: [Part]) {
+    private let inside = Below(), isQuote: Bool
+    init(_ parts: [Part], isQuote: Bool = false) {
+        self.isQuote = isQuote
         super.init(frame: .zero)
         inside.parts = parts
         addSubview(inside)
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
-    func height(for width: CGFloat) -> CGFloat { inside.height(for: width - 32) + 26 }
+    func height(for width: CGFloat) -> CGFloat { isQuote ? inside.height(for: width - 18) : inside.height(for: width - 32) + 26 }
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
-        inside.frame = CGRect(x: 16, y: 13, width: size.width - 32, height: size.height - 26)
+        inside.frame = isQuote ? CGRect(x: isRight ? 0 : 18, y: 0, width: size.width - 18, height: size.height) : CGRect(x: 16, y: 13, width: size.width - 32, height: size.height - 26)
     }
+    private var isRight: Bool { (inside.parts.first as? Words)?.isRightToLeft == true }
     override func draw(_ dirtyRect: NSRect) {
+        if isQuote {
+            NSColor.tertiaryLabelColor.setFill()
+            return NSBezierPath(roundedRect: CGRect(x: isRight ? bounds.width - 3 : 0, y: 0, width: 3, height: bounds.height), xRadius: 1.5, yRadius: 1.5).fill()
+        }
         NSColor.quaternarySystemFill.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
     }
@@ -434,6 +448,7 @@ private final class Film: NSView, Part {
 /// Text to read and select. Selecting goes on as far as there is only text.
 final class Words: NSTextView, Part, NSTextViewDelegate {
     private var known: (width: CGFloat, height: CGFloat)?
+    var isRightToLeft = false
 
     init(_ text: NSAttributedString) {
         let storage = NSTextStorage(attributedString: text), manager = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
@@ -507,15 +522,6 @@ private enum Styled {
             style.paragraphSpacingBefore = level <= 1 ? 0 : 12
             style.paragraphSpacing = 8
         }
-        if one.quotes > 0 {
-            style.textBlocks = (0..<min(one.quotes, 4)).map { _ in
-                let block = NSTextBlock()
-                block.setBorderColor(.tertiaryLabelColor)
-                block.setWidth(3, type: .absoluteValueType, for: .border, edge: isRightToLeft ? .maxX : .minX)
-                block.setWidth(14, type: .absoluteValueType, for: .padding, edge: isRightToLeft ? .maxX : .minX)
-                return block
-            }
-        }
         return style
     }
 
@@ -562,6 +568,7 @@ private enum Styled {
         table.collapsesBorders = true
         table.hidesEmptyCells = false
         table.layoutAlgorithm = .automaticLayoutAlgorithm
+        table.setWidth(2, type: .absoluteValueType, for: .margin, edge: .maxX)   // room for the last line
         for (row, cells) in rows.enumerated() {
             for (column, cell) in cells.enumerated() {
                 let block = NSTextTableBlock(table: table, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)

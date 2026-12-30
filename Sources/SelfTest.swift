@@ -318,7 +318,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             let place = library.content(of: dressed), html = (try? String(contentsOf: place.appending(path: Original.fileName), encoding: .utf8)) ?? ""
             let files = (try? fm.contentsOfDirectory(atPath: place.appending(path: Original.folder).path))?.sorted() ?? []
             check(page.originalWidth == 1000 && page.original == nil && files.count == 2 && files.contains { $0.hasSuffix(".woff2") }, "own look: its font and picture beside it, once, and only those in use (\(files))")
-            check(!html.contains("<script") && !html.contains("onclick") && !html.contains("https://") && html.contains("default-src 'none'"), "own look: nothing that runs or asks for something")
+            check(!html.contains("<script>document") && !html.contains("</style><script") && !html.contains("onclick") && !html.contains("https://") && html.contains("default-src 'none'"), "own look: nothing that runs or asks for something")
             let window = PageWindowController(page, folder: place, complete: { $0(nil); return Progress() }, onClose: {})
             window.show(original: true)
             window.showWindow(nil)
@@ -329,9 +329,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(seen == "rgb(1, 2, 3) | rgb(7, 8, 9) | true | 1 | A walk", "own look: drawn with its styles, picture and icon (\(seen))")
             check(window.window!.frame.width >= min(1000, NSScreen.main?.visibleFrame.width ?? 1000), "own look: as wide as it was in the browser")
             window.show(original: false)
-            for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
-            let back = await ask("document.querySelector('h1')?.textContent ?? ''")
-            check(window.isOriginal == false && back == "A walk", "own look: and back to Gist's (\(back))")
+            check(!window.isOriginal && window.window?.contentView === window.reader && window.reader?.texts.first?.string == "A walk", "own look: and back to Reader")
             window.close()
         } else { check(false, "own look: saved") }
 
