@@ -286,6 +286,10 @@
       }
       if (name === 'br' || name === 'hr') return [{ t: name }];
       if (skips(node)) return [];
+      if (name === 'pre' && !node.querySelector('img')) {   // the browser knows best how lines and words come out; its copy button isn't one of them
+        const code = node.innerText.split('\n').filter(line => !/^\s*(copy|copied!?|copy code)\s*$/i.test(line)).join('\n');
+        return code.trim() ? [{ t: 'pre', c: [code] }] : [];
+      }
       const c = list(kids(node), depth + 1, pre || name === 'pre');
       if (!c.some(one => typeof one !== 'string' || one.trim())) return c.length && !pre ? [' '] : c;
       if (depth > 80) return c;

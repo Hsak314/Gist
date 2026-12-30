@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compiles the app's own page code on Linux, with stand-ins for what only a Mac has:  bash tests/sites/build.sh folder  makes folder/save
-set -eu -o pipefail
+set -eux -o pipefail
 here=$(cd "$(dirname "$0")" && pwd); out=$1; swift=${SWIFTC:-swiftc}
 mkdir -p "$out/mods" "$out/src"; rm -f "$out"/src/*.swift; cd "$out"
 $swift -emit-module -emit-library -module-name AppKit -o mods/libAppKit.so -emit-module-path mods/AppKit.swiftmodule "$here/linux/AppKit.swift" -suppress-warnings
