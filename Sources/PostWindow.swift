@@ -158,9 +158,15 @@ private struct Photo: NSViewRepresentable {
 }
 
 private struct Player: NSViewRepresentable {
+    /// A player keeps the scrolling over it for itself, so a post would be stuck at its first video.
+    private final class PlayerView: AVPlayerView {
+        override func scrollWheel(with event: NSEvent) {
+            if let scroller = enclosingScrollView { scroller.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
+        }
+    }
     let file: URL
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+        let view = PlayerView()
         view.player = AVPlayer(url: file)
         view.controlsStyle = .inline
         return view

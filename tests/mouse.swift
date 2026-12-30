@@ -125,13 +125,14 @@ final class Test {
     }
 
     /// Prints a picture of part of the screen, for whoever reads the log to look at (base64, between SHOT and ENDSHOT).
-    func shot(_ name: String, _ area: CGRect) {
+    @discardableResult func shot(_ name: String, _ area: CGRect) -> Data? {
         let file = CommandLine.arguments[5] + "/\(name).jpg", capture = Process()
         capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
         capture.arguments = ["-x", "-t", "jpg", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", file]
         try? capture.run(); capture.waitUntilExit()
-        guard let data = try? Data(contentsOf: URL(filePath: file)) else { return print("no picture of \(name)") }
+        guard let data = try? Data(contentsOf: URL(filePath: file)) else { print("no picture of \(name)"); return nil }
         print("SHOT \(name)\n\(data.base64EncodedString(options: .lineLength76Characters))\nENDSHOT")
+        return data
     }
 
     // MARK: Steps
@@ -270,11 +271,13 @@ final class Test {
             shot("post", view)
             let middle = CGPoint(x: view.midX, y: view.midY)
             send(.mouseMoved, middle)
+            var pictures: [Data?] = []   // the first scroll ends with the pointer over the video
             for part in 1...4 {
                 for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
                 pause(1)
-                shot("post-scrolled-\(part)", view)
+                pictures.append(shot("post-scrolled-\(part)", view))
             }
+            check(pictures[0] != nil && pictures[1] != nil && pictures[0] != pictures[1], "its view scrolls on over a video")
         }
         press(13, .maskCommand)   // ⌘W
         check(pid().map { windows(of: $0).contains { $0.width == 600 && $0.height > 500 } } == false, "its view closes")
