@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Lets files that are still being copied finish first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        library?.declineAll()
         guard let library, library.isWriting else { return .terminateNow }
         library.whenWritten { sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater

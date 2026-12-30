@@ -56,7 +56,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private var byID: [UUID: Item] = [:]   // the saved ones
     private var arriving: [UUID: Arrival] = [:]   // and what only hovers
     private var hovering: [Arrival] = []
-    private var postWindows: [UUID: PostWindowController] = [:]
+    private var postWindows: [UUID: NSWindowController] = [:]   // of posts and pages
 
     init(library: Library) {
         self.library = library
@@ -102,6 +102,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         super.viewDidLoad()
         library.onChange = { [weak self] in self?.reload(animated: true) }
         library.onFailures = { [weak self] in self?.explain($0) }
+        library.onQuestion = { [weak self] in self?.ask($0, $1, $2, $3) }
         reload(animated: false)
     }
 
@@ -171,6 +172,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
             NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration())   // macOS itself says so if no app can open it
         case .link:
             if let post = library.post(of: item) { return show(post, of: item) }
+            if let page = library.page(of: item) { return show(page, of: item) }
             if let url = item.url.flatMap(URL.init) { NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) }
         case .color:
             NSColorPanel.shared.color = item.nsColor
@@ -181,6 +183,13 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private func show(_ post: Post, of item: Item) {
         let window = postWindows[item.id] ?? PostWindowController(post, folder: library.content(of: item), complete: { [library] in library.complete(item, then: $0) },
                                                                  onClose: { [weak self] in self?.postWindows[item.id] = nil })
+        postWindows[item.id] = window
+        window.showWindow(nil)
+    }
+
+    private func show(_ page: Page, of item: Item) {
+        let window = postWindows[item.id] ?? PageWindowController(page, folder: library.content(of: item), complete: { [library] in library.complete(page: item, then: $0) },
+                                                                  onClose: { [weak self] in self?.postWindows[item.id] = nil })
         postWindows[item.id] = window
         window.showWindow(nil)
     }
@@ -206,7 +215,19 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         menuItem.action != #selector(delete(_:)) || !grid.selectionIndexPaths.isEmpty
     }
 
-    // MARK: Problems
+    // MARK: Problems and questions
+
+    private func ask(_ name: String, _ bytes: Int64, _ atLeast: Bool, _ answer: @escaping (Bool) -> Void) {
+        let size = bytes.formatted(.byteCount(style: .file).locale(Locale(identifier: "en")))
+        let alert = NSAlert()
+        alert.messageText = atLeast ? "This is large: about \(size) or more. Save it?" : "This is large: \(size). Save it?"
+        alert.informativeText = "“\(name)” waits until you decide."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Don’t Save").keyEquivalent = "\u{1b}"
+        if let window = view.window, window.isVisible {
+            alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
+        } else { answer(alert.runModal() == .alertFirstButtonReturn) }
+    }
 
     private func explain(_ failures: [(name: String, error: Error)]) {
         let alert = NSAlert()

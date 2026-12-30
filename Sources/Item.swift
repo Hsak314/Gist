@@ -20,6 +20,8 @@ struct Item: Codable, Hashable, Identifiable {
     var bytes: Int64?
     /// The site of a link saved with its whole post (Post.swift). `file` is then its first photo or video.
     var post: String?
+    /// The kind of a saved web page (Page.swift). `file` is then its first picture.
+    var page: String?
 
     var nsColor: NSColor {
         let c = (color ?? [0, 0, 0, 1]).map { CGFloat($0) }
@@ -37,6 +39,7 @@ enum Dropped {
     case data([(type: String, data: Data)], title: String, source: String?)
     case link(URL, title: String?)
     case post(Post)
+    case page(Page)
     case text(String, rich: FileWrapper?)
     case color(NSColor)
 
@@ -46,6 +49,7 @@ enum Dropped {
         case .data(_, let title, _): title
         case .link(let url, let title): title ?? url.absoluteString
         case .post(let post): post.headline
+        case .page(let page): page.title
         case .text(let text, _): Dropped.firstLine(of: text) ?? "Text"
         case .color(let color): Dropped.hex(color)
         }

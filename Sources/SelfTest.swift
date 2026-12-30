@@ -44,7 +44,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         try fm.createDirectory(at: samples, withIntermediateDirectories: true)
         let web = URLSessionConfiguration.ephemeral
         web.protocolClasses = [PretendWeb.self]
-        let library = try Library(root: root, posts: PostSaver(web)) { try FileManager.default.removeItem(at: $0) }
+        let library = try Library(root: root, downloads: Downloads(web)) { try FileManager.default.removeItem(at: $0) }
         var problems: [(name: String, error: Error)] = []
         controller = ItemsWindowController(library: library)
         controller?.window?.contentView?.layoutSubtreeIfNeeded()

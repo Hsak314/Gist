@@ -1,0 +1,13 @@
+name: Type
+on: push
+permissions: { contents: read }
+jobs:
+  type:
+    strategy: { fail-fast: false, matrix: { on: [macos-26, macos-latest] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          ls /Applications | grep -i xcode; x=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); export DEVELOPER_DIR=$x/Contents/Developer; xcrun swiftc --version; v=$(xcrun --show-sdk-version)
+          xcrun swiftc -typecheck -parse-as-library -swift-version 5 -module-name Gist -target arm64-apple-macos${v%%.*}.0 $(find Sources -name '*.swift') 2>&1 | grep -A4 'error:' | head -120; echo TYPECHECK DONE
