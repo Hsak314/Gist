@@ -108,7 +108,7 @@ final class Test {
         let began = Date()
         _ = until(5) { DispatchQueue.main.sync { receiver.last != nil } }
         let drop = DispatchQueue.main.sync { receiver.last }
-        if drop == nil { print("      nothing was dropped from tile \(index); the pointer is at \(CGEvent(source: nil)?.location ?? .zero)"); shot("no-drop", bin)
+        if drop == nil { print("      nothing was dropped from tile \(index); the pointer is at \(CGEvent(source: nil)?.location ?? .zero)")
         } else if Date().timeIntervalSince(began) > 0.2 { print("      a late drop from tile \(index): \(Date().timeIntervalSince(began)) seconds") }
         return drop
     }
@@ -244,7 +244,9 @@ final class Test {
         check(file?.onlyCopy == true, "drag a file into another app: a copy, never a move")
         check(dropped(from: 1)?.texts == ["A quote"], "drag a text into another app")
         check(dropped(from: 2)?.links == ["https://example.com/a"], "drag a link into another app")
-        for n in 1...30 { check(dropped(from: 2)?.links == ["https://example.com/a"], "TRIAL \(n)") }
+        for n in 1...30 {
+            print(String(format: "TRACE %.3f test ---- TRIAL \(n)", Date().timeIntervalSince1970))
+            check(dropped(from: 2)?.links == ["https://example.com/a"], "TRIAL \(n)") }
         check(dropped(from: 3)?.colors == 1, "drag a color into another app")
 
         DispatchQueue.main.sync { _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate() }
@@ -256,6 +258,12 @@ final class Test {
         let both = dropped(from: 0)
         check(both?.files == ["Dear Bin"] && both?.texts == ["A quote"], "drag two selected items at once")
 
+        for n in 31...45 {
+            print(String(format: "TRACE %.3f test ---- TRIAL \(n)", Date().timeIntervalSince1970))
+            click(tile(0)); click(tile(1), .maskCommand)
+            check(dropped(from: 0)?.files == ["Dear Bin"], "TRIAL \(n)")
+        }
+        print((try? String(contentsOfFile: "/tmp/gist-trace.txt", encoding: .utf8)) ?? "no trace")
         drag(from: tile(0), to: CGPoint(x: bin.minX + 200, y: bin.maxY - 100))
         check(saved == 5, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 5)")
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
