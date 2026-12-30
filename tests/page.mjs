@@ -52,6 +52,7 @@ const sites = {
     <div class="related">${[7, 8, 9, 10, 11].map(n => `<a href="/g/${n}/"><img src="/i/200x300/c${n}.jpg"></a>`).join('')}</div>`),
   '/photos': around('Photos', `<main><h1>Photos</h1><div>${[1, 2, 3, 4].map(n => `<a href="/i/3000x2000/big${n}.jpg"><img src="/i/300x200/${n}.jpg"></a>`).join('')}</div></main>`),
   '/s/aa/9-1': around('Codes', `<main>${[1, 2, 3, 4, 5].map(n => `<a href="/s/${'abcde'[n - 1]}${n}f/9-${n}"><div style="display:inline-block;width:100px;height:140px;background:url(/i/100x140/s${n}.jpg)"></div></a>`).join('')}</main>`),
+  '/long/7/': around('Long comic', `<main><h1>Long</h1>${[1, 2, 3, 4, 5].map(n => `<a href="/v/7/${n}"><img src="/i/200x300/l${n}.jpg"></a>`).join('')}<div><b>1</b><a href="/long/7/?p=2">2</a><a href="/long/7/?p=3">3</a>…<a href="/long/7/?p=6">6</a><a href="/long/8/?p=2">Other</a></div></main>`),
   '/works': around('All comics', `<main><h1>All comics</h1>${[31, 77, 12, 90, 5].map(n => `<div><a href="/g/${n}/"><img src="/i/200x300/w${n}.jpg"></a><a href="/g/${n}/">Comic ${n}</a></div>`).join('')}</main>`),
   '/comic/': around('Chapters', `<main><h1>A comic</h1>${[1, 2, 3, 4, 5].map(n => `<div><a href="/comic/chapter-${n}"><img src="/i/200x120/ch${n}.jpg"><span>Chapter ${n}</span></a></div>`).join('')}</main>`),
   '/one-by-one': around('Reader', `<div id=reader>${[1, 2, 3, 4].map(n => `<div style="${n > 1 ? 'display:none' : ''}"><img src="/i/800x1200/r${n}.jpg"></div>`).join('')}</div>`),
@@ -84,6 +85,10 @@ g = kinds((await take('/photos')).page, 'gallery');
 check(g[0]?.direct && g[0].items.length === 4 && g[0].items[0].page === `${at}/i/3000x2000/big1.jpg`, 'miniatures that lead straight to pictures');
 g = kinds((await take('/s/aa/9-1')).page, 'gallery');
 check(g[0]?.items.length === 5 && g[0].items[4].small === `${at}/i/100x140/s5.jpg`, 'miniatures drawn as backgrounds, on a site with a code per page');
+g = kinds((await take('/long/7/')).page, 'gallery');
+check(JSON.stringify(g[0]?.more) === JSON.stringify([1, 2, 3, 4, 5, 6].map(n => `${at}/long/7/?p=${n}`)), `miniatures on several pages: all those pages, also the ones not linked (${g[0]?.more})`);
+g = kinds((await take('/long/7/?p=2')).page, 'gallery');
+check(g[0]?.more.includes(`${at}/long/7/?p=1`) && !g[0].more.includes(`${at}/long/7/?p=2`), `miniatures on several pages, opened at the second: the first one too (${g[0]?.more})`);
 p = (await take('/works')).page;
 check(!kinds(p, 'gallery').length && p.media.length === 5 && kinds(p, 'a').some(a => a.h === `${at}/g/31/`), 'a list of works: pictures and links, not every work');
 p = (await take('/comic/')).page;

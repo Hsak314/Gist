@@ -321,6 +321,16 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         }
         check(Set(PretendWeb.referers) .isSuperset(of: ["https://site.example/comic/", "https://site.example/comic/2/"]), "comic: its pictures are asked for as from its pages")
 
+        // Miniatures on several pages, opened at the second; the first fails at first
+        let part = (4...6).map { #"{"page":"https://site.example/comic/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
+        let parted = pageJSON("https://site.example/long/?p=2", #"{"t":"gallery","direct":false,"items":[\#(part)],"more":["https://site.example/long/?p=1","https://site.example/long/?p=3","https://elsewhere.example/long/"]}"#, [])
+        PretendWeb.goneIsBack = false
+        let partly = await drop("comic on several pages", pageDrag(parted, "https://site.example/long/?p=2")).first
+        check(partly.flatMap(library.page)?.leaves.map { $0.picture?.url ?? "" } == (4...9).map { "https://site.example/big/comic\($0).png" } && partly.flatMap(library.page)?.more.count == 1, "comic on several pages: all in order; a page that failed is remembered")
+        PretendWeb.goneIsBack = true
+        let full: Page? = await withCheckedContinuation { back in library.complete(page: partly!) { back.resume(returning: $0) } }
+        check(full?.leaves.map { $0.picture?.url ?? "" } == (1...9).map { "https://site.example/big/comic\($0).png" } && full?.missing == 0 && Set(full?.leaves.compactMap { $0.picture?.file } ?? []).count == 9, "comic on several pages: Try Again gets the rest (\(full?.leaves.count ?? 0), \(full?.missing ?? -1) missing)")
+
         // Large ones are only saved after a yes
         var questions: [(Int64, Bool)] = []
         let large = pageJSON(walk, #"{"t":"media","m":0},{"t":"media","m":1},{"t":"media","m":2},{"t":"media","m":3},{"t":"media","m":4},{"t":"media","m":5}"#, (1...6).map { "https://site.example/large/\($0).png" })
@@ -557,6 +567,9 @@ final class PretendWeb: URLProtocol {
             case "comic":   // also the next page's picture, a logo, and an icon
                 let n = Int(parts.last ?? "") ?? 0
                 (type, data) = ("text/html", Data("<img src='/logo.png' width=400 height=90><img src='/i/\(n).png' width=16 height=16><a href='/comic/\(n + 1)/'><img class=x data-src=\"/big/comic\(n).png\" src='data:image/gif;base64,R0'></a><img src='/big/comic\(n + 1).png'>".utf8))
+            case "long" where url.query() != "p=1" || Self.goneIsBack:   // with a link to another comic
+                let first = url.query() == "p=1" ? 1 : 7
+                (type, data) = ("text/html", Data(((first..<first + 3).map { "<a class=x href='/comic/\($0)/'>\n<img src='/small/\($0)t.png'></a>" }.joined() + "<a href='/other/1/'><img src='/small/o.png'></a><a href='/comic/9/'>Last</a>").utf8))
             case "scripted": (type, data) = ("text/html", Data("<script>pages = [\((1...6).map { "\"https:\\/\\/site.example\\/big\\/scripted\($0).png\"" }.joined(separator: ","))]</script><img src='/logo.png'>".utf8))
             default: (type, data) = ("", Data())
             }

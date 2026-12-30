@@ -25,8 +25,10 @@ final class PageSaver {
     private enum Job { case media(Int), leaf(Int), miniature(Int) }
 
     private func get(_ page: Page, in folder: URL, _ progress: Progress, _ allowance: Allowance) async throws -> Page {
-        var page = page, leaves = page.leaves
+        var page = page
         let home = URL(string: page.url), terms = Downloads.Terms(allowance: allowance, page: home, onlyPublic: true)
+        if !page.more.isEmpty { await readRest(of: &page, terms) }
+        var leaves = page.leaves
         let media = page.media.indices.filter { page.media[$0].file == nil }, pages = leaves.indices.filter { leaves[$0].picture?.file == nil }
         let small = leaves.indices.filter { leaves[$0].miniature?.file == nil && leaves[$0].small != nil }
         for (name, isNeeded) in [("Pictures", !media.isEmpty), ("Pages", !pages.isEmpty), ("Miniatures", !small.isEmpty)] where isNeeded {
@@ -44,7 +46,11 @@ final class PageSaver {
         progress.totalUnitCount = max(1, jobs.reduce(0) { $0 + weight($1) })
 
         let finder = pages.isEmpty || page.isDirect ? nil : await finder(leaves, terms)
-        let old = page.media, isDirect = page.isDirect, all = leaves
+        // Pages that come later get names of their own, as what is saved keeps its name.
+        let used = leaves.flatMap { [$0.picture?.file, $0.miniature?.file] }.compactMap { $0.flatMap { Int($0.split(separator: "/").last?.prefix(while: \.isNumber) ?? "") } }.max() ?? 0
+        var names: [Int: Int] = [:]
+        for (place, n) in Set(pages + small).sorted().enumerated() { names[n] = used == 0 ? n : used + place }
+        let numbers = names, old = page.media, isDirect = page.isDirect, all = leaves
         try await withThrowingTaskGroup(of: (Job, Post.Media).self) { group in
             for job in jobs {
                 let part = Progress(totalUnitCount: 1000)
@@ -63,7 +69,7 @@ final class PageSaver {
                         got.still = old[n].still
                         return (job, got)
                     case .miniature(let n):
-                        return (job, await downloads.patiently(all[n].small ?? "", .photo, as: "Miniatures/\(Self.number(n))", in: folder, part, terms))
+                        return (job, await downloads.patiently(all[n].small ?? "", .photo, as: "Miniatures/\(Self.number(numbers[n] ?? n))", in: folder, part, terms))
                     case .leaf(let n):
                         let address = all[n].page
                         do {
@@ -71,7 +77,7 @@ final class PageSaver {
                             guard !picture.isEmpty else { return (job, Post.Media(kind: .photo, url: address, problem: "No picture was found on its page.")) }
                             var from = terms
                             from.page = isDirect ? home : URL(string: address)
-                            return (job, await downloads.patiently(picture, .photo, as: "Pages/\(Self.number(n))", in: folder, part, from))
+                            return (job, await downloads.patiently(picture, .photo, as: "Pages/\(Self.number(numbers[n] ?? n))", in: folder, part, from))
                         } catch { return (job, Post.Media(kind: .photo, url: address, problem: error.localizedDescription)) }
                     }
                 }
@@ -89,6 +95,52 @@ final class PageSaver {
         return page
     }
     private static func number(_ index: Int) -> String { String(format: "%03d", index + 1) }
+
+    // MARK: The rest of the miniatures
+
+    /// Reads the pages with the other miniatures. Those that can't be read stay in `more`, for another try.
+    private func readRest(of page: inout Page, _ terms: Downloads.Terms) async {
+        var found: [Int: [Page.Leaf]] = [:], left: [String] = []
+        let addresses = page.more, known = page.leaves
+        await withTaskGroup(of: (Int, String?).self) { group in
+            for (index, address) in addresses.enumerated() {
+                group.addTask { [downloads] in
+                    guard let url = URL(string: address) else { return (index, nil) }
+                    return (index, try? await downloads.text(url, terms))
+                }
+            }
+            for await (index, text) in group { found[index] = text.map { Self.leaves(in: $0, at: addresses[index], like: known) } }
+        }
+        var all = known, seen = Set(known.map(\.page))
+        for (index, address) in addresses.enumerated() {
+            guard let new = found[index] else { left.append(address); continue }
+            all += new.filter { seen.insert($0.page).inserted }
+        }
+        if !page.isDirect {   // the open page needn't have been the first
+            all = all.enumerated().sorted { (Self.shape($0.element.page)?.number ?? 0, $0.offset) < (Self.shape($1.element.page)?.number ?? 0, $1.offset) }.map(\.element)
+        }
+        page.leaves = Array(all.prefix(Page.mostLeaves))
+        page.more = left
+    }
+
+    /// An address without its last number, and that number. As in page.js: only the beginning counts, as some sites give every page a code.
+    static func shape(_ address: String) -> (rest: String, number: Int)? {
+        guard let url = URL(string: address) else { return nil }
+        let path = url.path(percentEncoded: true) + (url.query(percentEncoded: true).map { "?\($0)" } ?? "")
+        guard let last = path.ranges(of: #/\d+/#).last, let number = Int(path[last]) else { return nil }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return ("\(url.host() ?? "")|\(path[..<last.lowerBound].split(separator: "/", omittingEmptySubsequences: false).prefix(2).joined(separator: "/"))|\(path[last.upperBound...])|\(parts.count)", number)
+    }
+    /// The miniatures in a page's HTML whose links are like the known ones.
+    static func leaves(in html: String, at page: String, like known: [Page.Leaf]) -> [Page.Leaf] {
+        let shapes = Set(known.compactMap { shape($0.page)?.rest }), isDirect = known.first.map { Finder.isPicture($0.page) } ?? false
+        var seen: Set<String> = []
+        return Finder.links(in: html, at: page).compactMap { link in
+            guard link.inside.range(of: "<img|background", options: [.regularExpression, .caseInsensitive]) != nil,
+                  isDirect ? Finder.isPicture(link.url) : shape(link.url).map({ shapes.contains($0.rest) }) == true, seen.insert(link.url).inserted else { return nil }
+            return Page.Leaf(page: link.url, small: Finder.pictures(in: link.inside, at: page).first?.url)
+        }
+    }
 
     // MARK: The picture on a comic's page
 
@@ -139,6 +191,24 @@ final class PageSaver {
         private static let tag = try! NSRegularExpression(pattern: #"<img\b[^>]*>"#, options: .caseInsensitive)
         private static let attribute = try! NSRegularExpression(pattern: #"([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#)
         private static let address = try! NSRegularExpression(pattern: #"https?://[^"'\s<>\\()]+?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>\\()]*)?(?=["'\s<>\\()&]|$)"#, options: .caseInsensitive)
+
+        private static let anchor = try! NSRegularExpression(pattern: #"<a\b([^>]*)>(.*?)</a\s*>"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
+        static func isPicture(_ address: String) -> Bool {
+            URL(string: address).map { ["jpg", "jpeg", "png", "webp", "gif", "avif"].contains($0.pathExtension.lowercased()) } ?? false
+        }
+        static func links(in html: String, at page: String) -> [(url: String, inside: String)] {
+            let whole = html as NSString, base = URL(string: page)
+            return anchor.matches(in: html, range: NSRange(location: 0, length: whole.length)).compactMap { match in
+                let facts = whole.substring(with: match.range(at: 1)) as NSString
+                for one in attribute.matches(in: facts as String, range: NSRange(location: 0, length: facts.length)) where facts.substring(with: one.range(at: 1)).lowercased() == "href" {
+                    let value = (2...4).map(one.range(at:)).first { $0.location != NSNotFound }
+                    let address = value.map { facts.substring(with: $0).replacingOccurrences(of: "&amp;", with: "&") }
+                    guard let url = address.flatMap({ URL(string: $0, relativeTo: base)?.absoluteURL }), ["http", "https"].contains(url.scheme) else { return nil }
+                    return (url.absoluteString, whole.substring(with: match.range(at: 2)))
+                }
+                return nil
+            }
+        }
 
         /// The pictures of a page's HTML, with their size where it says so.
         static func pictures(in html: String, at page: String) -> [(url: String, area: Double)] {

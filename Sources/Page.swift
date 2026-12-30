@@ -16,8 +16,10 @@ struct Page: Codable {
         var h: String?, m: Int?, a: String?
         /// Miniatures.
         var direct: Bool?, items: [Leaf]?
+        /// Pages with the rest of them, until they have been read.
+        var more: [String]?
 
-        private enum Key: CodingKey { case t, c, h, m, a, direct, items }
+        private enum Key: CodingKey { case t, c, h, m, a, direct, items, more }
         init(from decoder: Decoder) throws {
             if let text = try? decoder.singleValueContainer().decode(String.self) { self.text = text; return }
             let box = try decoder.container(keyedBy: Key.self)
@@ -28,6 +30,7 @@ struct Page: Codable {
             a = try box.decodeIfPresent(String.self, forKey: .a)
             direct = try box.decodeIfPresent(Bool.self, forKey: .direct)
             items = try box.decodeIfPresent([Leaf].self, forKey: .items)
+            more = try box.decodeIfPresent([String].self, forKey: .more)
         }
         func encode(to encoder: Encoder) throws {
             if let text {
@@ -42,6 +45,7 @@ struct Page: Codable {
             try box.encodeIfPresent(a, forKey: .a)
             try box.encodeIfPresent(direct, forKey: .direct)
             try box.encodeIfPresent(items, forKey: .items)
+            try box.encodeIfPresent(more, forKey: .more)
         }
     }
     /// One page of a comic: its miniature, and the address behind it, which is the picture itself (`direct`) or a page with it.
@@ -64,6 +68,7 @@ struct Page: Codable {
     /// Pictures the browser hadn't loaded, so that nothing is known about them.
     var unread: Int?
 
+    static let mostLeaves = 2000
     static let fileName = "page.json", shown = "Page.html"
 
     // MARK: What is in it
@@ -71,6 +76,10 @@ struct Page: Codable {
     var leaves: [Leaf] {
         get { Self.gallery(in: content)?.items ?? [] }
         set { _ = Self.change(&content) { $0.items = newValue } }
+    }
+    var more: [String] {
+        get { Self.gallery(in: content)?.more ?? [] }
+        set { _ = Self.change(&content) { $0.more = newValue.isEmpty ? nil : newValue } }
     }
     var isDirect: Bool { Self.gallery(in: content)?.direct == true }
     private static func gallery(in nodes: [Node]) -> Node? {
@@ -99,7 +108,7 @@ struct Page: Codable {
     var preview: URL? {
         [leaves.first?.small, media.first { $0.kind == .photo }.map { $0.still ?? $0.url }, picture].lazy.compactMap { $0 }.compactMap(URL.init).first(where: Downloads.isPublic)
     }
-    var missing: Int { media.filter { $0.file == nil }.count + leaves.filter { $0.picture?.file == nil }.count }
+    var missing: Int { more.count + media.filter { $0.file == nil }.count + leaves.filter { $0.picture?.file == nil }.count }
 
     private static let blocks: Set = ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "tr", "figure", "figcaption", "br", "dt", "dd"]
     /// Its words, to read and search without this app.
@@ -168,6 +177,7 @@ struct Page: Codable {
         }.joined() + "</section>"
         let date = published.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .long, time: .omitted) }
         let facts = [Self.link(url).map { "<a href=\"\($0)\">\(Self.escape(site))</a>" }, author.map(Self.escape), date.map(Self.escape)].compactMap { $0 }.joined(separator: " · ")
+        let rest = more.isEmpty ? "" : "<p class=\"missing\">\(more.count) further pages of miniatures couldn’t be read, so some of this comic is missing. Try Again, or save those pages by themselves.</p>"
         let lost = (unread ?? 0) > 0 ? "<p class=\"missing\">\(unread!) pictures weren’t loaded in the browser when this was saved. To have them, scroll to the end of the page there and save it again.</p>" : ""
         return """
         <!DOCTYPE html>
@@ -183,7 +193,7 @@ struct Page: Codable {
         <body class="\(isStrip && leaves.isEmpty ? "strip" : "")" id="top">
         <header>\(titleInside == true ? "" : "<h1>\(Self.escape(title))</h1>")<p class="facts">\(facts)</p></header>
         <main>\(show(content))</main>
-        \(lost)\(pages)
+        \(rest)\(lost)\(pages)
         </body>
         </html>
 
@@ -224,7 +234,8 @@ extension Page {
         page.title = String(Dropped.firstLine(of: title) ?? site)
         page.site = String(site.prefix(100))
         page.media = media.prefix(1000).map(clean)
-        page.leaves = leaves.prefix(600).map { Leaf(page: $0.page, small: $0.small) }
+        page.leaves = leaves.prefix(Self.mostLeaves).map { Leaf(page: $0.page, small: $0.small) }
+        page.more = Array(more.filter { URL(string: $0)?.host() == URL(string: url)?.host() }.prefix(200))
         return page
     }
 }

@@ -24,12 +24,11 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
-  app without the network. Comics: a chapter with all its pages, or miniatures with the page behind each. Over 10 MB it asks first; so
+  app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
-  puts its video together itself, such as YouTube's, is a link; miniatures only from the page that is open, not from its next pages;
-  pictures a page hasn't loaded are counted and named.
+  puts its video together itself, such as YouTube's, is a link; pictures a page hasn't loaded are counted and named.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
