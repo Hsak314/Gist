@@ -22,8 +22,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   dragging one or several items into other apps.
 - New: a post dragged from X or Reddit in the browser is saved whole, with its photos and videos (Redgifs too) and up to 20 replies,
   and opens in its own view. `extension/` puts the post into the drag. Everything else stays a plain link.
-- 2026-12-30: the first real X post arrived as a plain link: the extension couldn't read X's data. It now reads the visible page as well
-  (`extension/post.js`, "X changes its data"). Not confirmed on a real page yet. A handle that says "Only the link" found neither.
+- 2026-12-30: X's site has a new layout without names on its parts; `extension/post.js` reads both. The test page `x-late` copies a layout
+  report from the real site. Not yet confirmed with a real drag. A handle that says "Only the link" couldn't read the post.
 - The extension is tested on made-up pages only: the real ones need someone who is signed in. When a site changes its pages, posts
   arrive as plain links again; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.

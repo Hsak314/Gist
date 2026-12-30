@@ -31,6 +31,26 @@ const all = ${JSON.stringify(Array.from({ length: 25 }, (_, i) => box(String(200
 window.show = n => { document.getElementById('list').innerHTML = all.slice(n, n + 10).join(''); }; show(0);
 window.few = () => { document.getElementById('list').innerHTML = all.slice(0, 5).join('') + '<div data-testid="cellInnerDiv"><h2>Discover more</h2></div>' + all.slice(10, 15).join(''); };
 window.end = () => { document.getElementById('list').innerHTML = all.slice(13, 18).join(''); };</script>`);
+// X's site since late 2026, copied from the layout of a real page: no names on its parts, quoted posts are articles, adverts only known to React.
+const num = 2079000000000000000n, late = i => String(num + BigInt(i));
+const face = h => `<div data-post-avatar="true"><div></div></div><div><div><div data-anchor-to-hovered-child><div><a tabindex="-1" href="/${h}"><div><img alt="@${h}" src="https://pbs.twimg.com/profile_images/1/${h}_normal.jpg"></div></a></div>`;
+const who = (name, h) => `<div><span><a href="/${h}"><div dir="auto">${name}</div></a><div><span role="button"><svg aria-label="Verified"></svg></span></div></span><span><a tabindex="-1" href="/${h}"><span dir="ltr">@${h}</span></a></span></div></div>`;
+const act = (...labels) => `<div role="group">${labels.map(l => `<div data-engagement-action="x"><button aria-label="${l}"><span>9</span></button></div>`).join('')}</div>`;
+const post3 = (id, name, text) => `<li><div><div><article role="none"><div>${face(name.toLowerCase())}${who(name, name.toLowerCase())}<span><a href="/${name.toLowerCase()}/status/${id}">9h</a></span></div></div><div dir="auto" lang="en"><span><span>${text}</span></span></div>
+  <div>${act('0 Replies. Reply', '0 reposts. Repost', '7 Likes. Like')}</div></div></article></div></div></li>`;
+const long = 'A long post. ' + 'Many words follow here. '.repeat(20);
+writeFileSync(`${out}/TweetDetail-late.json`, JSON.stringify({ data: { a: [{ t: { text: `${long.replace('Many', 'Many')}The end &amp; more.` } }, { v: [{ url: 'https://video.twimg.com/amplify_video/88/vid/avc1/320x180/s.mp4?tag=1' }, { url: 'https://video.twimg.com/amplify_video/88/vid/avc1/1280x720/l.mp4?tag=1' }] }] } }));
+writeFileSync(`${out}/x-late.html`, `<!doctype html><meta charset=utf-8><title>X</title><body><h2>To view keyboard shortcuts</h2><main><h2>Post</h2><div><ul>${post3(late(1), 'Parent', 'What it answers')}
+<li><div><div><article id=main><div>${face('ada_x')}${who('Ada <img alt="🐈" src="https://abs-0.twimg.com/cat.svg">', 'ada_x')}</div></div><div dir="auto" lang="en"><span>${long.slice(0, 280)}</span></div>
+<div><video src="blob:x"></video><img src="https://pbs.twimg.com/amplify_video_thumb/88/img/p.jpg"><img src="https://pbs.twimg.com/media/one?format=jpg&amp;name=small"></div>
+<div><div role="link" tabindex="0" data-href="/bob/status/${late(2)}"><a aria-hidden="true" href="/bob/status/${late(2)}" tabindex="-1"></a><article><div><div><img alt="@bob" src="https://pbs.twimg.com/profile_images/1/bob_normal.jpg"><span><div dir="auto">Bob</div></span><span><span dir="ltr">@bob</span></span><span><span>9h</span></span></div>
+<a href="https://help.x.com/en"><span>Made with AI</span></a><div dir="auto" lang="en"><span>The quoted one</span></div><img src="https://pbs.twimg.com/media/two?format=png&amp;name=small"></div></article></div></div>
+<div><a aria-label="Last edited" href="/ada_x/status/${late(3)}/history">Last edited <time>5:59 · 29 Dec 2026</time></a><a href="/ada_x/status/${late(3)}/analytics">1,207 Views</a></div>
+${act('1,090 Replies. Reply', '678 reposts. Repost', '12.3K Likes. Like', '1 Bookmark. Bookmark')}<div><textarea></textarea></div></article></div></div></li>
+<li id=ad>${post3(late(4), 'Advert', 'Buy this').replace(/^<li>|<\/li>$/g, '')}</li>${Array.from({ length: 5 }, (_, i) => post3(late(10 + i), `Reader${i + 1}`, `Reply number ${i + 1}`)).join('')}
+<li><h2>Discover more</h2></li>${post3(late(30), 'Other', 'Something else')}</ul></div></main><aside><h2>Relevant people</h2></aside>
+<script>document.querySelector('#ad article').__reactFiber$a = { memoizedProps: {}, return: { memoizedProps: { timelineTweet: { promotedMetadata: { id: 1 } } }, return: null } };
+fetch('/graphql/abc/TweetDetail').then(r => r.text()).then(() => document.title = 'Ready');</script>`);
 const comment = i => `<shreddit-comment author="reader${i}" score="${100 - i}" depth="0" created="2026-12-28T11:00:00.000000+0000"><div slot="comment"><p>Comment ${i}</p></div>
   <shreddit-comment author="nested" score="1" depth="1"><div slot="comment"><p>Nested</p></div></shreddit-comment></shreddit-comment>`;
 const packaged = JSON.stringify({ playbackMp4s: { permutations: [{ source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_480p.mp4?m=1', dimensions: { width: 854, height: 480 } } }, { source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_1080p.mp4?m=1', dimensions: { width: 1920, height: 1080 } } }] } });

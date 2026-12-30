@@ -20,7 +20,10 @@
   const films = new Map();   // a video's own number -> its files; found by their address, whatever the rest looks like
   const filmID = url => url.match(/\/(?:amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/([\w-]+)/)?.[1];
   const isData = url => /\/graphql\/|\/i\/api\/|^https:\/\/api\.(x|twitter)\.com\//.test(String(url));
+  const longTexts = new Set();   // the page cuts long posts short; the data has them whole
   const read = text => {
+    for (const [, raw] of text.matchAll(/"((?:[^"\\]|\\.){200,})"/g)) try { longTexts.add(JSON.parse(`"${raw}"`)); } catch { /* not text */ }
+    if (longTexts.size > 2000) longTexts.clear();
     for (const [url] of text.replaceAll('\\/', '/').matchAll(/https:\/\/video\.twimg\.com\/[^"\\\s]+?\.mp4[^"\\\s]*/g)) {
       const id = filmID(url);
       if (id) films.set(id, (films.get(id) ?? new Set()).add(url));
@@ -92,40 +95,74 @@
     if (/tweet_video_thumb/.test(video.poster)) return `https://video.twimg.com/tweet_video/${id}.mp4`;
     return [...films.get(id) ?? []].sort((a, b) => size(b) - size(a))[0] ?? `https://video.twimg.com/${id}`;   // Gist then says it couldn't get it
   };
-  const shownEntry = (box, inside = () => true) => {
+  // X's site has two shapes: the older one names its parts (data-testid), the one since late 2026 doesn't.
+  // There a quoted post is an article of its own, in a box that acts as a link.
+  const QUOTE = '[role="link"][data-href*="/status/"]', STATUS = /^\/[^/]+\/status\/(\d+)/;
+  const quoteOf = article => article.querySelector(QUOTE) ?? [...article.querySelectorAll('[role="link"]')].find(b => b.querySelector('[data-testid="User-Name"]')) ?? null;
+  const statusID = box => {   // of the link on its date
+    const quote = quoteOf(box);
+    return [...box.querySelectorAll('a[href*="/status/"]')].filter(a => !quote?.contains(a)).map(a => a.pathname.match(STATUS)?.[1]).find(Boolean);
+  };
+  const dateOf = id => id && Number(id) > 1e12 ? Number(BigInt(id) >> 22n) + 1288834974657 : null;   // X's numbers contain the moment
+  const whole = text => {
+    if (text.length < 200) return text;
+    const start = text.slice(0, 120);
+    return [...longTexts].map(plain).filter(t => t.length > text.length && t.startsWith(start)).sort((a, b) => b.length - a.length)[0] ?? text;
+  };
+  const shownEntry = (box, id, inside = () => true) => {
     const all = selector => [...box.querySelectorAll(selector)].filter(inside), one = selector => all(selector)[0];
-    const [, name = '', handle = ''] = words(one('[data-testid="User-Name"]')).match(/^([^]*)@(\w{1,15})(?:·[^]*)?$/) ?? [];
-    const photos = all('img').map(i => new URL(i.src || 'about:blank')).filter(u => u.hostname === 'pbs.twimg.com' && u.pathname.startsWith('/media/'));
+    const old = words(one('[data-testid="User-Name"]')).match(/^([^]*)@(\w{1,15})(?:·[^]*)?$/);
+    const at = all('[dir="ltr"]').find(e => /^@\w{1,15}$/.test(e.textContent.trim()));
+    const name = old?.[1] ?? words(all('[dir="auto"]:not([lang])').find(e => at && e.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const handle = old ? `@${old[2]}` : at?.textContent.trim() ?? '';
+    const images = all('img').map(i => i.src).filter(Boolean).map(src => new URL(src)).filter(u => u.hostname === 'pbs.twimg.com');
+    const photos = images.filter(u => u.pathname.startsWith('/media/')), stills = images.filter(u => /_video_thumb\//.test(u.pathname)).map(u => ({ poster: u.href }));
     for (const u of photos) u.searchParams.set('name', 'orig');
     return {
-      author: { name: name.trim(), handle: `@${handle}`, picture: one('[data-testid="Tweet-User-Avatar"] img, [data-testid^="UserAvatar"] img')?.src ?? null },
-      text: words(one('[data-testid="tweetText"]')).trim(), created: Date.parse(one('time')?.dateTime) || null, likes: null,
-      media: [...[...new Set(photos.map(String))].map(url => ({ kind: 'photo', url })), ...all('video').map(film).filter(Boolean).map(url => ({ kind: 'video', url }))],
+      author: { name: name.trim(), handle, picture: images.find(u => u.pathname.startsWith('/profile_images/'))?.href ?? null },
+      text: whole(words(one('[data-testid="tweetText"], [dir="auto"][lang]')).trim()), created: dateOf(id) ?? (Date.parse(one('time[datetime]')?.dateTime) || null), likes: null,
+      media: [...[...new Set(photos.map(String))].map(url => ({ kind: 'photo', url })),
+              ...[...new Set([...all('video'), ...stills].map(film).filter(Boolean))].map(url => ({ kind: 'video', url }))],
     };
   };
-  const amount = (box, ...names) => {   // the button's label has the whole number: "1,234 Likes. Like"
-    const label = names.map(n => box.querySelector(`[data-testid="${n}"]`)).find(Boolean)?.getAttribute('aria-label');
-    const digits = label?.match(/\d[\d.,\s\u00a0\u202f’']*/)?.[0].replace(/\D/g, '');
-    return digits ? Number(digits) : null;
+  // Replies, reposts and likes are the first three buttons under a post. Their labels have the numbers: "1,234 Likes. Like".
+  const amount = (article, index, ...names) => {
+    const quote = quoteOf(article), actions = [...article.querySelectorAll('[data-engagement-action]')].filter(e => !quote?.contains(e));
+    const button = names.map(n => article.querySelector(`[data-testid="${n}"]`)).find(Boolean) ?? actions[index]?.querySelector('button') ?? actions[index];
+    const [, digits, times] = button?.getAttribute('aria-label')?.match(/^\s*(\d[\d.,\s\u00a0\u202f’']*)([KMB]\b)?/) ?? [];
+    if (!digits) return null;
+    return times ? Math.round(parseFloat(digits.replace(',', '.')) * { K: 1e3, M: 1e6, B: 1e9 }[times]) : Number(digits.replace(/\D/g, ''));
   };
-  const articleID = article => article.querySelector('a[href*="/status/"] time')?.closest('a').pathname.match(/\/status\/(\d+)/)?.[1];
+  const isAdvert = article => {   // only the page's own notes on the post say so in every language
+    try {
+      const key = Object.keys(article).find(k => k.startsWith('__reactFiber$'));
+      for (let part = article[key], n = 0; part && n < 60; part = part.return, n++) {
+        const notes = part.memoizedProps;
+        if (notes?.timelineTweet) return Boolean(notes.timelineTweet.promotedMetadata);
+        if (notes?.promotion) return true;
+      }
+    } catch { /* no notes */ }
+    return false;
+  };
   const note = () => {
-    const on = pageID(), articles = [...document.querySelectorAll('article')].map(a => [articleID(a), a]).filter(([id]) => id);   // adverts have no time
-    const top = articles.findIndex(([id]) => id === on);
+    const on = pageID();
+    const articles = [...document.querySelectorAll('article')].filter(a => !a.parentElement.closest('article') && !isAdvert(a)).map(a => [statusID(a), a]).filter(([id]) => id);
+    const top = articles.findIndex(([id]) => id === on), after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     // Under the replies comes a heading ("Discover more") with posts that aren't replies.
-    const heading = [...document.querySelectorAll('[data-testid="cellInnerDiv"] h2')].find(h => !h.closest('article')
-      && (top < 0 || articles[top][1].compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const list = (articles[top] ?? articles[0])?.[1].closest('ul') ?? document;
+    const heading = [...list.querySelectorAll('h2, h3, [role="heading"]')].find(h => !h.closest('article')
+      && (list !== document || h.closest('[data-testid="cellInnerDiv"]')) && h.textContent.trim() && (top < 0 || after(articles[top][1], h)));
     let beyond = false;
     articles.forEach(([id, article], index) => {
       try {
         const known = shown.get(id);
-        beyond ||= Boolean(heading && heading.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING) || Boolean(known?.on === on && known.beyond);
-        const quoteBox = [...article.querySelectorAll('[role="link"]')].find(b => b.querySelector('[data-testid="User-Name"]'));
-        const entry = shownEntry(article, e => !quoteBox?.contains(e));
-        entry.likes = amount(article, 'like', 'unlike');
-        shown.set(id, { entry, reposts: amount(article, 'retweet', 'unretweet'), replyCount: amount(article, 'reply'),
-                        quote: quoteBox ? shownEntry(quoteBox) : null, on, beyond, below: index > top && !beyond });
-      } catch { /* not a post as we know it */ }
+        beyond ||= Boolean(heading && after(heading, article)) || Boolean(known?.on === on && known.beyond);
+        const quote = quoteOf(article), entry = shownEntry(article, id, e => !quote?.contains(e));
+        if (!entry.author.handle || !(entry.text || entry.media.length || quote)) return;   // not a post as we know it
+        entry.likes = amount(article, 2, 'like', 'unlike');
+        shown.set(id, { entry, reposts: amount(article, 1, 'retweet', 'unretweet'), replyCount: amount(article, 0, 'reply'),
+                        quote: quote ? shownEntry(quote, quote.dataset.href?.match(STATUS)?.[1]) : null, on, beyond, below: index > top && !beyond });
+      } catch (error) { console.warn('Gist: a post on this page looks unfamiliar.', error); }
     });
   };
   if (onX) {
@@ -135,7 +172,7 @@
   }
   const xPost = id => {
     let post = null;
-    try { post = xData(id); } catch (error) { console.warn('Gist: X describes posts in a new way.', error); }
+    try { post = xData(id); if (post && !(post.main.author.handle.length > 1 && (post.main.text || post.main.media.length || post.quote))) post = null; } catch (error) { console.warn('Gist: X describes posts in a new way.', error); }
     note();
     const page = shown.get(id);
     if (!page) return post;

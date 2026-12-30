@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = new URL('.', import.meta.url).pathname, made = mkdtempSync(`${tmpdir()}/gist-`);
 execFileSync('node', [`${here}pages/make.mjs`, made]);
-let failed = 0, changed = false;   // changed: X with data the extension can't read
+let failed = 0, changed = '';   // changed: which of X's sites, the ones whose data the extension can't read
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
 const browser = await chromium.launch(), context = await browser.newContext();
 await context.addInitScript(readFileSync(`${here}../extension/post.js`, 'utf8'));
 await context.route('**/*', route => {
-  const url = route.request().url(), file = url.includes('/graphql/') ? (changed ? 'TweetDetail-new.json' : 'TweetDetail.json') : changed && url.includes('x.com') ? 'x-new.html' : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
+  const url = route.request().url(), file = url.includes('/graphql/') ? `TweetDetail${changed}.json` : changed && url.includes('x.com') ? `x${changed}.html` : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
   if (route.request().resourceType() !== 'document' && !url.includes('/graphql/')) return route.abort();
   return route.fulfill({ contentType: file.endsWith('json') ? 'application/json' : 'text/html', body: readFileSync(`${made}/${file}`, 'utf8') });
 });
@@ -44,7 +44,7 @@ await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await han
 const unknown = await drag(handle());
 check(!unknown.post && unknown['text/uri-list'] === 'https://x.com/bob/status/7', 'X: a post the page never loaded is just its link');
 
-changed = true;
+changed = '-new';
 await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
 for (const n of [0, 10, 15]) { await page.evaluate(n => show(n), n); await page.waitForTimeout(700); }
 const p2 = (await drag(handle())).post;
@@ -56,6 +56,16 @@ check(p2?.replies.length === 20 && p2.replies.every((r, i) => r.text === `Reply 
 await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
 for (const step of ['few', 'end']) { await page.evaluate(s => window[s](), step); await page.waitForTimeout(700); }
 check((await drag(handle())).post?.replies.length === 5, 'X with new data: posts under "Discover more" are not replies');
+changed = '-late';
+const id3 = '2079000000000000003';
+await page.goto(`https://x.com/ada_x/status/${id3}`); await page.waitForFunction(() => document.title === 'Ready'); await page.waitForTimeout(600);
+const p3 = (await drag(handle())).post;
+check(p3?.main.author.name === 'Ada 🐈' && p3.main.author.handle === '@ada_x' && p3.main.author.picture === 'https://pbs.twimg.com/profile_images/1/ada_x_normal.jpg' && p3.url === `https://x.com/ada_x/status/${id3}`, 'X since late 2026: author, picture, address');
+check(p3?.main.text.startsWith('A long post. Many') && p3.main.text.endsWith('The end & more.'), 'X since late 2026: a long post in full');
+check(p3?.main.likes === 12300 && p3.reposts === 678 && p3.replyCount === 1090 && new Date(p3.main.created).getUTCFullYear() === 2026, 'X since late 2026: date, likes, retweets, number of replies');
+check(JSON.stringify(p3?.main.media.map(m => m.url)) === JSON.stringify(['https://pbs.twimg.com/media/one?format=jpg&name=orig', 'https://video.twimg.com/amplify_video/88/vid/avc1/1280x720/l.mp4?tag=1']), 'X since late 2026: photo in full size, best video, once');
+check(p3?.quote?.text === 'The quoted one' && p3.quote.author.name === 'Bob' && p3.quote.author.handle === '@bob' && p3.quote.created && p3.quote.media.length === 1, 'X since late 2026: quoted post with its picture');
+check(JSON.stringify(p3?.replies.map(r => r.text)) === JSON.stringify([1, 2, 3, 4, 5].map(i => `Reply number ${i}`)) && p3.replies[0].likes === 7 && p3.replies[0].author.handle === '@reader1', 'X since late 2026: the replies; no advert, no "Discover more"');
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor(); await drag(handle());
 check(await page.getByText('Only the link').count() === 1, 'the handle says so when only the link came along');
 
