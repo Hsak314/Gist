@@ -29,6 +29,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - Next: what comes next, and the name.
 
 ## Decisions
+- 2026-12-29: a tile takes the first press while another app is in front, as in Finder. Before, that press only brought the app
+  forward, and the drag was lost.
 - 2026-12-29: posts come from the browser, through the extension, because X and Reddit answer nobody who isn't signed in (tried: 403).
   The app never signs in and never loads their pages; it only downloads the media files. Any page can fake such a drag, so
   `Post.swift` accepts only files from the sites' own servers.

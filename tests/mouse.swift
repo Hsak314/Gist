@@ -244,8 +244,11 @@ final class Test {
         check(file?.onlyCopy == true, "drag a file into another app: a copy, never a move")
         check(dropped(from: 1)?.texts == ["A quote"], "drag a text into another app")
         check(dropped(from: 2)?.links == ["https://example.com/a"], "drag a link into another app")
-        for n in 1...30 { check(dropped(from: 2)?.links == ["https://example.com/a"], "TRIAL \(n)") }
         check(dropped(from: 3)?.colors == 1, "drag a color into another app")
+
+        DispatchQueue.main.sync { _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate() }
+        check(until { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" } }, "another app is in front")
+        check(dropped(from: 0)?.files == ["Dear Bin"], "drag with another app in front: works at the first try")
 
         click(tile(0))
         click(tile(1), .maskCommand)
