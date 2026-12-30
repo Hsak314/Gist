@@ -317,9 +317,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(bare.flatMap { library.page(of: $0) }?.originalWidth == 900, "own look: a page that has only that")
 
         // Fonts as real sites describe them: names with signs left out, ranges with question marks, a format only Internet Explorer reads first
-        let odd = Original(html: "", root: [], body: [], sheets: [.init(url: nil, css: #"@font-face{font-family:Sans\ 3;src:url(a.eot);src:url(a.eot?x)format("eot"),url(a.woff)format("woff");unicode-range:u+00??,u+0131}@font-face{font-family:Sans\ 3;src:url(b.woff2);unicode-range:u+04??}"#)],
+        let typeset = Original(html: "", root: [], body: [], sheets: [.init(url: nil, css: #"@font-face{font-family:Sans\ 3;src:url(a.eot);src:url(a.eot?x)format("eot"),url(a.woff)format("woff");unicode-range:u+00??,u+0131}@font-face{font-family:Sans\ 3;src:url(b.woff2);unicode-range:u+04??}"#)],
                            shadows: [], files: [], sprites: [], fonts: [.init(family: "\"Sans 3\"", weight: "400", style: "normal", range: "U+0-FF, U+131")], loaded: [], width: 800, quirks: nil)
-        let fonts = await odd.dressed(title: "Fonts", at: "https://site.example/", file: { "Original/" + $0.lastPathComponent }, text: { _ in nil })
+        let fonts = await typeset.dressed(title: "Fonts", at: "https://site.example/", file: { "Original/" + $0.lastPathComponent }, text: { _ in nil })
         check(fonts.contains("Original/a.woff\"") && !fonts.contains("Original/a.eot") && !fonts.contains("Original/b.woff2"), "own look: the right file of a font (\(fonts.suffix(500)))")
 
         // The same page with its own look: styles that name other styles, a font in use and one not, an icon, a part with its own styles
