@@ -7,19 +7,25 @@ final class Downloads {
     struct Refused: LocalizedError { var why: String; var errorDescription: String? { why } }
     static let browser = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 
+    /// For the report: what didn't come, and what took over 5 s.
+    static let notes = Notes()
+    final class Notes: @unchecked Sendable { private let lock = NSLock(); private(set) var missed: [String] = [], slow: [String] = []
+        func add(_ url: URL, _ seconds: Double, _ code: Int32) { lock.lock(); defer { lock.unlock() }
+            if code != 0 { missed.append("\(code):\(url.absoluteString.prefix(110))") }; if seconds > 5 { slow.append("\(Int(seconds))s:\(url.absoluteString.prefix(80))") } } }
     private func fetch(_ url: URL, _ terms: Terms) async -> Data? {
         await terms.gate.enter()
         defer { Task { await terms.gate.leave() } }
         return await withCheckedContinuation { back in
             DispatchQueue.global().async {
-                let curl = Process(), out = Pipe()
+                let start = Date(), curl = Process(), out = Pipe()
                 curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-                curl.arguments = ["-sfL", "--compressed", "--proto", "=https,http", "-m", "20", "--max-filesize", "30000000", "-A", Self.browser, "-e", terms.page?.absoluteString ?? "", "--url", url.absoluteString]
+                curl.arguments = ["-sfL", "--retry", "2", "--compressed", "--proto", "=https,http", "-m", "20", "--max-filesize", "30000000", "-A", Self.browser, "-e", terms.page?.absoluteString ?? "", "--url", url.absoluteString]
                 curl.standardOutput = out
                 curl.standardError = FileHandle.nullDevice
                 guard (try? curl.run()) != nil else { return back.resume(returning: nil) }
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 curl.waitUntilExit()
+                Self.notes.add(url, Date().timeIntervalSince(start), curl.terminationStatus)
                 back.resume(returning: curl.terminationStatus == 0 && !data.isEmpty ? data : nil)
             }
         }

@@ -28,7 +28,7 @@ import Foundation
         }
         count(saved.blocks)
         let said: [String: Any] = ["title": saved.title, "kinds": kinds, "text": words.joined(separator: "\n"), "photos": saved.media.filter { $0.kind == .photo }.count,
-                                   "missing": saved.media.filter { $0.kind == .photo && $0.file == nil }.count, "pages": saved.leaves.count]
+                                   "missing": saved.media.filter { $0.kind == .photo && $0.file == nil }.count, "pages": saved.leaves.count, "missed": Downloads.notes.missed, "slow": Downloads.notes.slow]
         print(String(decoding: try JSONSerialization.data(withJSONObject: said), as: UTF8.self))
     }
 }

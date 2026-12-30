@@ -5,7 +5,10 @@ import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const here = new URL('.', import.meta.url), script = readFileSync(new URL('../../extension/page.js', here), 'utf8');
+const here = new URL('.', import.meta.url), LEAVES = "if (inTheWay(node)) return '';", asItIs = readFileSync(new URL('../../extension/page.js', here), 'utf8');
+// Notes what it leaves out because it lies over the page: a cookie question missing in the copy is as it should be.
+const script = asItIs.replace(LEAVES, "if (inTheWay(node)) { (globalThis.leftOut ??= []).push(node); return ''; }");
+if (script === asItIs) throw new Error('extension/page.js changed: see LEAVES');
 const [folder, ...chosen] = process.argv.slice(2), out = `${folder}/pages`;
 const [shard, shards] = (process.env.SHARD ?? '1/1').split('/').map(Number);
 const list = chosen.length ? chosen.map(url => ({ kind: 'chosen', url }))
@@ -54,21 +57,24 @@ const visit = async ({ kind, url }, index) => {
     const title = await page.title(), start = (await page.evaluate(() => document.body?.innerText ?? '')).slice(0, 600);
     if ((answer?.status() ?? 0) >= 400 || /just a moment|are you (a )?(human|robot)|verify (that )?you|access (to this page )?(has been )?denied|captcha|unusual traffic|request (was )?blocked|pardon our interruption/i.test(`${title} ${start.length < 500 ? start : ''}`)) { r.away = `${answer?.status()} ${title}`.slice(0, 80); return r; }
     // Down the page once, as a reader does, so that it loads its pictures.
-    await page.evaluate(async () => { for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 12000); y += 700) { scrollTo(0, y); await new Promise(f => setTimeout(f, 120)); } scrollTo(0, 0); });
+    await page.evaluate(async () => { for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 12000); y += 700) { scrollTo({ top: y, behavior: 'instant' }); await new Promise(f => setTimeout(f, 120)); } scrollTo({ top: 0, behavior: 'instant' }); });
     await page.waitForTimeout(700);
-    const real = await limit(page.evaluate(look), 20, 'looking'), top = await page.screenshot({ timeout: 20000 });
-    await page.evaluate(() => scrollTo(0, 1400)); await page.waitForTimeout(400); const below = await page.screenshot({ timeout: 20000 }); await page.evaluate(() => scrollTo(0, 0));
-
     const problems = []; page.on('console', m => { if (m.text().includes('Gist:')) problems.push(m.text().slice(0, 200)); });
     // The browser's own drag, without a mouse: some pages catch the mouse.
     const got = await limit(page.evaluate(script => { const f = new Function(script); f(); const handle = document.documentElement.lastElementChild, data = new DataTransfer(), t = performance.now();
       handle.dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true, cancelable: true })); return { json: data.getData('application/x-gist-page'), ms: Math.round(performance.now() - t), says: handle.textContent }; }, script), 40, 'the drag');
     r.ms = got.ms; r.says = got.says === 'Drag to Gist' ? undefined : got.says; r.problems = problems.length ? problems : undefined;
+    // Ads and what lay over the page aren't in the copy.
+    await page.evaluate(() => { for (const e of [...(globalThis.leftOut ?? []), document.documentElement.lastElementChild, ...[...document.querySelectorAll('iframe')].filter(f => !/youtube|vimeo/.test(f.src))]) e.style?.setProperty('display', 'none', 'important');
+      for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important'); });
+    await page.waitForTimeout(300);
+    const real = await limit(page.evaluate(look), 20, 'looking'), top = await page.screenshot({ timeout: 20000 });
+    await page.evaluate(() => scrollTo({ top: 1400, behavior: 'instant' })); await page.waitForTimeout(400); const below = await page.screenshot({ timeout: 20000 }); await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
     if (!got.json) { r.bad.push('nothing saved'); return r; }
     r.mb = Math.round(got.json.length / 1e5) / 10;
     writeFileSync(`${place}.json`, got.json);
-    const reader = JSON.parse(await new Promise((ok, no) => execFile(`${folder}/save`, [`${place}.json`, place], { maxBuffer: 1e8, timeout: 90000 }, (e, o) => e ? no(new Error(`saving: ${e.killed ? 'over 90 s' : e.message.slice(0, 200)}`)) : ok(o))));
-    r.seconds = undefined;
+    const reader = JSON.parse(await new Promise((ok, no) => execFile(`${folder}/save`, [`${place}.json`, place], { maxBuffer: 1e8, timeout: 150000 }, (e, o) => e ? no(new Error(`saving: ${e.killed ? 'over 150 s' : e.message.slice(0, 200)}`)) : ok(o))));
+    r.missed = reader.missed.length ? reader.missed : undefined; r.slow = reader.slow.length ? reader.slow : undefined;
 
     flag(!JSON.parse(got.json).original, 'no original look');
     if (JSON.parse(got.json).original) {
@@ -76,18 +82,18 @@ const visit = async ({ kind, url }, index) => {
       copy.on('request', q => { if (!/^(file|data|about):/.test(q.url())) outside.push(q.url()); });
       await copy.goto(`file://${place}/Original.html`, { waitUntil: 'load', timeout: 30000 }); await copy.waitForTimeout(400);
       const saved = await copy.evaluate(look), copyTop = await copy.screenshot({ timeout: 20000 });
-      await copy.evaluate(() => scrollTo(0, 1400)); await copy.waitForTimeout(200); const copyBelow = await copy.screenshot({ timeout: 20000 });
+      await copy.evaluate(() => scrollTo({ top: 1400, behavior: 'instant' })); await copy.waitForTimeout(200); const copyBelow = await copy.screenshot({ timeout: 20000 });
       r.words = share(words(real.text), words(saved.text)); r.images = real.images ? Math.min(1, saved.images / real.images) : 1; r.height = saved.height / real.height;
       r.top = await alike(top, copyTop); r.below = await alike(below, copyBelow); r.outside = outside.length;
       flag(outside.length, `asks for ${outside[0]?.slice(0, 80)}`); flag(r.words < 0.93, 'words missing'); flag(r.images < 0.85, `pictures ${saved.images} of ${real.images}`);
       flag(r.height < 0.8 || r.height > 1.25, 'another height'); flag(r.top < 0.8, 'top looks different'); flag(r.below < 0.7, 'below looks different');
-      writeFileSync(`${place}-real.png`, top); writeFileSync(`${place}-copy.png`, copyTop);
+      writeFileSync(`${place}-real.png`, top); writeFileSync(`${place}-copy.png`, copyTop); writeFileSync(`${place}-real2.png`, below); writeFileSync(`${place}-copy2.png`, copyBelow);
     }
-    const shown = reader.text.replace(/\s+/g, ' ').toLowerCase(), kept = real.paragraphs.filter(p => share(words(p), words(shown)) > 0.95 && shown.includes(p.replace(/\s+/g, ' ').trim().slice(0, 30).toLowerCase())).length;
+    const lines = new Set(reader.text.toLowerCase().split('\n').map(l => l.trim())), shown = reader.text.replace(/\s+/g, ' ').toLowerCase(), kept = real.paragraphs.filter(p => share(words(p), words(shown)) > 0.95 && shown.includes(p.replace(/\s+/g, ' ').trim().slice(0, 30).toLowerCase())).length;
     r.reader = real.paragraphs.length ? kept / real.paragraphs.length : null; r.readerWords = words(shown).length; r.kinds = reader.kinds; r.photos = `${reader.photos - reader.missing}/${reader.photos}`; r.pages = reader.pages || undefined;
-    r.menu = real.menu.length > 5 ? real.menu.filter(m => shown.split('\n').join(' ').includes(m.toLowerCase())).length / real.menu.length : null;
+    r.menu = real.menu.length > 5 ? real.menu.filter(m => lines.has(m.toLowerCase())).length / real.menu.length : null;
     flag(r.reader !== null && r.reader < 0.9, `Reader lacks ${real.paragraphs.length - kept} of ${real.paragraphs.length} paragraphs`);
-    flag(r.menu !== null && r.menu > 0.5, 'Reader has the menus'); flag(!reader.title, 'Reader has no title'); flag((reader.kinds.code ?? 0) > 60, 'Reader: code in pieces');
+    flag(r.menu !== null && r.menu > 0.5, 'Reader has the menus'); flag(reader.photos + words(shown).length < 20 && real.text.length > 1500, 'Reader is empty'); flag(!reader.title, 'Reader has no title'); flag((reader.kinds.code ?? 0) > 60, 'Reader: code in pieces');
     flag(reader.photos > 3 && reader.missing / reader.photos > 0.2, `Reader: pictures not downloaded ${reader.missing} of ${reader.photos}`); flag(got.ms > 1500, 'slow to pick up');
   } catch (error) { r.bad.push(error.message.split('\n')[0].slice(0, 160)); } finally { await context.close().catch(() => {}); await quiet.close().catch(() => {}); }
   return r;
@@ -95,16 +101,16 @@ const visit = async ({ kind, url }, index) => {
 const results = [], queue = list.map((site, index) => [site, index * shards + shard]);
 const say = r => { const n = v => (v === undefined || v === null ? '  –' : v.toFixed(2)); 
   console.log(r.away ? `away  ${r.kind.padEnd(10)} ${r.url.slice(0, 90)}  (${r.away})`
-    : `${r.bad.length ? 'LOOK  ' : 'ok    '}${r.kind.padEnd(10)} words ${n(r.words)} pics ${n(r.images)} height ${n(r.height)} top ${n(r.top)} below ${n(r.below)} | reader ${n(r.reader)} menu ${n(r.menu)} ${String(r.readerWords ?? '–').padStart(6)} w ${r.photos ?? ''} | ${r.ms ?? '–'} ms ${r.mb ?? '–'} MB  ${r.url.slice(0, 90)}${r.bad.length ? `\n         ${r.bad.join('; ')}` : ''}${r.says ? `\n         says: ${r.says}` : ''}${r.problems ? `\n         ${r.problems.join('; ')}` : ''}`); };
-await Promise.all([1, 2, 3].map(async () => { while (queue.length) { const [site, index] = queue.shift(); const r = await limit(visit(site, index), 200, 'all of it').catch(e => ({ ...site, id: String(index), bad: [e.message] })); results.push(r); say(r); } }));
+    : `${r.bad.length ? 'LOOK  ' : 'ok    '}${r.kind.padEnd(10)} words ${n(r.words)} pics ${n(r.images)} height ${n(r.height)} top ${n(r.top)} below ${n(r.below)} | reader ${n(r.reader)} menu ${n(r.menu)} ${String(r.readerWords ?? '–').padStart(6)} w ${r.photos ?? ''} | ${r.ms ?? '–'} ms ${r.mb ?? '–'} MB  ${r.url.slice(0, 90)}${r.bad.length ? `\n         ${r.bad.join('; ')}` : ''}${r.says ? `\n         says: ${r.says}` : ''}${r.missed && r.bad.length ? `\n         missed: ${r.missed.slice(0, 6).join(' ')}` : ''}${r.slow ? `\n         slow: ${r.slow.slice(0, 4).join(' ')}` : ''}${r.problems ? `\n         ${r.problems.join('; ')}` : ''}`); };
+await Promise.all([1, 2, 3].map(async () => { while (queue.length) { const [site, index] = queue.shift(); const r = await limit(visit(site, index), 260, 'all of it').catch(e => ({ ...site, id: String(index), bad: [e.message] })); results.push(r); say(r); } }));
 writeFileSync(`${folder}/results-${shard}.json`, JSON.stringify(results));
 const seen = results.filter(r => !r.away);
 console.log(`\n${seen.filter(r => !r.bad.length).length} of ${seen.length} as they should be; ${results.length - seen.length} sites turned the server away`);
 // Small pictures for whoever reads the log: the real page, then the copy (base64, as in tests/mouse.swift).
 if (process.env.SHOTS) for (const r of seen.filter(r => r.top !== undefined && (process.env.SHOTS === 'all' || r.bad.length))) {
-  const [a, b] = ['real', 'copy'].map(n => readFileSync(`${out}/${r.id}-${n}.png`).toString('base64'));
-  const jpg = await judge.evaluate(async ([a, b]) => { const c = document.createElement('canvas'); [c.width, c.height] = [1010, 352]; const x = c.getContext('2d'); x.fillStyle = '#f0f'; x.fillRect(0, 0, 1010, 352); x.imageSmoothingQuality = 'high';
-    for (const [n, d] of [a, b].entries()) { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode(); x.drawImage(i, n * 510, 0, 500, 352); } return c.toDataURL('image/jpeg', 0.6).split(',')[1]; }, [a, b]);
+  const shots = ['real', 'copy', 'real2', 'copy2'].map(n => readFileSync(`${out}/${r.id}-${n}.png`).toString('base64'));
+  const jpg = await judge.evaluate(async shots => { const c = document.createElement('canvas'); [c.width, c.height] = [1420, 250]; const x = c.getContext('2d'); x.fillStyle = '#f0f'; x.fillRect(0, 0, 1420, 250); x.imageSmoothingQuality = 'high';
+    for (const [n, d] of shots.entries()) { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode(); x.drawImage(i, n * 355, 0, 350, 246); } return c.toDataURL('image/jpeg', 0.6).split(',')[1]; }, shots);
   console.log(`SHOT ${r.id}\n${jpg}\nENDSHOT`);
 }
 await browser.close(); process.exit(0);
