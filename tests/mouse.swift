@@ -225,7 +225,7 @@ final class Test {
             try save(2, ["kind": "link", "title": "An article", "url": "https://example.com/a"])
             try save(3, ["kind": "color", "title": "#FF9500", "color": [1, 0.584, 0, 1]])
             try savePost(4)
-            try saveFilm(5)
+            try saveFilm(100)   // seconds older than now: the last one, though making the post before it takes a while
         } catch { check(false, "library prepared: \(error)"); finish() }
         check(CGPreflightPostEventAccess(), "this Mac allows a simulated mouse")
 
@@ -311,7 +311,7 @@ final class Test {
             func brightness() -> CGFloat {   // of the middle of the film
                 shot("film", view).flatMap(NSBitmapImageRep.init(data:)).flatMap { $0.colorAt(x: $0.pixelsWide / 2, y: $0.pixelsHigh * 220 / Int(view.height))?.usingColorSpace(.deviceRGB)?.redComponent } ?? 0
             }
-            let line = view.minY + 100 + 543 * 9 / 16 - 24, from = CGPoint(x: view.minX + 132, y: line)
+            let line = view.minY + 100 + 315 - 24, from = CGPoint(x: view.minX + 132, y: line)
             move(to: CGPoint(x: view.midX, y: view.minY + 220))
             let before = brightness()
             move(to: from)
