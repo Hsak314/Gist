@@ -7,7 +7,7 @@ final class PostWindowController: NSWindowController, NSWindowDelegate {
 
     init(_ post: Post, folder: URL, onClose: @escaping () -> Void) {
         self.onClose = onClose
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        let window = PostWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = post.site == .x ? "Post on X" : post.place ?? "Post on Reddit"
         window.isReleasedWhenClosed = false
@@ -23,6 +23,18 @@ final class PostWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         window?.contentView = nil   // stops its videos
         onClose()
+    }
+}
+
+/// The parts of a video player keep the scrolling over them for themselves, so a post would be stuck at its first video.
+private final class PostWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
+            var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
+            while let part = view, !(part is AVPlayerView) { view = part.superview }
+            if let scroller = view?.enclosingScrollView { return scroller.scrollWheel(with: event) }
+        }
+        super.sendEvent(event)
     }
 }
 
@@ -158,15 +170,9 @@ private struct Photo: NSViewRepresentable {
 }
 
 private struct Player: NSViewRepresentable {
-    /// A player keeps the scrolling over it for itself, so a post would be stuck at its first video.
-    private final class PlayerView: AVPlayerView {
-        override func scrollWheel(with event: NSEvent) {
-            if let scroller = enclosingScrollView { scroller.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
-        }
-    }
     let file: URL
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = PlayerView()
+        let view = AVPlayerView()
         view.player = AVPlayer(url: file)
         view.controlsStyle = .inline
         return view
