@@ -311,6 +311,17 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let mended: Page? = await withCheckedContinuation { back in library.complete(page: walked!) { back.resume(returning: $0) } }
         check(mended?.missing == 1 && fm.fileExists(atPath: library.content(of: walked!).appending(path: "Pictures/002.png").path) && library.page(of: walked!)?.missing == 1, "web page: Try Again gets what was missing")
 
+        // A page without words, such as a map: only its own look
+        let map = #"{"version":1,"url":"https://site.example/map","title":"Map","site":"S","content":[],"media":[],"original":{"html":"<h1>Map</h1>","root":[],"body":[],"sheets":[],"shadows":[],"files":[],"sprites":[],"fonts":[],"loaded":[],"width":900}}"#
+        let bare = await drop("a page without words", pageDrag(map, "https://site.example/map")).first
+        check(bare.flatMap { library.page(of: $0) }?.originalWidth == 900, "own look: a page that has only that")
+
+        // Fonts as real sites describe them: names with signs left out, ranges with question marks, a format only Internet Explorer reads first
+        let odd = Original(html: "", root: [], body: [], sheets: [.init(url: nil, css: #"@font-face{font-family:Sans\ 3;src:url(a.eot);src:url(a.eot?x)format("eot"),url(a.woff)format("woff");unicode-range:u+00??,u+0131}@font-face{font-family:Sans\ 3;src:url(b.woff2);unicode-range:u+04??}"#)],
+                           shadows: [], files: [], sprites: [], fonts: [.init(family: "\"Sans 3\"", weight: "400", style: "normal", range: "U+0-FF, U+131")], loaded: [], width: 800, quirks: nil)
+        let fonts = await odd.dressed(title: "Fonts", at: "https://site.example/", file: { "Original/" + $0.lastPathComponent }, text: { _ in nil })
+        check(fonts.contains("Original/a.woff\"") && !fonts.contains("Original/a.eot") && !fonts.contains("Original/b.woff2"), "own look: the right file of a font (\(fonts.suffix(500)))")
+
         // The same page with its own look: styles that name other styles, a font in use and one not, an icon, a part with its own styles
         let looks = #","original":{"html":"<h1 class='a'>Own look</h1><img src='gist:0'><svg><g>gist-use:0#cat;</g></svg><script>document.title='ran'</script><x-box><template shadowrootmode='open'><style>gist-sheets:0</style><b>Inside</b></template></x-box>","root":[["class","dark"],["onclick","alert(1)"]],"body":[],"sheets":[{"url":"https://site.example/look/one.css"},{"css":"b { color: red }</style><script>1</script>"}],"shadows":[[{"css":"b { color: rgb(7, 8, 9) }"}]],"files":["https://site.example/tree.png"],"sprites":["https://site.example/look/icons.svg"],"fonts":[{"family":"\"Fine\"","weight":"400","style":"normal","range":"U+0-FF"}],"loaded":["https://site.example/look/back.png"],"width":1000}}"#
         let dressed = await drop("own look", pageDrag(String(pageJSON(walk, words, ["https://site.example/tree.png"]).dropLast()) + looks, walk)).first

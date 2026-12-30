@@ -9,6 +9,9 @@ Code is written and tested in the cloud, here. The owner's Mac only does the fin
 1. Read `docs/OVERVIEW.md` (decisions, files). Do only what was asked; unclear or risky: ask first.
 2. Add a check for a new feature to `tests/mouse.swift` (the real app, with a simulated mouse) or `Sources/SelfTest.swift`, so
    nobody has to test it by hand.
+   Changed how pages are read or saved: `tests/sites/`, on Linux, saves 99 very different real sites and compares the copies: words, pictures, fonts,
+   height, looks, and what Reader keeps. GitHub runs it by itself (workflow Sites; its log names each page and why it needs a look). What
+   you fix there also gets a small made-up page in `tests/page.mjs`.
 3. Update **State** below, and **Decisions** for big ones. Commit code and notes together.
 4. `bash send.sh` pushes the branch. GitHub's Mac compiles it, runs `tests/run.sh` and, if all passes, moves `main` to it.
    No pull request needed. `bash send.sh wait` says how it went. It failed: fix, commit, send again.
@@ -27,8 +30,9 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
-- **Two looks** for a page saved with extension 2.3: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
-  its toolbar; the last choice stays. Compared with 5 real sites on Linux: the same. Pages saved before have only Reader.
+- **Two looks** for a page saved with extension 2.3 or later: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
+  its toolbar; the last choice stays. On 2026-12-30, of the 84 sites of `tests/sites` that let the server in, 71 were as they should be. The others:
+  videos of another site show as a grey box, fonts that a script fetched are replaced, Stack Overflow kept sending the browser on. 15 sites turn servers away. Pages saved before have only Reader.
   Reader is drawn with AppKit, no web view (Original uses one). Both looks pass on GitHub's Mac (macOS 27).
 - **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that

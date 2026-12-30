@@ -58,6 +58,7 @@ Aliases and symbolic links save the real thing.
 The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
+`tests/sites/` compiles the app's own page code on Linux (`linux/` stands in for AppKit and the downloads) and saves real sites with it: `build.sh`, `run.mjs`, `sites.txt`.
 `tests/mouse.swift` double-clicks and drags out of the real app, on GitHub's Mac only. The picture that follows the pointer is only visible by eye.
 
 ## 4. Calls panel (2026-12-26)

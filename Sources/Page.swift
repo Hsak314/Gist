@@ -245,7 +245,7 @@ extension Page {
 
     /// Any web page can make such a drag: nothing in it may name files, and only public addresses are asked for anything.
     private func checked() -> Page? {
-        guard URL(string: url).map(Downloads.isPublic) == true, !content.isEmpty else { return nil }
+        guard URL(string: url).map(Downloads.isPublic) == true, !content.isEmpty || original != nil else { return nil }
         func clean(_ media: Post.Media) -> Post.Media { Post.Media(kind: media.kind, url: media.url, still: media.still, width: media.width, height: media.height) }
         var page = self
         page.title = String(Dropped.firstLine(of: title) ?? site)

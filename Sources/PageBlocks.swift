@@ -57,6 +57,9 @@ extension Page {
             marker = nil
             done.append(.paragraph(now))
         }
+        private mutating func newLine() {
+            if let last = now.pieces.last, last.text.last?.isNewline == false { now.pieces[now.pieces.count - 1].text += "\n" }
+        }
         mutating func add(_ text: String, _ place: Place) {
             var text = text
             if place.kind != .code {   // as browsers do: any space is one space, and none at the start of a line
@@ -105,6 +108,11 @@ extension Page {
                         end()
                         marker = nil
                     }
+                case _ where place.kind == .code:   // lines of code are often boxes of their own
+                    let isLine = node.t != "span" && node.t != "pre"
+                    if isLine { newLine() }
+                    read(inside, next)
+                    if isLine { newLine() }
                 default:
                     let isInline = node.t == "span"
                     if !isInline { end() }
@@ -118,8 +126,6 @@ extension Page {
                     default: break
                     }
                     if node.s == "person" { person(inside, next) } else if node.s == "box" { done.append(.box(Self.read(inside, media))) } else { read(inside, next) }
-                    // Lines of code are often boxes of their own.
-                    if place.kind == .code, !isInline, node.t != "pre" { continue }
                     if !isInline { end() }
                 }
             }
