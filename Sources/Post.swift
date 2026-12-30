@@ -10,7 +10,7 @@ struct Post: Codable, Hashable {
         var file: String?
         /// Their page on X or Reddit; a subreddit's too.
         var page: URL? {
-            if handle.wholeMatch(of: /@\w{1,15}/) != nil { return URL(string: "https://x.com/\(handle.dropFirst())") }
+            if handle.wholeMatch(of: #/@\w{1,15}/#) != nil { return URL(string: "https://x.com/\(handle.dropFirst())") }
             return Post.reddit(name)
         }
     }
@@ -53,7 +53,7 @@ struct Post: Codable, Hashable {
     static let fileName = "post.json"
     /// The page of `r/…` or `u/…`.
     static func reddit(_ name: String) -> URL? {
-        guard let parts = name.wholeMatch(of: /(r|u|user)\/([\w-]{1,40})/) else { return nil }
+        guard let parts = name.wholeMatch(of: #/(r|u|user)/([\w-]{1,40})/#) else { return nil }
         return URL(string: "https://www.reddit.com/\(parts.1 == "r" ? "r" : "user")/\(parts.2)")
     }
     /// Pictures that show what is coming, before it is here.
