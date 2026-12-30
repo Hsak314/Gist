@@ -39,11 +39,35 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window.toolbar = toolbar
         window.toolbarStyle = .unified
         window.initialFirstResponder = web
-        load()
+        show(original: UserDefaults.standard.bool(forKey: Self.choice))
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private func load() { web.loadFileURL(folder.appending(path: Page.shown), allowingReadAccessTo: folder) }
+    /// The page in its own look, or in Gist's. The one used last is used for the next page too.
+    private static let choice = "Original Look"
+    private var hasOriginal: Bool { page.originalWidth != nil }
+    private(set) var isOriginal = false
+    private var file: URL { folder.appending(path: isOriginal ? Original.fileName : Page.shown) }
+
+    private func load() {
+        isShown = false
+        web.loadFileURL(file, allowingReadAccessTo: folder)
+    }
+    func show(original: Bool) {
+        isOriginal = original && hasOriginal
+        if isOriginal, let window, let width = page.originalWidth, let screen = (window.screen ?? NSScreen.main)?.visibleFrame, window.frame.width < min(width, screen.width) {
+            var frame = window.frame   // as wide as it was in the browser, as sites arrange themselves by that
+            frame.size.width = min(width, screen.width)
+            frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+            window.setFrame(frame, display: true, animate: window.isVisible)
+        }
+        (window?.toolbar?.items.first { $0.itemIdentifier == Self.looks } as? NSToolbarItemGroup)?.selectedIndex = isOriginal ? 1 : 0
+        load()
+    }
+    @objc private func look(_ sender: NSToolbarItemGroup) {
+        UserDefaults.standard.set(sender.selectedIndex == 1, forKey: Self.choice)
+        show(original: sender.selectedIndex == 1)
+    }
 
     /// Left and right go from page to page of a comic.
     private static let arrows = """
@@ -58,7 +82,7 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        if url.isFileURL { return url.path == folder.appending(path: Page.shown).path ? .allow : .cancel }
+        if url.isFileURL { return url.path == file.path ? .allow : .cancel }
         if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
         return .cancel
     }
@@ -71,10 +95,17 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     // MARK: Its buttons
 
-    private static let original = NSToolbarItem.Identifier("Original"), again = NSToolbarItem.Identifier("Again")
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace] + (page.missing > 0 ? [Self.again] : []) + [Self.original] }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.again, Self.original] }
+    private static let original = NSToolbarItem.Identifier("Original"), again = NSToolbarItem.Identifier("Again"), looks = NSToolbarItem.Identifier("Look")
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace] + (hasOriginal ? [Self.looks] : []) + (page.missing > 0 ? [Self.again] : []) + [Self.original] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.looks, Self.again, Self.original] }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
+        if id == Self.looks {
+            let group = NSToolbarItemGroup(itemIdentifier: id, titles: ["Reader", "Original"], selectionMode: .selectOne, labels: ["Reader", "Original"], target: self, action: #selector(look))
+            group.selectedIndex = isOriginal ? 1 : 0
+            group.label = "Look"
+            group.toolTip = "Only what there is to read and see, or the page as its site shows it"
+            return group
+        }
         let item = NSToolbarItem(itemIdentifier: id), isAgain = id == Self.again
         item.label = isAgain ? "Try Again" : "Open Original"
         item.toolTip = isAgain ? "Download the \(page.missing) missing files again" : "Open the page on its site"

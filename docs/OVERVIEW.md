@@ -27,6 +27,7 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `PostSaver.swift` | Puts a post and its files together. |
 | `Page.swift` | A web page, reading it from a browser's drag, and writing it as `Page.html`. |
 | `PageSaver.swift` | Puts a page and its files together; finds the picture behind a comic's miniature. |
+| `Original.swift` | The page in its own look: puts its parts, styles, fonts, pictures and icons together as `Original.html`. |
 | `PageWindow.swift` | Shows a saved page. |
 | `Downloads.swift` | Downloads files, for posts and pages; asks Redgifs for theirs. |
 | `Allowance.swift` | Counts what a save downloads and asks above 10 MB. |

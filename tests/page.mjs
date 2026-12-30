@@ -118,5 +118,21 @@ check(p.title === 'Film two' && text(p).includes('End of two'), 'YouTube: the fi
 await page.setContent('<ytd-watch-metadata><h1>Three</h1><span id="attributed-snippet-text">About three, a film that is…</span></ytd-watch-metadata><ytd-structured-description-content-renderer><span id="attributed-snippet-text">About two, the film before this one, and more</span></ytd-structured-description-content-renderer><ytd-structured-description-content-renderer><span id="attributed-snippet-text">About three, a film that is long\n\nand has more</span></ytd-structured-description-content-renderer>');
 await page.evaluate(() => history.pushState({}, '', '/watch?v=three')); p = (await drag(page)).page;
 check(p.title === 'Three' && text(p).endsWith('About three, a film that is long and has more'), `YouTube without its data: the whole description, and of this film (${text(p)})`);
+// Its own look
+await context.route('https://look.example/**', route => { const at = new URL(route.request().url()).pathname;
+  if (at === '/style.css') return route.fulfill({ contentType: 'text/css', body: 'h1 { color: rgb(1, 2, 3) }' });
+  if (at !== '/') return route.fulfill({ contentType: 'image/svg+xml', body: image(300, 200) });
+  return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html class=dark onclick="alert(1)"><title>Look</title><link rel=stylesheet href=/style.css><style id=mine>h2 { color: red }</style><body style="background:url(/back.png)">
+    <h1 onclick="alert(1)">Look &amp; feel</h1><script>1</script><noscript>No scripts</noscript><p hidden>Hidden</p><img src="/i.png" srcset="/i.png 1x, /i2.png 2x" onerror="alert(1)"><a href="javascript:alert(1)">bad</a><a href="/on">on</a>
+    <svg><use href="/icons.svg#cat"></use></svg><x-box></x-box><input type=password value=secret><input value=typed><div class=ask style="position:fixed;inset:0;z-index:99">Subscribe!</div>
+    <p>${words}</p></body><script>mine.sheet.insertRule('h3 { color: blue }'); const r = document.querySelector('x-box').attachShadow({ mode: 'open' }); r.innerHTML = '<style>b { color: green }</style><b>Inside</b>';</script>` }); });
+await page.goto('https://look.example/'); p = (await drag(page)).page;
+const look = p.original;
+check(look.sheets[0].url === 'https://look.example/style.css' && /h2[^]*h3|h3[^]*h2/.test(look.sheets[1].css), 'own look: its style sheets, also what scripts added');
+check(!/script|alert|Hidden|Subscribe|secret|gist-handle/i.test(look.html + JSON.stringify([look.root, look.body])), `own look: nothing that runs, is hidden, lies over it, or is a password`);
+check(look.html.includes('Look &amp; feel') && look.html.includes('value="typed"') && look.html.includes('<a href="https://look.example/on">') && look.html.includes('gist-use:0#cat;') && look.sprites[0] === 'https://look.example/icons.svg', 'own look: words, links, icons');
+check(/<img[^>]*src="gist:\d" width="300" height="200">/.test(look.html) && look.files.includes('https://look.example/i2.png') && look.body.join().includes('url("gist:'), 'own look: the sharpest pictures, at the size shown');
+check(look.html.includes('<x-box><template shadowrootmode="open"><style>gist-sheets:0</style>') && look.shadows[0][0].css.includes('green'), 'own look: parts with styles of their own');
+
 await browser.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);

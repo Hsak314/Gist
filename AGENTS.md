@@ -27,6 +27,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
+- **Two looks** for a page saved with extension 2.3: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
+  its toolbar; the last choice stays. Compared with 5 real sites on Linux: the same. Pages saved before have only Reader.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
   puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
@@ -34,13 +36,14 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts). Dragging a link
   or the handle in Helium becomes slow over other apps; cause unknown.
-- Next, asked for by the owner: every saved page in two looks, the site's own (its CSS, never its scripts) and a native one drawn with
-  AppKit; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
+- Next, asked for by the owner: Reader drawn natively with AppKit instead of as a web page; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.
 - 2026-12-31: a page is saved as a description of its parts, from which the app itself writes `Page.html`. So nothing of the site can run,
-  every browser can show it, and its files stay ordinary files. Its look isn't kept.
+  every browser can show it, and its files stay ordinary files.
+- 2026-12-31: its own look is a second file, `Original.html`, made like Chromium's own page saver does (`frame_serializer.cc`), but downloaded by
+  the app, as a drag can't wait. What was in the page is kept as it was drawn; scripts are taken out, and its first lines forbid them and the network.
 - 2026-12-31: what belongs to a page: what most of it consists of. Links stay links, except miniatures whose addresses count 1, 2, 3…
   or that lead straight to pictures: those are the thing itself. Chapters and other works count as things of their own.
 - 2026-12-31: a page may name any address, so only public ones are asked, without cookies.
