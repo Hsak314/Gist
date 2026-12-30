@@ -146,7 +146,7 @@ private struct EntryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 Opens(entry.author.page) {
                     HStack(spacing: 8) {
                         face

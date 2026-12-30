@@ -94,7 +94,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = add("Edit") {
             $0.addItem(withTitle: "Delete", action: #selector(ItemsViewController.delete(_:)), keyEquivalent: "\u{8}")
-                .keyEquivalentModifierMask = []
             $0.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
         }
         NSApp.windowsMenu = add("Window") {

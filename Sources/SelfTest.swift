@@ -321,6 +321,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         }
         check(Set(PretendWeb.referers) .isSuperset(of: ["https://site.example/comic/", "https://site.example/comic/2/"]), "comic: its pictures are asked for as from its pages")
 
+        let span = ItemsGrid.all(from: IndexPath(item: 5, section: 0), to: IndexPath(item: 2, section: 0))
+        check(span == Set((2...5).map { IndexPath(item: $0, section: 0) }), "⇧-click: everything between, backwards too")
+
         // Miniatures on several pages, opened at the second; the first fails at first
         let leavesOfTwo = (4...6).map { #"{"page":"https://site.example/comic/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
         let parted = pageJSON("https://site.example/long/?p=2", #"{"t":"gallery","direct":false,"items":[\#(leavesOfTwo)],"more":["https://site.example/long/?p=1","https://site.example/long/?p=3","https://elsewhere.example/long/"]}"#, [])

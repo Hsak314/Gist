@@ -104,10 +104,10 @@ await context.route('https://www.youtube.com/**', route => { const id = new URL(
   return route.fulfill({ contentType: 'text/html; charset=utf-8', body: film(id, `First "line" {\nsee https://a.example/x?b=1.\n\n0:00 Start\n1:02:03 End of ${id}`) }); });
 await page.goto('https://www.youtube.com/watch?v=one'); p = (await drag(page)).page;
 check(p.title === 'Film one' && p.author === 'The Channel' && p.titleInside && p.published === Date.parse('2026-12-01T08:00:00Z'), 'YouTube: title, channel, date');
-check(text(p).includes('1:02:05 · 1,234,567 views') && text(p).includes('First "line" {see https://a.example/x?b=1.') && text(p).includes('End of one') && !kinds(p, 'pre').length, 'YouTube: length, views, the whole description');
+check(/1,234,567 views · [^·]*2026[^·]* · 1:02:05/.test(text(p)) && text(p).includes('First "line" {see https://a.example/x?b=1.') && text(p).includes('End of one') && !kinds(p, 'pre').length, 'YouTube: length, views, the whole description');
 check(kinds(p, 'a').map(a => a.h.replace('https://www.youtube.com/watch?v=one', '-')).join(' ') === '- https://www.youtube.com/@channel - https://a.example/x?b=1 -&t=0s -&t=3723s', 'YouTube: links and times can be clicked');
 check(p.content[0].c[0].t === 'media' && p.media[0].url.endsWith('/one/maxresdefault.jpg') && p.content[1].t === 'h1', 'YouTube: the miniature where the film was');
-check(kinds(p, 'blockquote').length === 20 && text(p).endsWith('@p19 · 1 day ago · 19K likes Nice 😀 19'), 'YouTube: up to 20 comments');
+check(kinds(p, 'div').filter(d => d.s === 'person').length === 21 && /@p19 1 day ago Nice 😀 19 19K likes$/.test(text(p)), 'YouTube: up to 20 comments');
 await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
 await page.evaluate(() => history.pushState({}, '', '/watch?v=two'));
 await page.locator('html > div').last().hover(); await page.waitForTimeout(300);
