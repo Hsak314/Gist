@@ -3,7 +3,7 @@
 // Real sites change and some turn servers away, so this is a report to read, not a gate.
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = new URL('.', import.meta.url), LEAVES = "if (inTheWay(node)) return '';", asItIs = readFileSync(new URL('../../extension/page.js', here), 'utf8');
 // Notes what it leaves out because it lies over the page: a cookie question missing in the copy is as it should be.
@@ -73,7 +73,7 @@ const visit = async ({ kind, url }, index) => {
     if (!got.json) { r.bad.push('nothing saved'); return r; }
     r.mb = Math.round(got.json.length / 1e5) / 10;
     writeFileSync(`${place}.json`, got.json);
-    const reader = JSON.parse(await new Promise((ok, no) => execFile(`${folder}/save`, [`${place}.json`, place], { maxBuffer: 1e8, timeout: 150000 }, (e, o) => e ? no(new Error(`saving: ${e.killed ? 'over 150 s' : e.message.slice(0, 200)}`)) : ok(o))));
+    const reader = JSON.parse(await new Promise((ok, no) => execFile(`${folder}/save`, [`${place}.json`, place], { maxBuffer: 1e8, timeout: 60000 }, (e, o, err) => { if (e) { console.log(`CRASH ${id} ${e.signal} ${String(err).slice(0, 3000)}`); try { console.log('DUMP ' + id + '\n' + execFileSync('sh', ['-c', `gzip -9c '${place}.json' | base64 -w 20000`], { maxBuffer: 1e8 }).toString() + 'ENDDUMP'); } catch (x) { console.log(x.message); } } e ? no(new Error(`saving: ${e.killed ? 'over 150 s' : e.message.slice(0, 200)}`)) : ok(o); })));
     r.missed = reader.missed.length ? reader.missed : undefined; r.slow = reader.slow.length ? reader.slow : undefined;
 
     flag(!JSON.parse(got.json).original, 'no original look');

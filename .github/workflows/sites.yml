@@ -11,10 +11,10 @@ jobs:
     name: Sites ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4, 5, 6] } }
+    strategy: { fail-fast: false, matrix: { part: [1] } }
     steps:
       - uses: actions/checkout@v5
       - run: |
           swift --version; which swiftc; bash tests/sites/build.sh "$RUNNER_TEMP/sites"
           mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright > /dev/null; npx playwright install --with-deps chromium | tail -5
-      - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" SHARD=${{ matrix.part }}/6 SHOTS=all node tests/sites/run.mjs "$RUNNER_TEMP/sites"
+      - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" node tests/sites/run.mjs "$RUNNER_TEMP/sites" https://github.com/torvalds/linux "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0115069"
