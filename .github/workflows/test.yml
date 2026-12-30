@@ -7,5 +7,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: |
-          npm init -y >/dev/null; npm i playwright@1.56 >/dev/null 2>&1; npx playwright install --with-deps chromium >/dev/null 2>&1
+          mkdir /tmp/n; cd /tmp/n; npm i playwright@1.56 2>&1 | tail -2; npx playwright install --with-deps chromium 2>&1 | tail -2; cd - >/dev/null
+          export NODE_PATH=/tmp/n/node_modules
           node tests/probe.mjs https://x.com/jack/status/20 https://x.com/NASA/status/1 https://www.reddit.com/r/announcements/comments/8bb85p/reddits_2017_transparency_report_and_suspect/

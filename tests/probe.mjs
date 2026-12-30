@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module'; const { chromium } = createRequire(import.meta.url)('playwright');
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 const ext = new URL('../extension', import.meta.url).pathname;
