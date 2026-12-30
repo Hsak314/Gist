@@ -19,7 +19,7 @@ final class Downloads {
             DispatchQueue.global().async {
                 let start = Date(), curl = Process(), out = Pipe()
                 curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-                curl.arguments = ["-sfL", "--retry", "2", "--compressed", "--proto", "=https,http", "-m", "20", "--max-filesize", "30000000", "-A", Self.browser, "-e", terms.page?.absoluteString ?? "", "--url", url.absoluteString]
+                curl.arguments = ["-sfL", "--retry", "2", "--compressed", "--proto", "=https,http", "-m", "20", "--max-filesize", "100000000", "-A", Self.browser, "-e", terms.page?.absoluteString ?? "", "--url", url.absoluteString]
                 curl.standardOutput = out
                 curl.standardError = FileHandle.nullDevice
                 guard (try? curl.run()) != nil else { return back.resume(returning: nil) }

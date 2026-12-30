@@ -7,10 +7,11 @@ import Foundation
         let page = try JSONDecoder().decode(Page.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))), folder = URL(fileURLWithPath: CommandLine.arguments[2])
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let saved = try PageSaver(Downloads()).save(page, in: folder)
-        var kinds: [String: Int] = [:], words: [String] = []
+        var kinds: [String: Int] = [:], words: [String] = [], codeInARow = 0, codes = 0
         func paragraph(_ one: Page.Paragraph) {
             let kind = switch one.kind { case .body: one.marker != nil ? "list" : one.quotes > 0 ? "quote" : "text"; case .heading: "heading"; case .caption: "caption"; case .code: "code" }
             kinds[kind, default: 0] += 1
+            codes = kind == "code" && !one.text.dropLast().contains("\n") ? codes + 1 : 0; codeInARow = max(codeInARow, codes)
             words.append(one.text)
         }
         func count(_ blocks: [Page.Block]) {
@@ -27,7 +28,7 @@ import Foundation
             }
         }
         count(saved.blocks)
-        let said: [String: Any] = ["title": saved.title, "kinds": kinds, "text": words.joined(separator: "\n"), "photos": saved.media.filter { $0.kind == .photo }.count,
+        let said: [String: Any] = ["title": saved.title, "kinds": kinds, "codeInARow": codeInARow, "text": words.joined(separator: "\n"), "photos": saved.media.filter { $0.kind == .photo }.count,
                                    "missing": saved.media.filter { $0.kind == .photo && $0.file == nil }.count, "pages": saved.leaves.count, "missed": Downloads.notes.missed, "slow": Downloads.notes.slow]
         print(String(decoding: try JSONSerialization.data(withJSONObject: said), as: UTF8.self))
     }

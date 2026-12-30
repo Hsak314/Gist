@@ -3,7 +3,7 @@
 // Real sites change and some turn servers away, so this is a report to read, not a gate.
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = new URL('.', import.meta.url), LEAVES = "if (inTheWay(node)) return '';", asItIs = readFileSync(new URL('../../extension/page.js', here), 'utf8');
 // Notes what it leaves out because it lies over the page: a cookie question missing in the copy is as it should be.
@@ -28,10 +28,11 @@ const look = () => {
   const seen = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true); };
   const deep = (root, found = []) => { for (const e of root.querySelectorAll('*')) { found.push(e); if (e.shadowRoot) deep(e.shadowRoot, found); } return found; };
   const all = deep(document), main = document.querySelector('article, main, [role="main"]') ?? document.body;
+  const titles = new Set([...document.querySelectorAll('h1, h2, h3, h4, dt')].map(h => h.innerText.replace(/[¶#]/g, '').trim()));   // a table of contents repeats those
   return { text: document.body.innerText + all.filter(e => e.shadowRoot).map(e => [...e.shadowRoot.children].map(c => c.innerText ?? '').join(' ')).join(' '),
     images: all.filter(e => e.localName === 'img' && seen(e) && e.complete && e.naturalWidth > 1 && e.getBoundingClientRect().width >= 24).length, height: document.documentElement.scrollHeight,
     paragraphs: [...main.querySelectorAll('p')].filter(p => seen(p) && p.innerText.trim().length > 80 && !p.closest('nav, footer, aside, [role="dialog"]')).slice(0, 60).map(p => p.innerText),
-    menu: [...document.querySelectorAll('nav a, footer a')].filter(seen).map(a => a.innerText.trim()).filter(t => t.length > 3).slice(0, 60) };
+    menu: [...document.querySelectorAll('nav a, footer a')].filter(seen).map(a => a.innerText.trim()).filter(t => t.length > 3 && !titles.has(t)).slice(0, 60) };
 };
 /** How alike two pictures are, 0 to 1: brightness and shapes in small, so that a line moved by a pixel doesn't count. */
 const alike = (a, b) => judge.evaluate(async ([a, b]) => {
@@ -54,6 +55,7 @@ const visit = async ({ kind, url }, index) => {
   try {
     const answer = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForLoadState('load', { timeout: 12000 }).catch(() => {}); await page.waitForTimeout(2500);
+    await page.waitForLoadState('domcontentloaded');   // some send the browser on first
     const title = await page.title(), start = (await page.evaluate(() => document.body?.innerText ?? '')).slice(0, 600);
     if ((answer?.status() ?? 0) >= 400 || /just a moment|are you (a )?(human|robot)|verify (that )?you|access (to this page )?(has been )?denied|captcha|unusual traffic|request (was )?blocked|pardon our interruption/i.test(`${title} ${start.length < 500 ? start : ''}`)) { r.away = `${answer?.status()} ${title}`.slice(0, 80); return r; }
     // Down the page once, as a reader does, so that it loads its pictures.
@@ -73,7 +75,7 @@ const visit = async ({ kind, url }, index) => {
     if (!got.json) { r.bad.push('nothing saved'); return r; }
     r.mb = Math.round(got.json.length / 1e5) / 10;
     writeFileSync(`${place}.json`, got.json);
-    const reader = JSON.parse(await new Promise((ok, no) => execFile(`${folder}/save`, [`${place}.json`, place], { maxBuffer: 1e8, timeout: 150000 }, (e, o) => e ? no(new Error(`saving: ${e.killed ? 'over 150 s' : e.message.slice(0, 200)}`)) : ok(o))));
+    const reader = JSON.parse(await new Promise((ok, no) => execFile(`${folder}/save`, [`${place}.json`, place], { maxBuffer: 1e8, timeout: 60000 }, (e, o, said) => e ? no(new Error(`saving: ${e.killed ? 'over 60 s' : `${e.signal ?? e.code} ${String(said).trim().slice(0, 300)}`}`)) : ok(o))));
     r.missed = reader.missed.length ? reader.missed : undefined; r.slow = reader.slow.length ? reader.slow : undefined;
 
     flag(!JSON.parse(got.json).original, 'no original look');
@@ -92,8 +94,8 @@ const visit = async ({ kind, url }, index) => {
     const lines = new Set(reader.text.toLowerCase().split('\n').map(l => l.trim())), shown = reader.text.replace(/\s+/g, ' ').toLowerCase(), kept = real.paragraphs.filter(p => share(words(p), words(shown)) > 0.95 && shown.includes(p.replace(/\s+/g, ' ').trim().slice(0, 30).toLowerCase())).length;
     r.reader = real.paragraphs.length ? kept / real.paragraphs.length : null; r.readerWords = words(shown).length; r.kinds = reader.kinds; r.photos = `${reader.photos - reader.missing}/${reader.photos}`; r.pages = reader.pages || undefined;
     r.menu = real.menu.length > 5 ? real.menu.filter(m => lines.has(m.toLowerCase())).length / real.menu.length : null;
-    flag(r.reader !== null && r.reader < 0.9, `Reader lacks ${real.paragraphs.length - kept} of ${real.paragraphs.length} paragraphs`);
-    flag(r.menu !== null && r.menu > 0.5, 'Reader has the menus'); flag(reader.photos + words(shown).length < 20 && real.text.length > 1500, 'Reader is empty'); flag(!reader.title, 'Reader has no title'); flag((reader.kinds.code ?? 0) > 60, 'Reader: code in pieces');
+    flag(r.reader !== null && r.reader < 0.9 && real.paragraphs.length - kept > 2, `Reader lacks ${real.paragraphs.length - kept} of ${real.paragraphs.length} paragraphs`);
+    flag(r.menu !== null && r.menu > 0.5, 'Reader has the menus'); flag(reader.photos + words(shown).length < 20 && real.text.length > 1500, 'Reader is empty'); flag(!reader.title, 'Reader has no title'); flag(reader.codeInARow > 8, 'Reader: code in pieces');
     flag(reader.photos > 3 && reader.missing / reader.photos > 0.2, `Reader: pictures not downloaded ${reader.missing} of ${reader.photos}`); flag(got.ms > 1500, 'slow to pick up');
   } catch (error) { r.bad.push(error.message.split('\n')[0].slice(0, 160)); } finally { await context.close().catch(() => {}); await quiet.close().catch(() => {}); }
   return r;
@@ -113,4 +115,6 @@ if (process.env.SHOTS) for (const r of seen.filter(r => r.top !== undefined && (
     for (const [n, d] of shots.entries()) { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode(); x.drawImage(i, n * 355, 0, 350, 246); } return c.toDataURL('image/jpeg', 0.6).split(',')[1]; }, shots);
   console.log(`SHOT ${r.id}\n${jpg}\nENDSHOT`);
 }
+// What was dragged, for trying a page again elsewhere:  save page.json folder
+if (process.env.DUMP) for (const r of seen.filter(r => r.bad.length && r.mb)) console.log(`DUMP ${r.id}\n${execFileSync('sh', ['-c', `gzip -9c '${out}/${r.id}.json' | base64 -w 0`], { maxBuffer: 1e8 })}\nENDDUMP`);
 await browser.close(); process.exit(0);

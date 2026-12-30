@@ -472,7 +472,7 @@
       try { page.original = original(); } catch (error) { console.warn('Gist: without its own look.', error); }
       let json = JSON.stringify(page);
       if (json.length > 12_000_000) { delete page.original; json = JSON.stringify(page); }
-      if (!page.content.length || json.length > 12_000_000) tell('Only the link');
+      if (!page.content.length && !page.original || json.length > 12_000_000) tell('Only the link');
       else {
         dataTransfer.setData(TYPE, json);
         if (filmID() && !document.querySelector('ytd-comment-thread-renderer')) tell('Without comments: they weren’t loaded yet');
