@@ -3,7 +3,7 @@ on: push
 permissions: { contents: read }
 jobs:
   lag:
-    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-26, xcode-27], which: [helium] } }
+    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-26], which: [helium, chromium] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 10
     env: { WHICH: "${{ matrix.which }}", GH_TOKEN: "${{ github.token }}" }

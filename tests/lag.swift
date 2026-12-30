@@ -29,6 +29,9 @@ final class Spot: NSView {
         for _ in 0..<40 where find() == nil { pause(1) }
         pause(4)
         guard let web = find() else { print("no browser; running \(browser.isRunning)"); for w in list() { print(w[kCGWindowOwnerName as String] ?? "", w[kCGWindowLayer as String] ?? "", rect(w)) }; exit(1) }
+        func shot(_ n: String) { let p = Process(); p.executableURL = URL(filePath: "/bin/sh"); p.arguments = ["-c", "screencapture -x \(a[3])/s.png; sips -Z 900 -s format jpeg \(a[3])/s.png --out \(a[3])/s.jpg >/dev/null; echo SHOT \(n); base64 -i \(a[3])/s.jpg; echo ENDSHOT"]; try? p.run(); p.waitUntilExit() }
+        NSWorkspace.shared.runningApplications.first { $0.processIdentifier == browser.processIdentifier }?.activate()
+        let calm = CGPoint(x: web.midX, y: web.midY); send(.mouseMoved, calm); send(.leftMouseDown, calm); send(.leftMouseUp, calm); pause(1); shot("start")
         print("screen", NSScreen.screens[0].frame, "web", web)
         let inner = web.minY + 28, height = web.height - 28
         for (name, y) in [("Gist's handle", 0.5), ("a plain handle", 0.12)] {
@@ -40,6 +43,7 @@ final class Spot: NSView {
                 for s in 1...30 { let p = CGFloat(s) / 30; send(.leftMouseDragged, CGPoint(x: start.x + (middle.x + 80 - start.x) * p, y: start.y + (middle.y - start.y) * p)); pause(0.016) }
                 pause(0.5)
                 print("\(name) over \(place)")
+                if place != "the desktop" { shot("\(name.prefix(1))-\(place.suffix(3))") }
                 let new = list().filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? 0) }
                 for w in new { print("  new window: \(w[kCGWindowOwnerName as String] ?? "") layer \(w[kCGWindowLayer as String] ?? "") \(rect(w))") }
                 let id = new.last?[kCGWindowNumber as String] as? Int
