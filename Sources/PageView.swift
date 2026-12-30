@@ -11,7 +11,7 @@ protocol Part: NSView { func height(for width: CGFloat) -> CGFloat }
 final class PageView: NSScrollView {
     private let folder: URL, page: Page
     private let whole = Below(), paper = Paper()
-    private(set) var pictures: [Picture] = [], texts: [Words] = [], comicPages: [Picture] = []
+    private(set) var pictures: [SavedPicture] = [], texts: [Words] = [], comicPages: [SavedPicture] = []
     private var films: [Film] = [], places: [CGRect] = []
     static let widest: CGFloat = 680
 
@@ -98,8 +98,8 @@ final class PageView: NSScrollView {
     private func note(_ text: String, _ link: String? = nil) -> Part {
         Box([words([Page.Paragraph(kind: .caption, pieces: [Page.Piece(text: text)] + (link.map { [Page.Piece(text: " "), Page.Piece(text: "See it on the site", link: $0)] } ?? []))])])
     }
-    private func picture(_ media: Post.Media, _ description: String?, corner: CGFloat) -> Picture {
-        let part = Picture(folder.appending(path: media.file ?? ""), media, description, corner: corner)
+    private func picture(_ media: Post.Media, _ description: String?, corner: CGFloat) -> SavedPicture {
+        let part = SavedPicture(folder.appending(path: media.file ?? ""), media, description, corner: corner)
         pictures.append(part)
         return part
     }
@@ -237,8 +237,8 @@ private final class Line: NSView, Part {
 
 /// Someone's picture, beside it their name and what they say, and at the end a button.
 private final class Person: NSView, Part {
-    private let face: Picture?, about = Below(), button: LinkButton?
-    init(_ face: Picture?, _ parts: [Part], _ button: Page.Piece?) {
+    private let face: SavedPicture?, about = Below(), button: LinkButton?
+    init(_ face: SavedPicture?, _ parts: [Part], _ button: Page.Piece?) {
         self.face = face
         self.button = button.flatMap { piece in Page.opens(piece.link).map { LinkButton(piece.text, $0) } }
         super.init(frame: .zero)
@@ -313,7 +313,7 @@ private final class Grid: NSView, Part {
 }
 
 /// A picture, open only while it's near what is seen.
-final class Picture: NSView, Part, HoldsFile {
+final class SavedPicture: NSView, Part, HoldsFile {
     let file: URL
     var dragPicture: NSImage? { view.image }
     private let size: CGSize, view = NSImageView(), corner: CGFloat
