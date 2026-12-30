@@ -205,6 +205,7 @@ struct Page: Codable {
     h1, h2, h3, h4 { line-height: 1.25; } h1 { font-size: 1.8em; margin: .4em 0; }
     div { margin: .5em 0; } a { color: LinkText; text-decoration: none; } a:hover { text-decoration: underline; }
     img, video { max-width: 100%; height: auto; border-radius: 8px; } audio { width: 100%; }
+    p img[width="48"][height="48"] { width: 36px; border-radius: 50%; vertical-align: middle; margin-inline-end: 4px; }
     figure { margin: 1.2em 0; } figcaption, .facts, .missing { color: GrayText; font-size: .88em; }
     .missing { display: block; padding: 14px; border: 1px solid; border-radius: 8px; }
     pre { overflow-x: auto; padding: 12px; background: color-mix(in srgb, CanvasText 7%, Canvas); border-radius: 8px; } pre, code { font: .88em ui-monospace, monospace; }

@@ -157,6 +157,67 @@
   const KEEP = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'em', 'strong', 'hr', 'br', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'figure', 'figcaption', 'sub', 'sup', 'dl', 'dt', 'dd']);
   const SAME = { b: 'strong', i: 'em', cite: 'em', kbd: 'code', samp: 'code', tt: 'code', tfoot: 'tbody', center: 'div' };
   const PLAYERS = /(^|\.)(youtube(-nocookie)?\.com|vimeo\.com|dailymotion\.com|twitch\.tv|soundcloud\.com|spotify\.com|bandcamp\.com|streamable\.com)$/;
+
+  // YouTube: its films can't be had, and around them are only other films. What is known of one is in the page's own data.
+  const filmID = () => (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname.match(/^\/(?:shorts|live)\/([\w-]+)/)?.[1])
+    || (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === '/watch' && new URLSearchParams(location.search).get('v')) || null;
+  const films = new Map(), MOST_COMMENTS = 20;   // as many as answers to a post
+  const readFilm = (text, id) => {
+    for (const start of text.matchAll(/ytInitialPlayerResponse\s*=\s*(?=\{)/g)) {
+      const from = start.index + start[0].length;
+      let depth = 0, quoted = false, at = from;
+      for (; at < text.length; at++) {   // to the brace that closes the first one
+        const c = text[at];
+        if (quoted) { if (c === '\\') at++; else if (c === '"') quoted = false; continue; }
+        if (c === '"') quoted = true; else if (c === '{') depth++; else if (c === '}' && --depth === 0) break;
+      }
+      try {
+        const data = JSON.parse(text.slice(from, at + 1));
+        if (data.videoDetails?.videoId === id) { films.set(id, { ...data.microformat?.playerMicroformatRenderer, ...data.videoDetails }); return; }
+      } catch { /* the next one */ }
+    }
+  };
+  const filmFacts = id => {
+    if (!films.has(id)) for (const s of document.scripts) if (s.textContent.includes('ytInitialPlayerResponse')) readFilm(s.textContent, id);
+    const known = films.get(id) ?? {}, all = q => [...document.querySelectorAll(q)], seen = (q, e = document) => tidy(e.querySelector(q)?.textContent ?? '') || null;
+    // "1,234 views • Dec 1, 2026", in the language of the page
+    const [views, date] = (seen('ytd-watch-info-text tp-yt-paper-tooltip') ?? '').split(' • ');
+    // What is shown is cut off. The whole is elsewhere, but so may be that of the film before.
+    const short = document.querySelector('ytd-watch-metadata #attributed-snippet-text')?.textContent.trim() ?? '', start = tidy(short).replace(/\s*(…|\.\.\.)$/, '').slice(0, 30);
+    const whole = all('ytd-structured-description-content-renderer #attributed-snippet-text').map(e => e.textContent.trim()).find(t => start && tidy(t).startsWith(start) && t.length > short.length);
+    const picture = document.querySelector('ytd-watch-metadata ytd-video-owner-renderer img')?.src, owner = document.querySelector('ytd-watch-metadata ytd-channel-name a')?.href;
+    const comments = all('ytd-comment-thread-renderer').slice(0, MOST_COMMENTS).map(thread => {
+      const text = thread.querySelector('#content-text')?.cloneNode(true);
+      text?.querySelectorAll('img').forEach(img => img.replaceWith(img.alt));   // emoji
+      return { by: seen('#author-text', thread), when: seen('#published-time-text', thread), likes: seen('#vote-count-middle', thread), text: text?.textContent.trim() };
+    }).filter(c => c.by && c.text);
+    return { title: known.title || seen('ytd-watch-metadata h1') || tidy(document.title).replace(/^\(\d+\) /, '').replace(/ - YouTube$/, ''),
+             channel: known.author || seen('ytd-watch-metadata ytd-channel-name a'), published: known.publishDate || (Date.parse(date) ? date : null),
+             picture: web(picture ?? ''), owner: web(owner ?? ''), subscribers: seen('ytd-watch-metadata #owner-sub-count'),
+             seconds: Number(known.lengthSeconds) || 0, views: Number(known.viewCount) ? `${Number(known.viewCount).toLocaleString('en')} views` : views, likes: Number(known.likeCount) || 0,
+             words: known.shortDescription || whole || short, comments, count: seen('ytd-comments-header-renderer #count') };
+  };
+  const filmContent = (id, facts, add) => {
+    const film = `https://www.youtube.com/watch?v=${id}`, two = n => String(n).padStart(2, '0');
+    const { seconds: s } = facts, length = s ? (s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + `:${two(s % 60)}` : null;
+    const numbers = [length, facts.views, facts.likes && `${facts.likes.toLocaleString('en')} likes`].filter(Boolean).join(' · ');
+    // Addresses and times (2:45) in the description can be clicked, as there.
+    const line = text => text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]]|(?<![\d:])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:]))/).filter(Boolean).map(part => {
+      if (/^https?:/.test(part)) return web(part) ? { t: 'a', h: web(part), c: [part] } : part;
+      if (/^[\d:]+$/.test(part) && part.includes(':')) return { t: 'a', h: `${film}&t=${part.split(':').reduce((sum, n) => sum * 60 + Number(n), 0)}s`, c: [part] };
+      return part;
+    });
+    const written = text => text.trim().split(/\n\s*\n/).filter(p => p.trim()).map(p => ({ t: 'p', c: p.split('\n').flatMap((l, i) => [...(i ? [{ t: 'br' }] : []), ...line(l)]) }));
+    const m = add('photo', `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`, { still: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` });
+    const face = facts.picture && add('photo', facts.picture, { width: 40, height: 40 });
+    const channel = facts.channel && [...(face ? [{ t: 'media', m: face }, ' '] : []), { t: 'strong', c: [facts.owner ? { t: 'a', h: facts.owner, c: [facts.channel] } : facts.channel] }, ...(facts.subscribers ? [` · ${facts.subscribers}`] : [])];
+    const words = written(facts.words);
+    return [{ t: 'a', h: film, c: [{ t: 'media', m, a: facts.title }] }, { t: 'h1', c: [facts.title] }, ...(channel ? [{ t: 'p', c: channel }] : []),
+      { t: 'p', c: [{ t: 'a', h: film, c: ['Watch on YouTube'] }, ...(numbers ? [` · ${numbers}`] : [])] }, ...(words.length ? [{ t: 'hr' }, ...words] : []),
+      ...(facts.comments.length ? [{ t: 'hr' }, { t: 'h2', c: [facts.count ?? 'Comments'] }] : []),
+      ...facts.comments.flatMap(c => [{ t: 'p', c: [{ t: 'strong', c: [c.by] }, [null, c.when, c.likes && `${c.likes} likes`].filter((x, i) => !i || x).join(' · ')] }, { t: 'blockquote', c: written(c.text) }])];
+  };
+
   const describe = () => {
     const root = rootOf(), media = [], known = new Map(), group = miniatures();
     const inside = group && group.links.length >= 3 ? new Set(group.links) : new Set();
@@ -235,21 +296,18 @@
       if (/^(inline|contents|ruby)/.test(getComputedStyle(node).display)) return c;
       return c.length === 1 && typeof c[0] === 'object' && !['a', 'em', 'strong', 'code'].includes(c[0].t) ? c : [{ t: 'div', c }];
     };
-    // YouTube's films can't be had, and around them are only other films.
-    const isFilm = /(^|\.)youtube\.com$/.test(location.hostname) && /^\/(watch|shorts)/.test(location.pathname);
-    const film = isFilm && (new URLSearchParams(location.search).get('v') ?? location.pathname.split('/')[2]);
-    const content = film ? [{ t: 'media', m: add('photo', `https://i.ytimg.com/vi/${film}/maxresdefault.jpg`, { still: `https://i.ytimg.com/vi/${film}/hqdefault.jpg` }) },
-      { t: 'pre', c: [document.querySelector('ytd-watch-metadata #description-inline-expander, #description ytd-text-inline-expander')?.innerText.trim() ?? ''] },
-      { t: 'p', c: [{ t: 'a', h: location.href, c: ['Watch the video on YouTube'] }] }] : list([root], 0, false);
+    const film = filmID();
+    const facts = film ? filmFacts(film) : null;
+    const content = film ? filmContent(film, facts, add): list([root], 0, false);
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
-    const title = (headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname);
-    const published = meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
+    const title = facts?.title || ((headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname));
+    const published = film ? facts.published : meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
     return { version: 1, url: location.href, title: title.slice(0, 300), site: (meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
-             author: (meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
+             author: (facts?.channel ?? meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
              picture: web(meta('og:image', 'og:image:url') ?? ''), language: document.documentElement.lang || null,
-             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
+             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
   };
 
   // ---- The handle ----
@@ -264,6 +322,13 @@
   say('Drag to Gist');
   let calm;
   const tell = text => { say(text); clearTimeout(calm); calm = setTimeout(() => say('Drag to Gist'), 8000); };
+  // YouTube keeps the data of the film it was opened with. For later ones, it's asked for when the pointer comes to the handle.
+  handle.addEventListener('pointerenter', async () => {
+    const id = filmID();
+    if (!id) return;
+    filmFacts(id);
+    if (!films.has(id)) try { readFilm(await (await fetch(`/watch?v=${id}`)).text(), id); } catch { /* what the page shows will do */ }
+  });
   handle.addEventListener('dragstart', event => {
     event.stopImmediatePropagation();
     const { dataTransfer } = event;
@@ -272,6 +337,7 @@
       if (!page.content.length || json.length > 12_000_000) tell('Only the link');
       else {
         dataTransfer.setData(TYPE, json);
+        if (filmID() && !document.querySelector('ytd-comment-thread-renderer')) tell('Without comments: scroll down to them first to have them');
         if (page.unread) tell(`${page.unread} pictures aren’t loaded: scroll to the end first`);
       }
     } catch (error) { console.warn('Gist: only the link comes along.', error); tell('Only the link'); }
