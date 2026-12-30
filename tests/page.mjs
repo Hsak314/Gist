@@ -22,7 +22,7 @@ const read = nodes => nodes.map(n => (typeof n === 'string' ? n : BLOCKS.test(n.
 const text = p => read(p.content).replace(/\s+/g, ' ').trim();
 const kinds = (p, t) => flat(p.content).filter(n => n.t === t);
 
-const browser = await chromium.launch(), context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const browser = await chromium.launch({ channel: 'chrome' }), context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 if (process.argv.length > 2) {
   for (const url of process.argv.slice(2)) {
     const page = await context.newPage();
