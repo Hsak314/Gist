@@ -17,7 +17,7 @@ enum Mouse {
 
 /// Another app's window: remembers what is dropped on it.
 final class Receiver: NSView {
-    struct Drop { var files: [String] = [], links: [String] = [], texts: [String] = [], colors = 0, onlyCopy = false }
+    struct Drop { var files: [String] = [], links: [String] = [], texts: [String] = [], names: [String] = [], colors = 0, onlyCopy = false }
     var last: Drop?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
@@ -26,6 +26,7 @@ final class Receiver: NSView {
         var drop = Drop(onlyCopy: sender.draggingSourceOperationMask == .copy)
         for item in sender.draggingPasteboard.pasteboardItems ?? [] {
             if let file = item.string(forType: .fileURL).flatMap(URL.init(string:)) {
+                drop.names.append(file.lastPathComponent)
                 drop.files.append((try? String(contentsOf: file, encoding: .utf8)) ?? "unreadable")
             } else if let link = item.string(forType: .URL) { drop.links.append(link)
             } else if let text = item.string(forType: .string) { drop.texts.append(text)
@@ -169,6 +170,20 @@ final class Test {
                                    "media": [["kind": "video", "url": "https://video.twimg.com/1", "file": "1.mp4", "width": 320, "height": 180]]] as [String: Any]]
         try JSONSerialization.data(withJSONObject: post).write(to: folder.appending(path: "post.json"))
     }
+    /// A saved web page with some of everything.
+    func savePage(_ index: Int) throws {
+        try save(index, ["kind": "link", "title": "A walk", "url": "https://site.example/walk", "page": "page"])
+        let folder = try FileManager.default.contentsOfDirectory(at: items, includingPropertiesForKeys: nil)
+            .first { (try? String(contentsOf: $0.appending(path: "item.json"), encoding: .utf8))?.contains("A walk") == true }!.appending(path: "Content")
+        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 900, pixelsHigh: 300, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+        NSGradient(colors: [.systemTeal, .systemPurple])!.draw(in: CGRect(x: 0, y: 0, width: 900, height: 300), angle: 45)
+        NSGraphicsContext.current = nil
+        try picture.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "tree.png"))
+        let words = "Many words follow here, and they say something about the walk. "
+        let page = #"{"version":1,"url":"https://site.example/walk","title":"A walk","site":"The Site","author":"Ada","published":1798452000000,"content":[{"t":"media","m":0,"a":"A tree"},{"t":"p","c":["\#(words)\#(words)See ",{"t":"a","h":"https://site.example/more","c":["another page"]}," and ",{"t":"strong","c":["bold"]}," or ",{"t":"em","c":["slanted"]}," words, or ",{"t":"code","c":["code()"]},"."]},{"t":"h2","c":["What to bring"]},{"t":"ul","c":[{"t":"li","c":["Shoes. \#(words)\#(words)"]},{"t":"li","c":["Water",{"t":"ol","c":[{"t":"li","c":["Cold"]},{"t":"li","c":["Warm"]}]}]}]},{"t":"blockquote","c":[{"t":"p","c":["\#(words)\#(words)"]}]},{"t":"pre","c":["let a = 1\nlet b = 2"]},{"t":"table","c":[{"t":"tr","c":[{"t":"th","c":["Day"]},{"t":"th","c":["Distance"]}]},{"t":"tr","c":[{"t":"td","c":["Monday"]},{"t":"td","c":["12 km"]}]}]},{"t":"div","s":"person","c":[{"t":"media","m":0},{"t":"div","s":"name","c":[{"t":"strong","c":["Bob"]},{"t":"p","c":["A comment. \#(words)"]}]},{"t":"div","s":"button","c":[{"t":"a","h":"https://site.example/bob","c":["Subscribe"]}]}]},{"t":"media","m":1}],"media":[{"kind":"photo","url":"https://site.example/tree.png","file":"tree.png"},{"kind":"photo","url":"https://site.example/gone.png","problem":"site.example answered 404"}]}"#
+        try Data(page.utf8).write(to: folder.appending(path: "page.json"))
+    }
     func film(_ file: URL) throws {
         let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240])
@@ -225,6 +240,7 @@ final class Test {
             try save(2, ["kind": "link", "title": "An article", "url": "https://example.com/a"])
             try save(3, ["kind": "color", "title": "#FF9500", "color": [1, 0.584, 0, 1]])
             try savePost(4)
+            try savePage(200)
             try saveFilm(100)   // seconds older than now: the last one, though making the post before it takes a while
         } catch { check(false, "library prepared: \(error)"); finish() }
         check(CGPreflightPostEventAccess(), "this Mac allows a simulated mouse")
@@ -271,7 +287,7 @@ final class Test {
         check(both?.files == ["Dear Bin"] && both?.texts == ["A quote"], "drag two selected items at once")
 
         drag(from: tile(0), to: CGPoint(x: bin.minX + 200, y: bin.maxY - 100))
-        check(saved == 6, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 6)")
+        check(saved == 7, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 7)")
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
 
         shot("window", bin)
@@ -321,6 +337,33 @@ final class Test {
             pause(1.5)
             let after = brightness()
             check(after > before + 0.2, "drag the film's scrubber: it goes there and stays (\(before), then \(after))")
+        }
+        /// Drags what is at a place in an open window into the other app.
+        func dragged(from point: CGPoint) -> Receiver.Drop? {
+            DispatchQueue.main.sync { receiver.last = nil }
+            drag(from: point, to: target)
+            _ = until(5) { DispatchQueue.main.sync { receiver.last != nil } }
+            return DispatchQueue.main.sync { receiver.last }
+        }
+        if let view = filmView {
+            let film = dragged(from: CGPoint(x: view.minX + 150, y: view.minY + 220))
+            check(film?.names == ["1.mp4"] && film?.onlyCopy == true, "drag a video out of an open post: its file, as a copy (\(film?.names ?? ["nothing"]))")
+        }
+        press(13, .maskCommand)
+
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))
+        click(tile(6), times: 2)
+        var pageView: CGRect?
+        check(until { pageView = pid().flatMap { windows(of: $0).first { $0.width == 820 && $0 != self.bin } }; return pageView != nil }, "double-click a saved page: it opens")
+        pause(1.5)
+        if let view = pageView {
+            shot("page", view)
+            let picture = dragged(from: CGPoint(x: view.midX - 200, y: view.minY + 250))
+            check(picture?.names == ["tree.png"] && picture?.onlyCopy == true, "drag a picture out of an open page: its file, as a copy (\(picture?.names ?? ["nothing"]))")
+            send(.mouseMoved, CGPoint(x: view.midX, y: view.midY))
+            for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
+            pause(1)
+            shot("page-end", view)
         }
         press(13, .maskCommand)
 

@@ -289,6 +289,24 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(walkHTML.contains("Fish &amp; &lt;b&gt;chips&lt;/b&gt;") && walkHTML.contains("<a href=\"https://site.example/more\">more</a>") && !walkHTML.contains("javascript:") && !walkHTML.contains("<script"), "web page: words and links; nothing that could run")
         check(walkHTML.contains("src=\"Pictures/001.png\"") && walkPage?.missing == 2 && walkHTML.contains("site.example answered 404"), "web page: its picture beside it, and why another is missing")
         check(!PretendWeb.asked.contains("router.local"), "web page: nothing on the owner's own network is asked for")
+        if let page = walkPage, let walked {   // drawn with macOS's own parts
+            let view = PageView(page, folder: library.content(of: walked)), words = view.texts.map(\.string).joined(separator: "\n")
+            check(words.contains("A walk") && words.contains("Fish & <b>chips</b> more") && words.contains("answered 404"), "Reader: title, words, and what is missing")
+            let links = view.texts.compactMap(\.textStorage).flatMap { text in
+                var found: [String] = []
+                text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, _, _ in if let link = link as? URL { found.append(link.absoluteString) } }
+                return found
+            }
+            check(links.contains("https://site.example/more") && !links.contains { $0.hasPrefix("javascript") }, "Reader: links, but none that run something")
+            let sheet = #"[{"t":"table","c":[{"t":"tr","c":[{"t":"th","c":["Day"]},{"t":"th","c":["Way"]}]},{"t":"tr","c":[{"t":"td","c":["Monday"]},{"t":"td","c":["12 km"]}]}]},{"t":"ol","c":[{"t":"li","c":[" One ",{"t":"ul","c":[{"t":"li","c":["Inner"]}]}]},{"t":"li","c":["Two"]}]},{"t":"pre","c":["a\n  b"]}]"#
+            var other = page
+            other.content = (try? JSONDecoder().decode([Page.Node].self, from: Data(sheet.utf8))) ?? []
+            let second = PageView(other, folder: library.content(of: walked)), text = second.texts.map(\.string)
+            check(text.contains { $0.contains("Day\nWay\nMonday\n12 km\n1.\tOne\n•\tInner\n2.\tTwo") } && text.contains("a\u{2028}  b"), "Reader: a table, lists in lists, code (\(text))")
+            check(second.texts.allSatisfy { $0.frame.height > 5 && $0.frame.width > 100 }, "Reader: everything has its place")
+            check(second.documentView!.frame.height >= second.contentSize.height, "Reader: the whole page can be scrolled")
+        } else { check(false, "Reader: a page to show") }
+
         PretendWeb.goneIsBack = true
         let mended: Page? = await withCheckedContinuation { back in library.complete(page: walked!) { back.resume(returning: $0) } }
         check(mended?.missing == 1 && fm.fileExists(atPath: library.content(of: walked!).appending(path: "Pictures/002.png").path) && library.page(of: walked!)?.missing == 1, "web page: Try Again gets what was missing")
@@ -331,16 +349,13 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             let window = PageWindowController(page, folder: library.content(of: read), complete: { $0(nil); return Progress() }, onClose: {})
             window.showWindow(nil)
             for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
-            func ask(_ script: String) async -> String { (try? await window.web.evaluateJavaScript(script)).map { "\($0)" } ?? "nothing" }
-            let seen = await ask("[...document.images].map(i => { i.loading = 'eager'; return i.getAttribute('src') }).length + ' ' + document.querySelectorAll('.miniatures a').length")
-            check(seen == "12 6", "comic: opens with its miniatures and pages (\(seen))")
-            try await Task.sleep(for: .milliseconds(500))
-            let loaded = await ask("[...document.images].filter(i => i.complete && i.naturalWidth > 0).length")
-            check(loaded == "12", "comic: all pictures come from the saved copy (\(loaded) of 12)")
-            _ = await ask("document.querySelectorAll('.miniatures a')[3].click()")
-            try await Task.sleep(for: .milliseconds(500))
-            let at = await ask("Math.round(document.getElementById('page4').getBoundingClientRect().top) < innerHeight && scrollY > 0")
-            check(at == "1", "comic: a click on a miniature goes to its page (\(at))")
+            let view = window.reader!
+            check(view.pictures.count == 12 && view.comicPages.count == 6, "comic: opens with its miniatures and pages (\(view.pictures.count), \(view.comicPages.count))")
+            for _ in 0..<100 where !view.pictures.prefix(6).allSatisfy(\.isLoaded) { try await Task.sleep(for: .milliseconds(50)) }
+            check(view.pictures.prefix(6).allSatisfy(\.isLoaded), "comic: its pictures come from the saved copy")
+            view.pictures[3].action?()
+            let at = view.comicPages[3].convert(CGPoint.zero, to: view.documentView).y - view.contentView.bounds.minY
+            check(at >= 0 && at < view.contentSize.height && view.contentView.bounds.minY > 0, "comic: a click on a miniature goes to its page (\(at))")
             window.close()
         }
         check(Set(PretendWeb.referers) .isSuperset(of: ["https://site.example/comic/", "https://site.example/comic/2/"]), "comic: its pictures are asked for as from its pages")
