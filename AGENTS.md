@@ -29,8 +29,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   downloads, and miniatures of a real comic, never.
 - **Two looks** for a page saved with extension 2.3: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
   its toolbar; the last choice stays. Compared with 5 real sites on Linux: the same. Pages saved before have only Reader.
-  Reader is drawn with AppKit, no web view (Original uses one). Both looks: not yet run on a Mac.
-- **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Not yet run on a Mac.
+  Reader is drawn with AppKit, no web view (Original uses one). Both looks pass on GitHub's Mac (macOS 27).
+- **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
   puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
