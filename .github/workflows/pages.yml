@@ -9,4 +9,4 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           npm i --silent --no-save playwright@1.56
-          node yt2.mjs
+          node yt.mjs

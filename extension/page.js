@@ -161,7 +161,7 @@
   // YouTube: its films can't be had, and around them are only other films. What is known of one is in the page's own data.
   const filmID = () => (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname.match(/^\/(?:shorts|live)\/([\w-]+)/)?.[1])
     || (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === '/watch' && new URLSearchParams(location.search).get('v')) || null;
-  const films = new Map();
+  const films = new Map(), MOST_COMMENTS = 20;   // as many as answers to a post
   const readFilm = (text, id) => {
     for (const start of text.matchAll(/ytInitialPlayerResponse\s*=\s*(?=\{)/g)) {
       const from = start.index + start[0].length;
@@ -179,25 +179,41 @@
   };
   const filmFacts = id => {
     if (!films.has(id)) for (const s of document.scripts) if (s.textContent.includes('ytInitialPlayerResponse')) readFilm(s.textContent, id);
-    const known = films.get(id) ?? {}, seen = q => tidy(document.querySelector(q)?.textContent ?? '') || null;
+    const known = films.get(id) ?? {}, all = q => [...document.querySelectorAll(q)], seen = (q, e = document) => tidy(e.querySelector(q)?.textContent ?? '') || null;
+    // "1,234 views • Dec 1, 2026", in the language of the page
+    const [views, date] = (seen('ytd-watch-info-text tp-yt-paper-tooltip') ?? '').split(' • ');
+    const shown = all('ytd-watch-metadata #attributed-snippet-text, ytd-structured-description-content-renderer #attributed-snippet-text').map(e => e.textContent.trim()).sort((a, b) => b.length - a.length)[0];
+    const picture = document.querySelector('ytd-watch-metadata ytd-video-owner-renderer img')?.src, owner = document.querySelector('ytd-watch-metadata ytd-channel-name a')?.href;
+    const comments = all('ytd-comment-thread-renderer').slice(0, MOST_COMMENTS).map(thread => {
+      const text = thread.querySelector('#content-text')?.cloneNode(true);
+      text?.querySelectorAll('img').forEach(img => img.replaceWith(img.alt));   // emoji
+      return { by: seen('#author-text', thread), when: seen('#published-time-text', thread), likes: seen('#vote-count-middle', thread), text: text?.textContent.trim() };
+    }).filter(c => c.by && c.text);
     return { title: known.title || seen('ytd-watch-metadata h1') || tidy(document.title).replace(/^\(\d+\) /, '').replace(/ - YouTube$/, ''),
-             channel: known.author || seen('ytd-watch-metadata ytd-channel-name a'), published: known.publishDate || null,
-             seconds: Number(known.lengthSeconds) || 0, views: Number(known.viewCount) || 0, likes: Number(known.likeCount) || 0,
-             words: known.shortDescription ?? document.querySelector('ytd-watch-metadata #attributed-snippet-text, ytd-watch-metadata #plain-snippet-text')?.innerText ?? '' };
+             channel: known.author || seen('ytd-watch-metadata ytd-channel-name a'), published: known.publishDate || (Date.parse(date) ? date : null),
+             picture: web(picture ?? ''), owner: web(owner ?? ''), subscribers: seen('ytd-watch-metadata #owner-sub-count'),
+             seconds: Number(known.lengthSeconds) || 0, views: Number(known.viewCount) ? `${Number(known.viewCount).toLocaleString('en')} views` : views, likes: Number(known.likeCount) || 0,
+             words: known.shortDescription || shown || '', comments, count: seen('ytd-comments-header-renderer #count') };
   };
   const filmContent = (id, facts, add) => {
     const film = `https://www.youtube.com/watch?v=${id}`, two = n => String(n).padStart(2, '0');
     const { seconds: s } = facts, length = s ? (s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + `:${two(s % 60)}` : null;
-    const numbers = [length, facts.views && `${facts.views.toLocaleString('en')} views`, facts.likes && `${facts.likes.toLocaleString('en')} likes`].filter(Boolean).join(' · ');
+    const numbers = [length, facts.views, facts.likes && `${facts.likes.toLocaleString('en')} likes`].filter(Boolean).join(' · ');
     // Addresses and times (2:45) in the description can be clicked, as there.
     const line = text => text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]]|(?<![\d:])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:]))/).filter(Boolean).map(part => {
       if (/^https?:/.test(part)) return web(part) ? { t: 'a', h: web(part), c: [part] } : part;
       if (/^[\d:]+$/.test(part) && part.includes(':')) return { t: 'a', h: `${film}&t=${part.split(':').reduce((sum, n) => sum * 60 + Number(n), 0)}s`, c: [part] };
       return part;
     });
-    const words = facts.words.trim().split(/\n\s*\n/).filter(p => p.trim()).map(p => ({ t: 'p', c: p.split('\n').flatMap((l, i) => [...(i ? [{ t: 'br' }] : []), ...line(l)]) }));
+    const written = text => text.trim().split(/\n\s*\n/).filter(p => p.trim()).map(p => ({ t: 'p', c: p.split('\n').flatMap((l, i) => [...(i ? [{ t: 'br' }] : []), ...line(l)]) }));
     const m = add('photo', `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`, { still: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` });
-    return [{ t: 'a', h: film, c: [{ t: 'media', m }] }, { t: 'p', c: [{ t: 'a', h: film, c: ['Watch on YouTube'] }, ...(numbers ? [` · ${numbers}`] : [])] }, ...(words.length ? [{ t: 'hr' }, ...words] : [])];
+    const face = facts.picture && add('photo', facts.picture, { width: 40, height: 40 });
+    const channel = facts.channel && [...(face ? [{ t: 'media', m: face }, ' '] : []), { t: 'strong', c: [facts.owner ? { t: 'a', h: facts.owner, c: [facts.channel] } : facts.channel] }, ...(facts.subscribers ? [` · ${facts.subscribers}`] : [])];
+    const words = written(facts.words);
+    return [{ t: 'a', h: film, c: [{ t: 'media', m, a: facts.title }] }, { t: 'h1', c: [facts.title] }, ...(channel ? [{ t: 'p', c: channel }] : []),
+      { t: 'p', c: [{ t: 'a', h: film, c: ['Watch on YouTube'] }, ...(numbers ? [` · ${numbers}`] : [])] }, ...(words.length ? [{ t: 'hr' }, ...words] : []),
+      ...(facts.comments.length ? [{ t: 'hr' }, { t: 'h2', c: [facts.count ?? 'Comments'] }] : []),
+      ...facts.comments.flatMap(c => [{ t: 'p', c: [{ t: 'strong', c: [c.by] }, [null, c.when, c.likes && `${c.likes} likes`].filter((x, i) => !i || x).join(' · ')] }, { t: 'blockquote', c: written(c.text) }])];
   };
 
   const describe = () => {
@@ -289,7 +305,7 @@
     return { version: 1, url: location.href, title: title.slice(0, 300), site: (meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
              author: (facts?.channel ?? meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
              picture: web(meta('og:image', 'og:image:url') ?? ''), language: document.documentElement.lang || null,
-             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: !film && headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
+             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
   };
 
   // ---- The handle ----
@@ -319,6 +335,7 @@
       if (!page.content.length || json.length > 12_000_000) tell('Only the link');
       else {
         dataTransfer.setData(TYPE, json);
+        if (filmID() && !document.querySelector('ytd-comment-thread-renderer')) tell('Without comments: scroll down to them first to have them');
         if (page.unread) tell(`${page.unread} pictures aren’t loaded: scroll to the end first`);
       }
     } catch (error) { console.warn('Gist: only the link comes along.', error); tell('Only the link'); }
