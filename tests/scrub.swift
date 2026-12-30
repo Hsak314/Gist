@@ -3,8 +3,18 @@ import AVKit
 import SwiftUI
 // Trial only: which way of showing a video lets its scrubber be dragged.
 var players: [String: AVPlayer] = [:], views: [String: AVPlayerView] = [:]
+var seeks: [String] = []
+final class Exact: AVPlayer {
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: @escaping (Bool) -> Void) {
+        super.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: completionHandler) }
+}
+final class ExactItem: AVPlayerItem {
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: ((Bool) -> Void)? = nil) {
+        seeks.append("item \(time.seconds) -\(toleranceBefore.seconds) +\(toleranceAfter.seconds)")
+        super.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: completionHandler) }
+}
 func playerView(_ file: URL, _ name: String, _ changed: Bool) -> AVPlayerView {
-    let v = AVPlayerView(); let p = AVPlayer(url: file); v.player = p; v.controlsStyle = .inline
+    let v = AVPlayerView(); let p: AVPlayer = name == "exact player" ? Exact(url: file) : name == "exact item" ? AVPlayer(playerItem: ExactItem(url: file)) : AVPlayer(url: file); v.player = p; v.controlsStyle = .inline
     if changed { v.allowsPictureInPicturePlayback = true; p.allowsExternalPlayback = false }
     players[name] = p; views[name] = v; return v
 }
@@ -32,8 +42,8 @@ struct Page: View { let file: URL, name: String, changed: Bool, clip: Bool, scro
         Thread.detachNewThread { run() }; app.run()
     }
     static func run() {
-        let folder = CommandLine.arguments[1], file = URL(filePath: folder + "/f.mp4"); film(file)
-        for (name, changed, clip, scroll, plain) in [("as now", false, true, true, false), ("pip, no airplay", true, true, true, false), ("no clip", true, false, true, false), ("no scroll view", true, true, false, false), ("plain AppKit", true, false, false, true)] {
+        let folder = CommandLine.arguments[1], file = URL(filePath: CommandLine.arguments[2])
+        for (name, changed, clip, scroll, plain) in [("normal", true, true, true, false), ("exact player", true, true, true, false), ("exact item", true, true, true, false)] {
             var window: NSWindow!, box = CGRect.zero
             DispatchQueue.main.sync {
                 window = NSWindow(contentRect: CGRect(x: 200, y: 100, width: 600, height: 600), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false); window.isReleasedWhenClosed = false
@@ -51,7 +61,7 @@ struct Page: View { let file: URL, name: String, changed: Bool, clip: Bool, scro
             pause(0.3); let during = now(); send(.leftMouseUp, CGPoint(x: from.x + 140, y: y)); pause(0.6)
             let dragged = now()
             let click = CGPoint(x: box.minX + 350, y: y); send(.mouseMoved, click); send(.leftMouseDown, click); send(.leftMouseUp, click); pause(0.6)
-            print("RESULT \(name): during \(during), after the drag \(dragged), after a click further on \(now())")
+            print("RESULT \(name): during \(during), after the drag \(dragged), after a click further on \(now()); seeks \(seeks.count) \(seeks.suffix(3))")
             let c = Process(); c.executableURL = URL(filePath: "/usr/sbin/screencapture"); c.arguments = ["-x", "-t", "jpg", "-R\(Int(box.minX)),\(Int(box.minY)),\(Int(box.width)),\(Int(box.height))", folder + "/s.jpg"]; try? c.run(); c.waitUntilExit()
             if let d = try? Data(contentsOf: URL(filePath: folder + "/s.jpg")) { print("SHOT \(name)\n\(d.base64EncodedString(options: .lineLength76Characters))\nENDSHOT") }
             fflush(stdout)
