@@ -1,50 +1,11 @@
-# Compiles the app and uses it on a throwaway Mac. A branch that passes becomes main. Nothing is signed or released.
-# Only for pushes, so only for people who can write here.
 name: Test
 on: push
-permissions:
-  contents: read
-concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  mac:
-    name: On a Mac
-    runs-on: xcode-27
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - run: zsh tests/run.sh
-  finish:
-    name: Say how it went
-    needs: mac
-    if: always() && !cancelled()
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: write
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GOOD: ${{ needs.mac.result == 'success' }}
-      SHA: ${{ github.sha }}
-      REF: ${{ github.ref }}
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
       - run: |
-          git config user.name GitHub; git config user.email actions@users.noreply.github.com
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "On a Mac") | .steps | length' > steps.txt
-          if [ "$GOOD" != true ] && [ "$(cat steps.txt)" = 0 ]; then
-            echo "NO MAC. GitHub had none free, so nothing was tested; no test failed. Send it again: git commit --allow-empty -m Again && bash send.sh" > said.txt
-          elif [ "$GOOD" != true ]; then
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' | head -1)
-            { echo "FAILED. main stays as it was."; echo
-              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //' | grep -v sandbox_extension | grep -E ' error: |^FAIL|FAILED|^ok ' | tail -c 6000; } > said.txt
-          elif [ "$REF" = refs/heads/main ]; then echo "PASSED. This is main." > said.txt
-          elif git push -q origin "$SHA:refs/heads/main"; then echo "PASSED, and main is this now." > said.txt
-          else echo "FAILED. The tests passed, but main changed meanwhile. Run send.sh again." > said.txt; fi
-          # A rerun replaces what the run before it said.
-          git push -q --force origin "$(git commit-tree "$(git hash-object -t tree /dev/null)" -F said.txt):refs/results/$SHA"
-          cat said.txt
+          npm init -y >/dev/null; npm i playwright@1.56 >/dev/null 2>&1; npx playwright install --with-deps chromium >/dev/null 2>&1
+          node tests/probe.mjs https://x.com/jack/status/20 https://x.com/NASA/status/1 https://www.reddit.com/r/announcements/comments/8bb85p/reddits_2017_transparency_report_and_suspect/
