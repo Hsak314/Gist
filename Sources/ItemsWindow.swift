@@ -324,7 +324,7 @@ final class DropHighlight: NSView {
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 3
         layer?.borderColor = NSColor.controlAccentColor.cgColor
-        layer?.backgroundColor = (tiles.isEmpty ? .controlAccentColor.withAlphaComponent(0.08) : NSColor.windowBackgroundColor.withAlphaComponent(0.88)).cgColor
+        layer?.backgroundColor = (tiles.isEmpty ? NSColor.controlAccentColor.withAlphaComponent(0.08) : NSColor.windowBackgroundColor.withAlphaComponent(0.88)).cgColor
     }
 }
 
