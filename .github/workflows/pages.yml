@@ -9,4 +9,4 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           npm i --silent --no-save playwright@1.56
-          node tests/page.mjs https://www.theverge.com/ https://www.npr.org/ "https://www.youtube.com/watch?v=jNQXAC9IVRw" https://www.theguardian.com/international https://www.nasa.gov/image-of-the-day/ https://www.python.org/ "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1"
+          node tests/page.mjs https://www.theverge.com/ https://www.npr.org/ https://www.bbc.com/news

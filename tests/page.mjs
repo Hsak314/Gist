@@ -30,6 +30,7 @@ if (process.argv.length > 2) {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); await page.waitForTimeout(3000);
       const started = Date.now(), { page: p } = await drag(page), t = p ? text(p) : '';
       console.log(`\n${url}\n  ${p ? `"${p.title}" · ${t.length} characters, ${p.media.length} media, ${kinds(p, 'gallery').map(g => `${g.items.length} miniatures (${g.direct ? 'direct' : 'pages'})`)} unread ${p.unread}, ${JSON.stringify(p).length >> 10} KB, ${Date.now() - started} ms` : 'ONLY THE LINK'}`);
+      console.log('  times (strip/root/miniatures)', await page.evaluate(() => document.documentElement.dataset.times));
       if (p) console.log(`  begins: ${t.slice(0, 160)}\n  ends: ${t.slice(-160)}\n  media: ${p.media.slice(0, 4).map(m => `${m.kind} ${m.url.slice(0, 110)} ${m.width}x${m.height}`).join('\n         ')}\n  gallery: ${JSON.stringify(kinds(p, 'gallery')[0]?.items.slice(0, 2) ?? null)}`);
     } catch (error) { console.log(`\n${url}\n  ${error.message.split('\n')[0]}`); }
     await page.close();

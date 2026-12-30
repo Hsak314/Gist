@@ -130,7 +130,7 @@
   const SAME = { b: 'strong', i: 'em', cite: 'em', kbd: 'code', samp: 'code', tt: 'code', tfoot: 'tbody', center: 'div' };
   const PLAYERS = /(^|\.)(youtube(-nocookie)?\.com|vimeo\.com|dailymotion\.com|twitch\.tv|soundcloud\.com|spotify\.com|bandcamp\.com|streamable\.com)$/;
   const describe = () => {
-    const root = rootOf(), media = [], known = new Map(), group = miniatures();
+    const T0 = performance.now(); const chapter0 = strip(); const T1 = performance.now(); const root = rootOf(); const T2 = performance.now(); miniatures(); const T3 = performance.now(); document.documentElement.dataset.times = [T1-T0,T2-T1,T3-T2].map(Math.round).join('/') + ' root ' + root.localName + '.' + root.className + '#' + root.id + ' ' + weights.get(root) + '/' + whole + ' nodes ' + document.querySelectorAll('*').length; const media = [], known = new Map(), group = miniatures();
     const inside = group && group.links.length >= 3 ? new Set(group.links) : new Set();
     let unread = 0, galleryPlaced = false;
     const add = (kind, url, more = {}) => {
