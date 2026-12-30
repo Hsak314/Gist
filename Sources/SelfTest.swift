@@ -322,8 +322,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(Set(PretendWeb.referers) .isSuperset(of: ["https://site.example/comic/", "https://site.example/comic/2/"]), "comic: its pictures are asked for as from its pages")
 
         // Miniatures on several pages, opened at the second; the first fails at first
-        let part = (4...6).map { #"{"page":"https://site.example/comic/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
-        let parted = pageJSON("https://site.example/long/?p=2", #"{"t":"gallery","direct":false,"items":[\#(part)],"more":["https://site.example/long/?p=1","https://site.example/long/?p=3","https://elsewhere.example/long/"]}"#, [])
+        let leavesOfTwo = (4...6).map { #"{"page":"https://site.example/comic/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
+        let parted = pageJSON("https://site.example/long/?p=2", #"{"t":"gallery","direct":false,"items":[\#(leavesOfTwo)],"more":["https://site.example/long/?p=1","https://site.example/long/?p=3","https://elsewhere.example/long/"]}"#, [])
         PretendWeb.goneIsBack = false
         let partly = await drop("comic on several pages", pageDrag(parted, "https://site.example/long/?p=2")).first
         check(partly.flatMap(library.page)?.leaves.map { $0.picture?.url ?? "" } == (4...9).map { "https://site.example/big/comic\($0).png" } && partly.flatMap(library.page)?.more.count == 1, "comic on several pages: all in order; a page that failed is remembered")
