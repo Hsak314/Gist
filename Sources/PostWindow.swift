@@ -6,9 +6,9 @@ final class PostWindowController: NSWindowController, NSWindowDelegate {
     private let onClose: () -> Void
 
     private let folder: URL
-    private let complete: (@escaping (Post?) -> Void) -> Void
+    private let complete: (@escaping (Post?) -> Void) -> Progress
 
-    init(_ post: Post, folder: URL, complete: @escaping (@escaping (Post?) -> Void) -> Void, onClose: @escaping () -> Void) {
+    init(_ post: Post, folder: URL, complete: @escaping (@escaping (Post?) -> Void) -> Progress, onClose: @escaping () -> Void) {
         self.folder = folder
         self.complete = complete
         self.onClose = onClose
@@ -24,10 +24,10 @@ final class PostWindowController: NSWindowController, NSWindowDelegate {
         show(post)
     }
 
-    private func show(_ post: Post, trying: Bool = false) {
+    private func show(_ post: Post, trying: Progress? = nil) {
         let retry = Retry(running: trying) { [weak self] in
-            self?.show(post, trying: true)
-            self?.complete { done in self?.show(done ?? post) }
+            guard let self else { return }
+            show(post, trying: complete { [weak self] done in self?.show(done ?? post) })
         }
         let view = PostView(post: post, folder: folder, retry: retry)
         if let host = window?.contentView as? NSHostingView<PostView> { host.rootView = view } else if !closed { window?.contentView = NSHostingView(rootView: view) }
@@ -57,7 +57,7 @@ private final class PostWindow: NSWindow {
 
 /// Downloading again what is missing.
 struct Retry {
-    var running = false
+    var running: Progress?
     var start: () -> Void = {}
 }
 
@@ -69,21 +69,23 @@ struct PostView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                EntryView(entry: post.main, title: post.title, folder: folder, isMain: true, retry: retry)
+                if let place = post.place { Opens(Post.reddit(place)) { Text(place).fontWeight(.semibold).foregroundStyle(.tint) } }
+                EntryView(entry: post.main, site: post.site, title: post.title, page: post.url, folder: folder, isMain: true, retry: retry)
                 if let quote = post.quote {
-                    EntryView(entry: quote, folder: folder, retry: retry).padding(12)
+                    EntryView(entry: quote, site: post.site, page: quote.url, folder: folder, isQuote: true, retry: retry).padding(12)
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+                        .contentShape(Rectangle())   // the whole box opens it, except for what does something else
+                        .onTapGesture { if let url = quote.url.flatMap(URL.init) { NSWorkspace.shared.open(url) } }
+                        .pointerStyle(quote.url == nil ? .default : .link)
                 }
                 HStack(spacing: 18) {
-                    count(post.main.likes, post.site == .x ? "heart" : "arrow.up", post.site == .x ? "likes" : "upvotes")
-                    count(post.reposts, "arrow.2.squarepath", "retweets")
-                    count(post.replyCount, "bubble", post.site == .x ? "replies" : "comments")
+                    Counts(site: post.site, likes: post.main.likes, reposts: post.reposts, replies: post.replyCount, views: post.main.views)
                     Spacer()
                     if let url = URL(string: post.url) { Button("Open Original") { NSWorkspace.shared.open(url) } }
                 }
                 Divider()
                 ForEach(Array(post.replies.enumerated()), id: \.offset) { _, reply in
-                    EntryView(entry: reply, folder: folder, likes: post.site == .x ? "heart" : "arrow.up", retry: retry)
+                    EntryView(entry: reply, site: post.site, page: reply.url, folder: folder, hasCounts: true, retry: retry)
                     Divider()
                 }
                 if post.replies.isEmpty {
@@ -94,6 +96,32 @@ struct PostView: View {
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+/// Something that opens a page in the browser when it's clicked.
+private struct Opens<Label: View>: View {
+    let url: URL?
+    @ViewBuilder let label: Label
+    init(_ url: URL?, @ViewBuilder label: () -> Label) { self.url = url; self.label = label() }
+
+    var body: some View {
+        if let url {
+            Button { NSWorkspace.shared.open(url) } label: { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain).pointerStyle(.link).help(url.absoluteString)
+        } else { label }
+    }
+}
+
+private struct Counts: View {
+    let site: Post.Site
+    let likes: Int?, reposts: Int?, replies: Int?, views: Int?
+
+    var body: some View {
+        count(likes, site == .x ? "heart" : "arrow.up", site == .x ? "likes" : "upvotes")
+        count(reposts, "arrow.2.squarepath", "retweets")
+        count(replies, "bubble", site == .x ? "replies" : "comments")
+        count(views, "chart.bar", "views")
     }
 
     @ViewBuilder private func count(_ number: Int?, _ symbol: String, _ what: String) -> some View {
@@ -107,31 +135,43 @@ struct PostView: View {
 /// The post itself, the one it quotes, or a reply.
 private struct EntryView: View {
     let entry: Post.Entry
+    let site: Post.Site
     var title: String?
+    var page: String?
     let folder: URL
     var isMain = false
-    var likes: String?   // its symbol, where the number isn't shown elsewhere
+    var isQuote = false
+    var hasCounts = false   // the main post's are under everything
     let retry: Retry
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                face
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.author.name).fontWeight(.semibold)
-                    if !entry.author.handle.isEmpty { Text(entry.author.handle).font(.callout).foregroundStyle(.secondary) }
+                Opens(entry.author.page) {
+                    HStack(spacing: 8) {
+                        face
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.author.name).fontWeight(.semibold)
+                            if !entry.author.handle.isEmpty { Text(entry.author.handle).font(.callout).foregroundStyle(.secondary) }
+                        }
+                    }
                 }
                 Spacer()
                 if let created = entry.created {
-                    Text(Date(timeIntervalSince1970: created / 1000).formatted(date: .abbreviated, time: isMain ? .shortened : .omitted))
-                        .font(.callout).foregroundStyle(.secondary)
+                    Opens(page.flatMap(URL.init)) {
+                        Text(Date(timeIntervalSince1970: created / 1000).formatted(date: .abbreviated, time: isMain ? .shortened : .omitted))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             }
             if let title { Text(title).font(.title2.bold()).textSelection(.enabled) }
-            if !entry.text.isEmpty { Text(Self.linked(entry.text)).font(isMain ? .title3 : .body).textSelection(.enabled) }
+            if !entry.text.isEmpty {
+                let text = Text(AttributedString(Post.linked(entry.text, site))).font(isMain ? .title3 : .body)
+                if isQuote { text } else { text.textSelection(.enabled) }   // selectable text would keep the click that opens the quoted post
+            }
             ForEach(Array(entry.media.enumerated()), id: \.offset) { _, media in MediaView(media: media, folder: folder, retry: retry) }
-            if let likes, let number = entry.likes {
-                Label(number.formatted(.number.notation(.compactName)), systemImage: likes).font(.callout).foregroundStyle(.secondary)
+            if hasCounts {
+                HStack(spacing: 14) { Counts(site: site, likes: entry.likes, reposts: entry.reposts, replies: entry.replyCount, views: entry.views) }.font(.callout)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,15 +184,6 @@ private struct EntryView: View {
         } else {
             Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.tertiary).frame(width: side, height: side)
         }
-    }
-
-    private static func linked(_ text: String) -> AttributedString {
-        let string = NSMutableAttributedString(string: text)
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        for match in detector?.matches(in: text, range: NSRange(location: 0, length: string.length)) ?? [] {
-            if let url = match.url { string.addAttribute(.link, value: url, range: match.range) }
-        }
-        return AttributedString(string)
     }
 }
 
@@ -172,8 +203,8 @@ private struct MediaView: View {
             } else {
                 VStack(spacing: 6) {
                     Label("This \(media.kind == .video ? "video" : "photo") couldn’t be downloaded.", systemImage: "exclamationmark.triangle")
-                    if let problem = media.problem, !problem.isEmpty { Text(problem).font(.callout).textSelection(.enabled) }
-                    Button(retry.running ? "Downloading…" : "Try Again", action: retry.start).disabled(retry.running)
+                    if let problem = media.problem, !problem.isEmpty { Text(problem).font(.callout).multilineTextAlignment(.center).textSelection(.enabled) }
+                    if let running = retry.running { ProgressView(running).labelsHidden().frame(maxWidth: 240) } else { Button("Try Again", action: retry.start) }
                 }
                 .foregroundStyle(.secondary).padding(12).frame(maxWidth: .infinity).background(.quaternary)
             }
@@ -203,8 +234,11 @@ private struct Player: NSViewRepresentable {
     let file: URL
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.player = AVPlayer(url: file)
+        let player = AVPlayer(url: file)
+        player.allowsExternalPlayback = false   // no AirPlay: its button first searches the network for screens
+        view.player = player
         view.controlsStyle = .inline
+        view.allowsPictureInPicturePlayback = true
         return view
     }
     func updateNSView(_ view: AVPlayerView, context: Context) {}

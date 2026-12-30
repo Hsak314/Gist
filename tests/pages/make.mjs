@@ -37,12 +37,12 @@ const face = h => `<div data-post-avatar="true"><div></div></div><div><div><div 
 const who = (name, h) => `<div><span><a href="/${h}"><div dir="auto">${name}</div></a><div><span role="button"><svg aria-label="Verified"></svg></span></div></span><span><a tabindex="-1" href="/${h}"><span dir="ltr">@${h}</span></a></span></div></div>`;
 const act = (...labels) => `<div role="group">${labels.map(l => `<div data-engagement-action="x"><button aria-label="${l}"><span>9</span></button></div>`).join('')}</div>`;
 const post3 = (id, name, text) => `<li><div><div><article role="none"><div>${face(name.toLowerCase())}${who(name, name.toLowerCase())}<span><a href="/${name.toLowerCase()}/status/${id}">9h</a></span></div></div><div dir="auto" lang="en"><span><span>${text}</span></span></div>
-  <div>${act('0 Replies. Reply', '0 reposts. Repost', '7 Likes. Like')}</div></div></article></div></div></li>`;
+  <div>${act('3 Replies. Reply', '0 reposts. Repost', '7 Likes. Like')}<a href="/x/status/${id}/analytics" aria-label="1,207 views. View analytics">1.2K</a></div></div></article></div></div></li>`;
 const long = 'A long post. ' + 'Many words follow here. '.repeat(20);
 writeFileSync(`${out}/TweetDetail-late.json`, JSON.stringify({ data: { a: [{ t: { text: `${long.replace('Many', 'Many')}The end &amp; more.` } }, { v: [{ url: 'https://video.twimg.com/amplify_video/88/vid/avc1/320x180/s.mp4?tag=1' }, { url: 'https://video.twimg.com/amplify_video/88/vid/avc1/1280x720/l.mp4?tag=1' }] }] } }));
 writeFileSync(`${out}/x-late.html`, `<!doctype html><meta charset=utf-8><title>X</title><body><h2>To view keyboard shortcuts</h2><main><h2>Post</h2><div><ul>${post3(late(1), 'Parent', 'What it answers')}
 <li><div><div><article id=main><div>${face('ada_x')}${who('Ada <img alt="🐈" src="https://abs-0.twimg.com/cat.svg">', 'ada_x')}</div></div><div dir="auto" lang="en"><span>${long.slice(0, 280)}</span></div>
-<div><video src="blob:x"></video><img src="https://pbs.twimg.com/amplify_video_thumb/88/img/p.jpg"><img src="https://pbs.twimg.com/media/one?format=jpg&amp;name=small"></div>
+<div><video src="blob:x"></video><img src="https://pbs.twimg.com/amplify_video_thumb/99/img/q.jpg"><img src="https://pbs.twimg.com/amplify_video_thumb/88/img/p.jpg"><img src="https://pbs.twimg.com/media/one?format=jpg&amp;name=small"></div>
 <div><div role="link" tabindex="0" data-href="/bob/status/${late(2)}"><a aria-hidden="true" href="/bob/status/${late(2)}" tabindex="-1"></a><article><div><div><img alt="@bob" src="https://pbs.twimg.com/profile_images/1/bob_normal.jpg"><span><div dir="auto">Bob</div></span><span><span dir="ltr">@bob</span></span><span><span>9h</span></span></div>
 <a href="https://help.x.com/en"><span>Made with AI</span></a><div dir="auto" lang="en"><span>The quoted one</span></div><img src="https://pbs.twimg.com/media/two?format=png&amp;name=small"></div></article></div></div>
 <div><a aria-label="Last edited" href="/ada_x/status/${late(3)}/history">Last edited <time>5:59 · 29 Dec 2026</time></a><a href="/ada_x/status/${late(3)}/analytics">1,207 Views</a></div>
@@ -50,13 +50,14 @@ ${act('1,090 Replies. Reply', '678 reposts. Repost', '12.3K Likes. Like', '1 Boo
 <li id=ad>${post3(late(4), 'Advert', 'Buy this').replace(/^<li>|<\/li>$/g, '')}</li>${Array.from({ length: 5 }, (_, i) => post3(late(10 + i), `Reader${i + 1}`, `Reply number ${i + 1}`)).join('')}
 <li><h2>Discover more</h2></li>${post3(late(30), 'Other', 'Something else')}</ul></div></main><aside><h2>Relevant people</h2></aside>
 <script>document.querySelector('#ad article').__reactFiber$a = { memoizedProps: {}, return: { memoizedProps: { timelineTweet: { promotedMetadata: { id: 1 } } }, return: null } };
+for (const f of ['pl/Main_1.m3u8?variant_version=1&tag=21', 'pl/avc1/1280x720/v.m3u8', 'vid/avc1/0/0/1280x720/i.mp4', 'aud/mp4a/0/0/128000/i.mp4']) fetch('https://video.twimg.com/amplify_video/99/' + f).catch(() => {});
 fetch('/graphql/abc/TweetDetail').then(r => r.text()).then(() => document.title = 'Ready');</script>`);
-const comment = i => `<shreddit-comment author="reader${i}" score="${100 - i}" depth="0" created="2026-12-28T11:00:00.000000+0000"><div slot="comment"><p>Comment ${i}</p></div>
+const comment = i => `<shreddit-comment author="reader${i}" score="${100 - i}" depth="0" created="2026-12-28T11:00:00.000000+0000" permalink="/r/aww/comments/abc12/comment/c${i}/"><div slot="comment"${i === 2 ? ' style="display:none"' : ''}><p>${i === 4 ? '' : `Comment ${i}`}</p></div>
   <shreddit-comment author="nested" score="1" depth="1"><div slot="comment"><p>Nested</p></div></shreddit-comment></shreddit-comment>`;
 const packaged = JSON.stringify({ playbackMp4s: { permutations: [{ source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_480p.mp4?m=1', dimensions: { width: 854, height: 480 } } }, { source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_1080p.mp4?m=1', dimensions: { width: 1920, height: 1080 } } }] } });
 writeFileSync(`${out}/reddit.html`, `<!doctype html><meta charset=utf-8><title>Ready</title><body>
 <shreddit-post id="t3_abc12" permalink="/r/aww/comments/abc12/a_cat/" post-title="A cat" author="ada" score="4321" comment-count="77" subreddit-prefixed-name="r/aww" created-timestamp="2026-12-28T10:00:00.000000+0000" content-href="https://www.redgifs.com/watch/HappyCat">
 <a slot="full-post-link" id=own href="/r/aww/comments/abc12/a_cat/">A cat</a><div slot="text-body"><p>Look at it.</p></div>
 <gallery-carousel><img src="https://preview.redd.it/a-cat-v0-one.jpg?width=640&s=1"><img data-lazy-src="https://preview.redd.it/two.png?width=640"></gallery-carousel>
-<shreddit-player packaged-media-json='${packaged}'></shreddit-player><iframe src="https://www.redgifs.com/ifr/happycat"></iframe></shreddit-post>
+<div slot="post-media-container"><a href="/r/cats/comments/orig1/first/">Where it was first</a></div><shreddit-player poster="https://preview.redd.it/still.png?s=1" packaged-media-json='${packaged}'></shreddit-player><iframe src="https://www.redgifs.com/ifr/happycat"></iframe></shreddit-post>
 ${Array.from({ length: 23 }, (_, i) => comment(i + 1)).join('\n')}`);

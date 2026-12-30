@@ -63,7 +63,10 @@ const p3 = (await drag(handle())).post;
 check(p3?.main.author.name === 'Ada 🐈' && p3.main.author.handle === '@ada_x' && p3.main.author.picture === 'https://pbs.twimg.com/profile_images/1/ada_x_normal.jpg' && p3.url === `https://x.com/ada_x/status/${id3}`, 'X since late 2026: author, picture, address');
 check(p3?.main.text.startsWith('A long post. Many') && p3.main.text.endsWith('The end & more.'), 'X since late 2026: a long post in full');
 check(p3?.main.likes === 12300 && p3.reposts === 678 && p3.replyCount === 1090 && new Date(p3.main.created).getUTCFullYear() === 2026, 'X since late 2026: date, likes, retweets, number of replies');
-check(JSON.stringify(p3?.main.media.map(m => m.url)) === JSON.stringify(['https://pbs.twimg.com/media/one?format=jpg&name=orig', 'https://video.twimg.com/amplify_video/88/vid/avc1/1280x720/l.mp4?tag=1']), 'X since late 2026: photo in full size, best video, once');
+check(JSON.stringify(p3?.main.media.map(m => m.url)) === JSON.stringify(['https://pbs.twimg.com/media/one?format=jpg&name=orig', 'https://video.twimg.com/amplify_video/99/pl/Main_1.m3u8?variant_version=1&tag=21', 'https://video.twimg.com/amplify_video/88/vid/avc1/1280x720/l.mp4?tag=1']), 'X since late 2026: photo in full size, best video, once; a stream by its index');
+check(p3?.main.media[1].still === 'https://pbs.twimg.com/amplify_video_thumb/99/img/q.jpg', 'X since late 2026: a still picture of a video');
+check(p3?.replies[0].replyCount === 3 && p3.replies[0].reposts === 0 && p3.replies[0].views === 1207 && p3.replies[0].url === 'https://x.com/reader1/status/2079000000000000010', 'X since late 2026: a reply has its own address, replies, retweets, views');
+check(p3?.quote?.url === 'https://x.com/bob/status/2079000000000000002', 'X since late 2026: the address of the quoted post');
 check(p3?.quote?.text === 'The quoted one' && p3.quote.author.name === 'Bob' && p3.quote.author.handle === '@bob' && p3.quote.created && p3.quote.media.length === 1, 'X since late 2026: quoted post with its picture');
 check(JSON.stringify(p3?.replies.map(r => r.text)) === JSON.stringify([1, 2, 3, 4, 5].map(i => `Reply number ${i}`)) && p3.replies[0].likes === 7 && p3.replies[0].author.handle === '@reader1', 'X since late 2026: the replies; no advert, no "Discover more"');
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor(); await drag(handle());
@@ -74,7 +77,9 @@ for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
   const p = (await drag(target)).post;
   check(p?.title === 'A cat' && p.place === 'r/aww' && p.main.text === 'Look at it.' && p.main.author.name === 'u/ada', `Reddit, ${how}: title, place, text, author`);
   check(p?.main.likes === 4321 && p.replyCount === 77, `Reddit, ${how}: votes, number of comments`);
-  check(p?.replies.length === 20 && p.replies[1].text === 'Comment 2' && p.replies[1].likes === 98, `Reddit, ${how}: the first 20 comments`);
+  check(p?.replies.length === 20 && p.replies[1].text === 'Comment 2' && p.replies[1].likes === 98 && p.replies[1].url === 'https://www.reddit.com/r/aww/comments/abc12/comment/c2/', `Reddit, ${how}: the first 20 comments, a folded-up one too, with their addresses`);
+  check(p?.replies[3].text === 'Comment 5', `Reddit, ${how}: no comments without words`);
+  check(p?.quote?.url === 'https://www.reddit.com/r/cats/comments/orig1/first/' && p.quote.author.name === 'r/cats' && p.quote.text === 'Where it was first', `Reddit, ${how}: the post it passes on`);
   check(JSON.stringify(p?.main.media.map(m => m.url)) === JSON.stringify(['https://i.redd.it/one.jpg', 'https://i.redd.it/two.png', 'https://packaged-media.redd.it/v/pb/m2-res_1080p.mp4?m=1', 'https://www.redgifs.com/watch/happycat']),
     `Reddit, ${how}: gallery, best video, Redgifs once`);
 }

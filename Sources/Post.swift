@@ -8,11 +8,18 @@ struct Post: Codable, Hashable {
         var name: String, handle: String
         var picture: String?
         var file: String?
+        /// Their page on X or Reddit; a subreddit's too.
+        var page: URL? {
+            if handle.wholeMatch(of: /@\w{1,15}/) != nil { return URL(string: "https://x.com/\(handle.dropFirst())") }
+            return Post.reddit(name)
+        }
     }
     struct Media: Codable, Hashable {
         enum Kind: String, Codable { case photo, video }
         var kind: Kind
         var url: String
+        /// A still picture of a video, on the web.
+        var still: String?
         /// Its name in Content/. Nil if it couldn't be downloaded.
         var file: String?
         var width: Double?, height: Double?
@@ -26,6 +33,9 @@ struct Post: Codable, Hashable {
         var created: Double?
         var likes: Int?
         var media: [Media]
+        var reposts: Int?, replyCount: Int?, views: Int?
+        /// The post or reply itself on the web.
+        var url: String?
     }
 
     var site: Site
@@ -41,7 +51,41 @@ struct Post: Codable, Hashable {
 
     static let mostReplies = 20
     static let fileName = "post.json"
+    /// The page of `r/…` or `u/…`.
+    static func reddit(_ name: String) -> URL? {
+        guard let parts = name.wholeMatch(of: /(r|u|user)\/([\w-]{1,40})/) else { return nil }
+        return URL(string: "https://www.reddit.com/\(parts.1 == "r" ? "r" : "user")/\(parts.2)")
+    }
+    /// Pictures that show what is coming, before it is here.
+    var preview: URL? {
+        ([main] + (quote.map { [$0] } ?? [])).flatMap(\.media).lazy.compactMap { $0.kind == .photo ? $0.url : $0.still }.first
+            .flatMap { URL(string: $0.replacing("name=orig", with: "name=small")) }
+    }
     var headline: String { title ?? Dropped.firstLine(of: main.text) ?? "Post by \(main.author.name)" }
+}
+
+// MARK: Links
+
+extension Post {
+    /// Web addresses, and the names and hashtags that are links on the site too.
+    static func linked(_ text: String, _ site: Site) -> NSAttributedString {
+        let string = NSMutableAttributedString(string: text), all = NSRange(location: 0, length: string.length)
+        let names = try? NSRegularExpression(pattern: site == .x ? "(?<![\\w@/.])[@#]\\w+" : "(?<![\\w/.])/?[ru]/[\\w-]+")
+        for match in names?.matches(in: text, range: all) ?? [] {
+            let name = (text as NSString).substring(with: match.range)
+            let url = switch name.first {
+            case "@": URL(string: "https://x.com/\(name.dropFirst())")
+            case "#": URL(string: "https://x.com/hashtag")?.appending(path: String(name.dropFirst()))
+            default: reddit(String(name.trimmingPrefix("/")))
+            }
+            if let url { string.addAttribute(.link, value: url, range: match.range) }
+        }
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        for match in detector?.matches(in: text, range: all) ?? [] {
+            if let url = match.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { string.addAttribute(.link, value: url, range: match.range) }
+        }
+        return string
+    }
 }
 
 // MARK: Reading it from a drag
@@ -59,13 +103,17 @@ extension Post {
 
     /// Any web page can make such a drag. So: only posts of these sites, and only files from where they keep theirs.
     private func checked() -> Post? {
-        guard let host = Self.host(url), site == .x ? host == "x.com" : host == "www.reddit.com" else { return nil }
+        let home = site == .x ? "x.com" : "www.reddit.com"
+        guard Self.host(url) == home else { return nil }
         func clean(_ entry: Entry) -> Entry {
             var entry = entry
             entry.text = String(entry.text.prefix(50_000))
             entry.author.file = nil
             if let picture = entry.author.picture, Self.host(picture) != "pbs.twimg.com" { entry.author.picture = nil }
-            entry.media = entry.media.filter { Self.host($0.url).map(Self.mediaHosts.contains) == true }.prefix(40).map { Media(kind: $0.kind, url: $0.url) }
+            entry.media = entry.media.filter { Self.host($0.url).map(Self.mediaHosts.contains) == true }.prefix(40).map { media in
+                Media(kind: media.kind, url: media.url, still: media.still.flatMap { Self.host($0).map(Self.stillHosts.contains) == true ? $0 : nil })
+            }
+            if let url = entry.url, Self.host(url) != home { entry.url = nil }
             return entry
         }
         var post = self
@@ -77,6 +125,7 @@ extension Post {
 
     private static let mediaHosts: Set = ["pbs.twimg.com", "video.twimg.com", "i.redd.it", "external-preview.redd.it", "packaged-media.redd.it",
                                           "v.redd.it", "www.redgifs.com"]
+    private static let stillHosts: Set = ["pbs.twimg.com", "i.redd.it", "preview.redd.it", "external-preview.redd.it"]
     private static func host(_ string: String) -> String? {
         URL(string: string).flatMap { $0.scheme == "https" ? $0.host()?.lowercased() : nil }
     }

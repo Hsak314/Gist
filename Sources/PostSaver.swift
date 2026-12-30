@@ -19,8 +19,8 @@ final class PostSaver {
     private static let browser = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 
     /// Puts everything it can get, and post.json, in `folder`. What can't be downloaded has no file name; saving again tries only that.
-    /// Not for the main thread.
-    func save(_ post: Post, in folder: URL) throws -> Post {
+    /// `progress` fills up meanwhile. Not for the main thread.
+    func save(_ post: Post, in folder: URL, progress: Progress = Progress()) throws -> Post {
         var post = post
         let entries = [post.main] + (post.quote.map { [$0] } ?? []) + post.replies
         var wanted: [(url: String, kind: Post.Media.Kind)] = []
@@ -31,10 +31,14 @@ final class PostSaver {
         let round = entries.contains { $0.author.file != nil || $0.media.contains { $0.file != nil || $0.problem != nil } } ? "\(UUID().uuidString.prefix(4))-" : ""
         var got: [String: Post.Media] = [:]
         let lock = NSLock(), all = DispatchGroup()
+        progress.totalUnitCount = max(1, wanted.reduce(0) { $0 + ($1.kind == .video ? 20 : 1) })
         for (index, one) in wanted.enumerated() {
             all.enter()
+            let part = Progress(totalUnitCount: 1000)
+            progress.addChild(part, withPendingUnitCount: one.kind == .video ? 20 : 1)
             Task.detached { [self] in
-                let media = await patiently(one.url, one.kind, as: "\(round)\(index + 1)", in: folder)
+                let media = await patiently(one.url, one.kind, as: "\(round)\(index + 1)", in: folder, part)
+                part.completedUnitCount = part.totalUnitCount
                 lock.withLock { got[one.url] = media }
                 all.leave()
             }
@@ -42,7 +46,11 @@ final class PostSaver {
         all.wait()
 
         func fill(_ entry: inout Post.Entry) {
-            entry.media = entry.media.map { $0.file == nil ? got[$0.url] ?? $0 : $0 }
+            entry.media = entry.media.map { old in
+                guard old.file == nil, var new = got[old.url] else { return old }
+                new.still = old.still
+                return new
+            }
             entry.author.file = entry.author.file ?? entry.author.picture.flatMap { got[$0]?.file }
         }
         fill(&post.main)
@@ -53,21 +61,24 @@ final class PostSaver {
     }
 
     /// Three tries, unless it's gone for good. Never fails: says why instead.
-    private func patiently(_ address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL) async -> Post.Media {
+    private func patiently(_ address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL, _ progress: Progress) async -> Post.Media {
         var why = ""
         for wait in [0, 1, 4] {
             try? await Task.sleep(for: .seconds(wait))
             do {
                 guard let page = URL(string: address) else { throw Refused(why: "Not an address", forGood: true) }
+                if page.host() == "video.twimg.com", page.pathExtension.isEmpty {   // the extension saw the video but none of its files
+                    throw Refused(why: "The browser hadn’t loaded it yet. Play it there for a moment, then drag the post again.", forGood: true)
+                }
                 // Each try asks Redgifs for a new pass: a pass is tied to the network address that asked for it, and a Mac can have two.
                 let sources = page.host() == "www.redgifs.com" ? try await redgifs(page.lastPathComponent) : [page]
                 for (index, source) in sources.enumerated() {
-                    do { return try await download(source, for: address, kind, as: name, in: folder) }
+                    do { return try await download(source, for: address, kind, as: name, in: folder, progress) }
                     catch where index < sources.count - 1 { why = error.localizedDescription }
                 }
             } catch {
                 why = error.localizedDescription
-                if (error as? Refused)?.forGood == true { break }
+                if (error as? Refused)?.forGood == true || error is Stream.Unreadable { break }
             }
         }
         return Post.Media(kind: kind, url: address, problem: why)
@@ -78,8 +89,18 @@ final class PostSaver {
         if status != 200 { throw Refused(why: "\(host) answered \(status)", forGood: status == 404 || status == 410) }
     }
 
-    private func download(_ source: URL, for address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL) async throws -> Post.Media {
-        let (temporary, response) = try await session.download(from: source)
+    private func download(_ source: URL, for address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL, _ progress: Progress) async throws -> Post.Media {
+        if source.pathExtension == "m3u8" {
+            let file = "\(name).mp4", saved = folder.appending(path: file)
+            try? FileManager.default.removeItem(at: saved)   // half of an earlier try
+            try await Stream { [session] url in
+                let (data, response) = try await session.data(from: url)
+                try Self.check(response)
+                return data
+            }.save(source, to: saved, progress: progress)
+            return await Self.measured(Post.Media(kind: kind, url: address, file: file), saved)
+        }
+        let (temporary, response) = try await session.download(from: source, delegate: Watcher(progress))
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Self.check(response)
         guard let mime = response.mimeType, mime.hasPrefix(kind == .video ? "video/" : "image/") else {
@@ -88,8 +109,24 @@ final class PostSaver {
         let file = "\(name).\(UTType(mimeType: mime)?.preferredFilenameExtension ?? (kind == .video ? "mp4" : "jpg"))"
         let saved = folder.appending(path: file)
         try FileManager.default.moveItem(at: temporary, to: saved)
-        var media = Post.Media(kind: kind, url: address, file: file)
-        if kind == .video, let track = try? await AVURLAsset(url: saved).loadTracks(withMediaType: .video).first,
+        return await Self.measured(Post.Media(kind: kind, url: address, file: file), saved)
+    }
+
+    /// Passes on how far a download is.
+    private final class Watcher: NSObject, URLSessionTaskDelegate {
+        private let progress: Progress
+        private var watch: NSKeyValueObservation?
+        init(_ progress: Progress) { self.progress = progress }
+        func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+            watch = task.progress.observe(\.fractionCompleted) { [progress] now, _ in   // never backwards when a try starts over
+                progress.completedUnitCount = max(progress.completedUnitCount, Int64(now.fractionCompleted * Double(progress.totalUnitCount) * 0.99))
+            }
+        }
+    }
+
+    private static func measured(_ media: Post.Media, _ saved: URL) async -> Post.Media {
+        var media = media
+        if media.kind == .video, let track = try? await AVURLAsset(url: saved).loadTracks(withMediaType: .video).first,
            let (size, turn) = try? await track.load(.naturalSize, .preferredTransform) {
             let shown = CGRect(origin: .zero, size: size).applying(turn)
             media.width = shown.width; media.height = shown.height

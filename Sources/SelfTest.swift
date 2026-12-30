@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreAudio
 import UniformTypeIdentifiers
 
@@ -49,6 +50,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         controller?.window?.contentView?.layoutSubtreeIfNeeded()
         try draw("empty", dark: false)
         library.onFailures = { problems += $0 }
+        Stills.session = URLSession(configuration: web)
 
         /// Drops one thing and returns what was saved for it.
         func drop(_ name: String, expecting count: Int = 1, _ fill: (NSPasteboard) -> Void) async -> [Item] {
@@ -209,6 +211,63 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(post?.main.media.count == 3 && post?.main.media[2].file == nil, "post: a photo that's gone is marked; one from elsewhere isn't even asked for")
         check(post?.replies.count == 20 && post?.replies.last?.text == "Comment 20" && post?.replies[0].author.file == nil, "post: the first 20 comments")
         check(PretendWeb.asked.allSatisfy { $0.hasSuffix("redd.it") || $0.hasSuffix("redgifs.com") || $0 == "h.mp4" }, "post: only its own files were asked for")
+
+        // A video that exists only as a stream, as on X; and what the post's window and tiles show
+        PretendWeb.stream = folder.appending(path: "Stream")
+        func tweet(_ video: String) -> String {
+            #"{"site":"x","url":"https://x.com/ada/status/5","title":null,"place":null,"main":{"author":{"name":"Ada","handle":"@ada","picture":null},"text":"Hi @bob","created":1798452000000,"likes":7,"views":9,"url":"https://evil.example/","media":[{"kind":"video","url":"\#(video)","still":"https://pbs.twimg.com/still.jpg"}]},"reposts":1,"replyCount":2,"quote":null,"replies":[{"author":{"name":"Bob","handle":"@bob","picture":null},"text":"Yes","created":null,"likes":1,"reposts":2,"replyCount":3,"views":4,"url":"https://x.com/bob/status/6","media":[]}]}"#
+        }
+        let streamed = await drop("post with a stream", postDrag(tweet("https://video.twimg.com/amplify_video/5/pl/main.m3u8?tag=1"), "https://x.com/ada/status/5")).first
+        let tweeted = streamed.flatMap(library.post), film = tweeted?.main.media.first
+        check(film?.file?.hasSuffix(".mp4") == true && film?.width == 160 && film?.height == 90, "post with a stream: one file, the largest version (\(film?.problem ?? "no problem"))")
+        if let streamed, let file = film?.file {
+            let joined = AVURLAsset(url: library.content(of: streamed).appending(path: file))
+            let seconds = try await joined.load(.duration).seconds, pictures = try await joined.loadTracks(withMediaType: .video).count, sounds = try await joined.loadTracks(withMediaType: .audio).count
+            check(abs(seconds - 6) < 0.3 && pictures == 1 && sounds == 1, "post with a stream: all of it, with sound (\(seconds) seconds, \(pictures) + \(sounds) tracks)")
+            let last = try? await AVAssetImageGenerator(asset: joined).image(at: CMTime(seconds: 5.5, preferredTimescale: 600)).image
+            check(last?.width == 160, "post with a stream: plays to its end")
+        }
+        check(tweeted?.main.url == nil && tweeted?.replies.first?.url == "https://x.com/bob/status/6" && tweeted?.replies.first?.views == 4 && tweeted?.replies.first?.reposts == 2,
+              "post: a reply's address and numbers; an address elsewhere is refused")
+        let unloaded = await drop("post whose video wasn't loaded", postDrag(tweet("https://video.twimg.com/5"), "https://x.com/ada/status/5")).first
+        check(unloaded.flatMap(library.post)?.main.media.first?.problem?.contains("Play it there") == true, "post whose video wasn't loaded: says what to do")
+        func links(_ text: String, _ site: Post.Site) -> [String] {
+            var found: [String] = []
+            Post.linked(text, site).enumerateAttribute(.link, in: NSRange(location: 0, length: (text as NSString).length)) { value, _, _ in if let url = value as? URL { found.append(url.absoluteString) } }
+            return found
+        }
+        check(links("Hi @bob, #cats at https://example.com/@x or a@b.com", .x) == ["https://x.com/bob", "https://x.com/hashtag/cats", "https://example.com/@x", "mailto:a@b.com"], "post: names, hashtags and addresses are links (\(links("Hi @bob, #cats at https://example.com/@x or a@b.com", .x)))")
+        check(links("See r/aww and /u/ada-1, and/or w/o", .reddit) == ["https://www.reddit.com/r/aww", "https://www.reddit.com/user/ada-1"], "post: subreddits and people are links")
+        check(post?.main.author.page?.absoluteString == "https://www.reddit.com/user/ada" && tweeted?.main.author.page?.absoluteString == "https://x.com/ada", "post: its author's page")
+
+        // While something hovers, and while it's being saved
+        let hover = NSPasteboard.withUniqueName()
+        defer { hover.releaseGlobally() }
+        hover.clearContents()
+        postDrag(tweet("https://video.twimg.com/slow/5/pl/main.m3u8"), "https://x.com/ada/status/5")(hover)
+        let above = DropHighlight()
+        let shownAbove = DropReader(hover).arrivals
+        check(shownAbove.count == 1 && shownAbove[0].item.title == "Hi @bob" && shownAbove[0].web?.absoluteString == "https://pbs.twimg.com/still.jpg", "hovering: the post is known")
+        above.show(shownAbove)
+        if let window = controller?.window, let content = window.contentView {
+            above.frame = CGRect(x: 6, y: 40, width: content.bounds.width - 12, height: content.bounds.height - 60)
+            content.addSubview(above)
+            try await Task.sleep(for: .milliseconds(500))
+            try draw("hovering", dark: true, in: window, size: nil)
+            above.removeFromSuperview()
+        }
+        PretendWeb.slow = true
+        let count = library.items.count
+        check(library.save(from: hover) && library.arriving.count == 1 && library.items.count == count, "saving: shown before it's there")
+        for _ in 0..<100 where (library.arriving.first?.progress?.fractionCompleted ?? 0) < 0.25 { try await Task.sleep(for: .milliseconds(50)) }
+        let part = library.arriving.first?.progress?.fractionCompleted ?? 0
+        check(part >= 0.25 && part < 1, "saving: its progress is known (\(part))")
+        try await Task.sleep(for: .milliseconds(400))
+        try draw("saving", dark: true)
+        PretendWeb.slow = false
+        for _ in 0..<500 where library.saving > 0 { try await Task.sleep(for: .milliseconds(20)) }
+        check(library.arriving.isEmpty && library.items.count == count + 1, "saving: then it's an item")
+
         let relinked = await dragOut("post", posted)
         check(relinked?.kind == .link && relinked?.url == address && relinked?.post == nil, "post dragged out: its link")
         let fake = await drop("post from another site", postDrag(json.replacingOccurrences(of: "www.reddit.com", with: "evil.example"), address))
@@ -360,7 +419,8 @@ final class PretendWeb: URLProtocol {
     static var photo = Data()
     static let video = Data("not really a video".utf8)
     private(set) static var asked: Set<String> = [], passes = 0
-    static var goneIsBack = false
+    static var goneIsBack = false, slow = false
+    static var stream = URL(filePath: "/")   // a folder with the files of one
     private static let lock = NSLock()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -374,9 +434,16 @@ final class PretendWeb: URLProtocol {
             if url.lastPathComponent == "temporary" { Self.passes += 1 }
             return Self.passes
         }
+        if url.host() == "video.twimg.com", let data = try? Data(contentsOf: Self.stream.appending(path: url.lastPathComponent)) {
+            while Self.slow, url.lastPathComponent == "a1.m4s" { Thread.sleep(forTimeInterval: 0.05) }   // the pictures come, the sound waits
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let hasPass = request.value(forHTTPHeaderField: "Authorization") == "Bearer pass"
         let (status, type, data): (Int, String, Data) = switch url.absoluteString {
-        case "https://i.redd.it/one.png": (200, "image/png", Self.photo)
+        case "https://i.redd.it/one.png", "https://pbs.twimg.com/still.jpg": (200, "image/png", Self.photo)
         case "https://i.redd.it/gone.png" where Self.goneIsBack: (200, "image/png", Self.photo)
         case "https://api.redgifs.com/v2/gifs/happycat" where passes == 1: (401, "application/json", Data("{}".utf8))
         case "https://api.redgifs.com/v2/auth/temporary": (200, "application/json", Data(#"{"token":"pass"}"#.utf8))

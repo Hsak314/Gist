@@ -16,6 +16,7 @@ final class Library {
 
     private(set) var items: [Item] = []   // newest first
     private(set) var saving = 0
+    private(set) var arriving: [Arrival] = []   // being saved, already to be shown
     var onChange: () -> Void = {}
     var onFailures: ([(name: String, error: Error)]) -> Void = { _ in }
 
@@ -62,12 +63,14 @@ final class Library {
     }
 
     /// Tries again to download what a post is missing. Answers on the main thread; nil if it couldn't be saved.
-    func complete(_ item: Item, then: @escaping (Post?) -> Void) {
-        guard let post = post(of: item) else { return then(nil) }
+    @discardableResult func complete(_ item: Item, then: @escaping (Post?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 100)
+        guard let post = post(of: item) else { then(nil); return progress }
         work.addOperation { [self] in
-            let done = try? posts.save(post, in: content(of: item))
+            let done = try? posts.save(post, in: content(of: item), progress: progress)
             DispatchQueue.main.async { then(done) }
         }
+        return progress
     }
 
     private func folder(of item: Item) -> URL { itemsFolder.appending(path: item.id.uuidString, directoryHint: .isDirectory) }
@@ -80,11 +83,17 @@ final class Library {
         let drop = DropReader(pasteboard)
         guard !drop.ready.isEmpty || !drop.promises.isEmpty else { return false }
         for dropped in drop.ready {
-            let stamp = nextStamp()
+            let stamp = nextStamp(), id = UUID(), progress = Progress(totalUnitCount: -1)   // how long only posts can tell
+            var arrival = dropped.arrival(id, stamp)
+            arrival.progress = progress
+            arriving.append(arrival)
             saving += 1
             work.addOperation { [self] in
-                let result = Result { try write(dropped, stamp) }
-                DispatchQueue.main.async { self.finish(result, dropped.name) }
+                let result = Result { try write(dropped, stamp, id, progress) }
+                DispatchQueue.main.async {
+                    self.arriving.removeAll { $0.item.id == id }
+                    self.finish(result, dropped.name)
+                }
             }
         }
         receive(drop.promises)
@@ -139,8 +148,7 @@ final class Library {
     }
 
     /// Runs off the main thread.
-    private func write(_ dropped: Dropped, _ stamp: Date) throws -> Item {
-        let id = UUID()
+    private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress()) throws -> Item {
         let draft = staging.appending(path: id.uuidString, directoryHint: .isDirectory)
         let content = draft.appending(path: "Content", directoryHint: .isDirectory)
         try fm.createDirectory(at: content, withIntermediateDirectories: true)
@@ -166,7 +174,7 @@ final class Library {
             case .link(let url, let title):
                 item = Item(id: id, created: stamp, kind: .link, title: title ?? url.host() ?? url.absoluteString, url: url.absoluteString)
             case .post(let dragged):
-                let post = try posts.save(dragged, in: content)
+                let post = try posts.save(dragged, in: content, progress: progress)
                 item = Item(id: id, created: stamp, kind: .link, title: String(post.headline.prefix(200)), file: post.main.media.lazy.compactMap(\.file).first,
                             url: post.url, snippet: String(post.main.text.prefix(600)), post: post.site.rawValue)
             case .text(let text, let rich):

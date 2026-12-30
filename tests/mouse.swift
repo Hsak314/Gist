@@ -87,7 +87,7 @@ final class Test {
         clicks = 1
         pause(0.7)   // so the next click isn't taken for part of this one
     }
-    func drag(from start: CGPoint, to end: CGPoint) {
+    func drag(from start: CGPoint, to end: CGPoint, over: () -> Void = {}) {
         move(to: start)
         send(.leftMouseDown, start)
         pause(0.1)
@@ -96,6 +96,7 @@ final class Test {
             send(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
         }
         pause(0.5)
+        over()
         send(.leftMouseUp, end)
         // A hand never holds still. With a pointer that does, macOS sometimes finishes the drag only at its next movement.
         for by in [1.0, 2, 1, 0] { send(.mouseMoved, CGPoint(x: end.x + by, y: end.y)) }
@@ -269,6 +270,14 @@ final class Test {
         pause(1.5)
         if let view {
             shot("post", view)
+            func front() -> String? { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
+            let before = front()
+            click(CGPoint(x: view.minX + 104, y: view.minY + 65))
+            check(until(20) { front() != before }, "click the author's name: a browser opens (\(front() ?? "none"))")
+            pause(2)
+            DispatchQueue.main.sync { _ = process?.activate(); NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
+            check(until { front() == before }, "the app is in front again")
+            pause(1)
             let middle = CGPoint(x: view.midX, y: view.midY)
             send(.mouseMoved, middle)
             var pictures: [Data?] = []   // the first scroll ends with the pointer over the video
@@ -295,7 +304,7 @@ final class Test {
         pause(4)
         if let web {
             shot("browser", web.union(bin))
-            drag(from: CGPoint(x: web.maxX - 14, y: web.minY + 28 + (web.height - 28) / 2), to: CGPoint(x: bin.maxX - 60, y: bin.minY + 300))
+            drag(from: CGPoint(x: web.maxX - 14, y: web.minY + 28 + (web.height - 28) / 2), to: CGPoint(x: bin.maxX - 60, y: bin.minY + 300)) { pause(0.5); shot("hovering", bin) }
             check(until(40) { arrived() != nil }, "drag a post from the browser: saved")
             let got = arrived(), main = got?.post["main"] as? [String: Any]
             check(got?.item["post"] as? String == "x" && main?["text"] as? String == "Cats & dogs, see https://example.com/cats", "drag a post from the browser: the post itself came along")

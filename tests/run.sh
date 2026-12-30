@@ -38,7 +38,7 @@ print '== Extension'
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" || good=
 
 print '== Self-test'
-mkdir "$tmp/self"
+mkdir "$tmp/self"; cp -R "$bin/tests/stream" "$tmp/self/Stream"
 "$app/Contents/MacOS/$EXECUTABLE" --selftest "$tmp/self" & self=$!
 for _ in {1..120}; do [[ -f $tmp/self/result.txt ]] && break; sleep 0.5; done
 kill $self 2> /dev/null || true

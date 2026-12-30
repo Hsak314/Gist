@@ -13,6 +13,7 @@ final class ItemTile: NSCollectionViewItem {
 
     private var tile: TileView { view as! TileView }
     private var request: QLThumbnailGenerator.Request?
+    private var isNew = true
     private static let pictures: NSCache<NSUUID, Picture> = {
         let cache = NSCache<NSUUID, Picture>()
         cache.countLimit = 300
@@ -35,8 +36,24 @@ final class ItemTile: NSCollectionViewItem {
         representedObject = nil
     }
 
-    func show(_ item: Item, file: URL?) {
+    /// Something that isn't saved yet: hovering, or on its way with its progress.
+    func show(_ arrival: Arrival) {
+        show(arrival.item, file: arrival.file, progress: arrival.progress)
+        let id = arrival.item.id
+        if let image = arrival.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            tile.card.content = .picture(Picture(image: image, style: .page))
+        } else if let web = arrival.web {
+            Stills.get(web) { [weak self] picture in
+                guard let self, representedObject as? UUID == id, tile.progress != nil || arrival.progress == nil else { return }
+                tile.card.content = .picture(picture)
+            }
+        }
+    }
+
+    func show(_ item: Item, file: URL?, progress: Progress? = nil) {
+        isNew = representedObject as? UUID != item.id
         representedObject = item.id
+        tile.progress = progress
         let type = file.flatMap { try? $0.resourceValues(forKeys: [.contentTypeKey]).contentType }
         tile.name.stringValue = item.title
         tile.detail.stringValue = Self.detail(item, type)
@@ -77,7 +94,7 @@ final class ItemTile: NSCollectionViewItem {
             tile.card.content = .picture(picture)
             return
         }
-        tile.card.content = .empty
+        if isNew { tile.card.content = .empty }   // else what it showed while it was being saved stays until the picture is ready
         // Folders and apps are recognised by their icon; everything else may have a preview.
         let isFolder = type?.conforms(to: .folder) == true || type?.conforms(to: .application) == true
         if isFolder { return showIcon(item, file) }
@@ -117,6 +134,23 @@ final class TileView: NSView {
     let card = CardView()
     let name = NSTextField(wrappingLabelWithString: "")
     let detail = NSTextField(labelWithString: "")
+    private let bar = NSProgressIndicator()
+    /// Of the saving. Nil once it's saved.
+    var progress: Progress? {
+        didSet {
+            guard progress !== oldValue else { return }
+            bar.isHidden = true
+            bar.observedProgress = progress
+            card.alphaValue = progress == nil ? 1 : 0.6
+            guard let progress else { return bar.stopAnimation(nil) }
+            // Most things are saved before a bar could be read.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.progress === progress else { return }
+                bar.isHidden = false
+                bar.startAnimation(nil)
+            }
+        }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -138,7 +172,9 @@ final class TileView: NSView {
         detail.textColor = .secondaryLabelColor
         detail.alignment = .center
         detail.lineBreakMode = .byTruncatingTail
-        [card, name, detail].forEach(addSubview)
+        bar.style = .bar
+        bar.isHidden = true
+        [card, name, detail, bar].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -147,6 +183,7 @@ final class TileView: NSView {
     override func layout() {
         super.layout()
         card.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ItemTile.cardHeight(for: bounds.width))
+        bar.frame = CGRect(x: 14, y: card.frame.maxY - 24, width: bounds.width - 28, height: 12)
         // The detail line follows the name, so one-line names don't leave a gap.
         let nameHeight = min(ItemTile.nameHeight, name.sizeThatFits(CGSize(width: bounds.width - 8, height: 100)).height)
         name.frame = CGRect(x: 4, y: card.frame.maxY + 8, width: bounds.width - 8, height: nameHeight)

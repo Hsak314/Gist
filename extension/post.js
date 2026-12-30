@@ -19,18 +19,21 @@
   };
   const films = new Map();   // a video's own number -> its files; found by their address, whatever the rest looks like
   const filmID = url => url.match(/\/(?:amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/([\w-]+)/)?.[1];
+  // Not the first bytes of a stream, which are an .mp4 too; of a stream only its index, from which Gist gets the pieces.
+  const isFilm = url => /\.mp4(\?|$)/.test(url) ? !/\/\d+\/\d+\/\d+x\d+\/|\/aud\//.test(url) : /\/pl\/[^/]+\.m3u8/.test(url);
+  const addFilm = url => { const id = filmID(url); if (id && isFilm(url)) films.set(id, (films.get(id) ?? new Set()).add(url)); };
   const isData = url => /\/graphql\/|\/i\/api\/|^https:\/\/api\.(x|twitter)\.com\//.test(String(url));
   const longTexts = new Set();   // the page cuts long posts short; the data has them whole
   const read = text => {
     for (const [, raw] of text.matchAll(/"((?:[^"\\]|\\.){200,})"/g)) try { longTexts.add(JSON.parse(`"${raw}"`)); } catch { /* not text */ }
     if (longTexts.size > 2000) longTexts.clear();
-    for (const [url] of text.replaceAll('\\/', '/').matchAll(/https:\/\/video\.twimg\.com\/[^"\\\s]+?\.mp4[^"\\\s]*/g)) {
-      const id = filmID(url);
-      if (id) films.set(id, (films.get(id) ?? new Set()).add(url));
-    }
+    for (const [url] of text.replaceAll('\\/', '/').matchAll(/https:\/\/video\.twimg\.com\/[^"\\\s]+?\.(?:mp4|m3u8)[^"\\\s]*/g)) addFilm(url);
     try { remember(JSON.parse(text)); } catch { /* not a post */ }
   };
   if (onX) {
+    // The player asks for its files by itself; the browser keeps a list of what a page asked for.
+    new PerformanceObserver(list => { for (const { name } of list.getEntries()) if (name.startsWith('https://video.twimg.com/')) addFilm(name); })
+      .observe({ type: 'resource', buffered: true });
     const { open } = XMLHttpRequest.prototype;
     XMLHttpRequest.prototype.open = function (method, url, ...rest) {
       if (isData(url)) this.addEventListener('load', () => {
@@ -52,8 +55,9 @@
   const plain = text => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const xMedia = post => (post.legacy.extended_entities?.media ?? post.legacy.entities?.media ?? []).map(m => {
     const films = (m.video_info?.variants ?? []).filter(v => v.content_type === 'video/mp4').sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-    return films.length ? { kind: 'video', url: films[0].url } : { kind: 'photo', url: `${m.media_url_https}?name=orig` };
+    return films.length ? { kind: 'video', url: films[0].url, still: m.media_url_https } : { kind: 'photo', url: `${m.media_url_https}?name=orig` };
   });
+  const xAddress = (who, id) => (id ? `https://x.com/${who || 'i'}/status/${id}` : null);
   const xEntry = post => {
     const user = post.core?.user_results?.result, long = post.note_tweet?.note_tweet_results?.result;
     let text = long?.text ?? post.legacy.full_text;
@@ -63,6 +67,8 @@
       author: { name: user?.core?.name ?? user?.legacy?.name ?? '', handle: `@${user?.core?.screen_name ?? user?.legacy?.screen_name ?? ''}`,
                 picture: user?.avatar?.image_url ?? user?.legacy?.profile_image_url_https ?? null },
       text: plain(text).trim(), created: Date.parse(post.legacy.created_at) || null, likes: number(post.legacy.favorite_count), media: xMedia(post),
+      reposts: number(post.legacy.retweet_count), replyCount: number(post.legacy.reply_count), views: number(post.views?.count),
+      url: xAddress(user?.core?.screen_name ?? user?.legacy?.screen_name, post.rest_id),
     };
   };
   const xData = id => {
@@ -93,7 +99,7 @@
     const id = filmID(video.poster ?? ''), size = url => { const [, w, h] = url.match(/\/(\d+)x(\d+)\//) ?? [0, 0, 0]; return w * h; };
     if (!id) return null;
     if (/tweet_video_thumb/.test(video.poster)) return `https://video.twimg.com/tweet_video/${id}.mp4`;
-    return [...films.get(id) ?? []].sort((a, b) => size(b) - size(a))[0] ?? `https://video.twimg.com/${id}`;   // Gist then says it couldn't get it
+    return [...films.get(id) ?? []].sort((a, b) => size(b) - size(a))[0] ?? `https://video.twimg.com/${id}`;   // Gist then says how to get it
   };
   // X's site has two shapes: the older one names its parts (data-testid), the one since late 2026 doesn't.
   // There a quoted post is an article of its own, in a box that acts as a link.
@@ -117,21 +123,26 @@
     const handle = old ? `@${old[2]}` : at?.textContent.trim() ?? '';
     const images = all('img').map(i => i.src).filter(Boolean).map(src => new URL(src)).filter(u => u.hostname === 'pbs.twimg.com');
     const photos = images.filter(u => u.pathname.startsWith('/media/')), stills = images.filter(u => /_video_thumb\//.test(u.pathname)).map(u => ({ poster: u.href }));
+    const clips = new Map();   // file -> its still picture
+    for (const v of [...all('video'), ...stills]) { const file = film(v); if (file && !clips.has(file)) clips.set(file, v.poster); }
     for (const u of photos) u.searchParams.set('name', 'orig');
     return {
       author: { name: name.trim(), handle, picture: images.find(u => u.pathname.startsWith('/profile_images/'))?.href ?? null },
-      text: whole(words(one('[data-testid="tweetText"], [dir="auto"][lang]')).trim()), created: dateOf(id) ?? (Date.parse(one('time[datetime]')?.dateTime) || null), likes: null,
+      text: whole(words(one('[data-testid="tweetText"], [dir="auto"][lang]')).trim()), created: dateOf(id) ?? (Date.parse(one('time[datetime]')?.dateTime) || null), likes: null, url: xAddress(handle.slice(1), id),
       media: [...[...new Set(photos.map(String))].map(url => ({ kind: 'photo', url })),
-              ...[...new Set([...all('video'), ...stills].map(film).filter(Boolean))].map(url => ({ kind: 'video', url }))],
+              ...[...clips].map(([url, still]) => ({ kind: 'video', url, still }))],
     };
+  };
+  const count = label => {
+    const [, digits, times] = label.match(/^\s*(\d[\d.,\s\u00a0\u202f’']*)([KMB]\b)?/) ?? [];
+    if (!digits) return null;
+    return times ? Math.round(parseFloat(digits.replace(',', '.')) * { K: 1e3, M: 1e6, B: 1e9 }[times]) : Number(digits.replace(/\D/g, ''));
   };
   // Replies, reposts and likes are the first three buttons under a post. Their labels have the numbers: "1,234 Likes. Like".
   const amount = (article, index, ...names) => {
     const quote = quoteOf(article), actions = [...article.querySelectorAll('[data-engagement-action]')].filter(e => !quote?.contains(e));
     const button = names.map(n => article.querySelector(`[data-testid="${n}"]`)).find(Boolean) ?? actions[index]?.querySelector('button') ?? actions[index];
-    const [, digits, times] = button?.getAttribute('aria-label')?.match(/^\s*(\d[\d.,\s\u00a0\u202f’']*)([KMB]\b)?/) ?? [];
-    if (!digits) return null;
-    return times ? Math.round(parseFloat(digits.replace(',', '.')) * { K: 1e3, M: 1e6, B: 1e9 }[times]) : Number(digits.replace(/\D/g, ''));
+    return count(button?.getAttribute('aria-label') ?? '');
   };
   const isAdvert = article => {   // only the page's own notes on the post say so in every language
     try {
@@ -160,7 +171,11 @@
         const quote = quoteOf(article), entry = shownEntry(article, id, e => !quote?.contains(e));
         if (!entry.author.handle || !(entry.text || entry.media.length || quote)) return;   // not a post as we know it
         entry.likes = amount(article, 2, 'like', 'unlike');
-        shown.set(id, { entry, reposts: amount(article, 1, 'retweet', 'unretweet'), replyCount: amount(article, 0, 'reply'),
+        entry.reposts = amount(article, 1, 'retweet', 'unretweet');
+        entry.replyCount = amount(article, 0, 'reply');
+        const views = [...article.querySelectorAll('a[href$="/analytics"]')].find(a => !quote?.contains(a));
+        entry.views = views ? count(views.getAttribute('aria-label') ?? '') ?? count(views.textContent) : null;
+        shown.set(id, { entry, reposts: entry.reposts, replyCount: entry.replyCount,
                         quote: quote ? shownEntry(quote, quote.dataset.href?.match(STATUS)?.[1]) : null, on, beyond, below: index > top && !beyond });
       } catch (error) { console.warn('Gist: a post on this page looks unfamiliar.', error); }
     });
@@ -192,7 +207,7 @@
   const pictures = (element, selector) => [...(element?.querySelectorAll(selector) ?? [])]
     .map(i => i.getAttribute('src') || i.getAttribute('data-lazy-src')).filter(Boolean).map(picture).filter(Boolean);
   const redditMedia = post => {
-    const target = attribute(post, 'content-href') ?? '', films = [];
+    const target = attribute(post, 'content-href') ?? '', films = [], still = post.querySelector('shreddit-player[poster], shreddit-player-2[poster]')?.getAttribute('poster') ?? null;
     for (const player of post.querySelectorAll('[packaged-media-json]')) {
       try {
         const sizes = JSON.parse(attribute(player, 'packaged-media-json')).playbackMp4s.permutations.map(p => p.source);
@@ -203,22 +218,32 @@
     for (const [, id] of `${target} ${post.outerHTML}`.matchAll(/redgifs\.com\/(?:watch|ifr)\/([a-z0-9]+)/gi)) films.push(`https://www.redgifs.com/watch/${id.toLowerCase()}`);
     const photos = pictures(post, 'gallery-carousel img, [slot="text-body"] img');
     if (/^https:\/\/i\.redd\.it\//.test(target)) photos.unshift(target);
-    return [...new Set(photos)].map(url => ({ kind: 'photo', url })).concat([...new Set(films)].map(url => ({ kind: 'video', url })));
+    return [...new Set(photos)].map(url => ({ kind: 'photo', url })).concat([...new Set(films)].map(url => ({ kind: 'video', url, still })));
+  };
+  const address = path => (path ? new URL(path, 'https://www.reddit.com').href : null);
+  const written = part => ((part?.innerText.trim() || part?.textContent) ?? '').trim();   // folded-up comments have no innerText
+  // A post that passes on another one, from another subreddit, links to it.
+  const redditSource = (post, id) => {
+    const path = [attribute(post, 'content-href'), ...[...post.querySelectorAll('a[href*="/comments/"]')].filter(a => !a.closest('[slot="text-body"]')).map(a => a.href)]
+      .filter(Boolean).map(h => new URL(h, location.href)).filter(u => /(^|\.)reddit\.com$/.test(u.hostname)).map(u => u.pathname).find(p => linkID(p) && linkID(p) !== id);
+    if (!path) return null;
+    const title = [...post.querySelectorAll(`a[href*="/comments/${linkID(path)}"]`)].map(a => a.textContent.trim()).sort((a, b) => b.length - a.length)[0] ?? '';
+    return { author: { name: path.split('/').slice(1, 3).join('/'), handle: '', picture: null }, text: title, created: null, likes: null, media: [], url: address(path) };
   };
   const redditEntry = (element, slot, created, media) => ({
     author: { name: `u/${attribute(element, 'author') ?? '[deleted]'}`, handle: '', picture: null },
-    text: (element.querySelector(`[slot="${slot}"]`)?.innerText ?? '').trim(),
+    text: written(element.querySelector(`[slot="${slot}"]`)), url: address(attribute(element, 'permalink')),
     created: Date.parse(attribute(element, created)) || null, likes: number(attribute(element, 'score')), media,
   });
   const redditPost = id => {
     const post = document.getElementById(`t3_${id}`) ?? document.querySelector(`shreddit-post[permalink*="/comments/${id}/"]`);
     if (!post?.hasAttribute('post-title')) return null;
     const open = pageID() === id;
-    const comments = open ? [...document.querySelectorAll('shreddit-comment[depth="0"]')].slice(0, MOST_REPLIES) : [];
+    const comments = open ? [...document.querySelectorAll('shreddit-comment[depth="0"]')].slice(0, 3 * MOST_REPLIES) : [];
     return { site: 'reddit', url: new URL(attribute(post, 'permalink'), 'https://www.reddit.com').href, title: attribute(post, 'post-title'),
              place: attribute(post, 'subreddit-prefixed-name'), main: redditEntry(post, 'text-body', 'created-timestamp', redditMedia(post)),
-             reposts: null, replyCount: number(attribute(post, 'comment-count')), quote: null,
-             replies: comments.map(c => redditEntry(c, 'comment', 'created', pictures(c.querySelector('[slot="comment"]'), 'img').map(url => ({ kind: 'photo', url })))) };
+             reposts: null, replyCount: number(attribute(post, 'comment-count')), quote: redditSource(post, id),
+             replies: comments.map(c => redditEntry(c, 'comment', 'created', pictures(c.querySelector('[slot="comment"]'), 'img').map(url => ({ kind: 'photo', url })))).filter(c => c.text || c.media.length).slice(0, MOST_REPLIES) };
   };
 
   // ---- Dragging ----

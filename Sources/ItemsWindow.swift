@@ -53,7 +53,8 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private let grid = ItemsGrid()
     private let empty = EmptyView()
     private var source: NSCollectionViewDiffableDataSource<Int, UUID>!
-    private var byID: [UUID: Item] = [:]
+    private var byID: [UUID: Item] = [:]   // the saved ones
+    private var arriving: [UUID: Arrival] = [:]
     private var postWindows: [UUID: PostWindowController] = [:]
 
     init(library: Library) {
@@ -79,7 +80,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
 
         source = NSCollectionViewDiffableDataSource(collectionView: grid) { [unowned self] grid, path, id in
             let tile = grid.makeItem(withIdentifier: ItemTile.id, for: path) as! ItemTile
-            if let item = byID[id] { tile.show(item, file: library.fileURL(of: item)) }
+            fill(tile, id)
             return tile
         }
 
@@ -121,13 +122,23 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
 
     private func reload(animated: Bool) {
         byID = Dictionary(uniqueKeysWithValues: library.items.map { ($0.id, $0) })
+        let before = arriving
+        arriving = Dictionary(uniqueKeysWithValues: library.arriving.map { ($0.item.id, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([0])
-        snapshot.appendItems(library.items.map(\.id))
+        snapshot.appendItems((library.items + library.arriving.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
         let moves = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         source.apply(snapshot, animatingDifferences: moves)
-        empty.isHidden = !library.items.isEmpty
+        // What has arrived keeps its tile.
+        for id in before.keys where arriving[id] == nil {
+            if let path = source.indexPath(for: id), let tile = grid.item(at: path) as? ItemTile { fill(tile, id) }
+        }
+        empty.isHidden = snapshot.numberOfItems > 0
         view.window?.subtitle = library.saving == 0 ? "" : library.saving == 1 ? "Saving…" : "Saving \(library.saving) items…"
+    }
+
+    private func fill(_ tile: ItemTile, _ id: UUID) {
+        if let item = byID[id] { tile.show(item, file: library.fileURL(of: item)) } else if let arrival = arriving[id] { tile.show(arrival) }
     }
 
     // MARK: Opening and dragging out
@@ -258,6 +269,7 @@ final class DropView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = operation(for: sender)
+        highlight.show(operation.isEmpty ? [] : DropReader(sender.draggingPasteboard).arrivals)
         highlight.isHidden = operation.isEmpty
         return operation
     }
@@ -273,7 +285,38 @@ final class DropView: NSView {
     }
 }
 
+/// An outline, and in it what would be saved.
 final class DropHighlight: NSView {
+    private var tiles: [ItemTile] = []
+    private let more = NSTextField(labelWithString: "")
+    override var isFlipped: Bool { true }
+
+    func show(_ arrivals: [Arrival]) {
+        subviews.forEach { $0.removeFromSuperview() }
+        tiles = arrivals.prefix(3).map { arrival in
+            let tile = ItemTile()
+            tile.show(arrival)
+            addSubview(tile.view)
+            return tile
+        }
+        more.stringValue = arrivals.count > 3 ? "and \(arrivals.count - 3) more" : ""
+        more.textColor = .secondaryLabelColor
+        more.alignment = .center
+        addSubview(more)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard !tiles.isEmpty else { return }
+        let gap: CGFloat = 18, count = CGFloat(tiles.count)
+        let width = min(tiles.count == 1 ? 300 : 200, (bounds.width - 40 - gap * (count - 1)) / count).rounded(.down)
+        let height = ItemTile.height(for: width), left = (bounds.width - width * count - gap * (count - 1)) / 2, top = max(8, (bounds.height - height) / 2)
+        for (n, tile) in tiles.enumerated() { tile.view.frame = CGRect(x: left + (width + gap) * CGFloat(n), y: top, width: width, height: height).integral }
+        more.frame = CGRect(x: 0, y: top + height + 8, width: bounds.width, height: 18)
+    }
+
     override var wantsUpdateLayer: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func updateLayer() {
@@ -281,7 +324,7 @@ final class DropHighlight: NSView {
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 3
         layer?.borderColor = NSColor.controlAccentColor.cgColor
-        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+        layer?.backgroundColor = (tiles.isEmpty ? .controlAccentColor.withAlphaComponent(0.08) : NSColor.windowBackgroundColor.withAlphaComponent(0.88)).cgColor
     }
 }
 
