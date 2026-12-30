@@ -28,7 +28,7 @@ ${box('1000', 'Ada', 'Cats <img alt="🐈" src="https://abs-0.twimg.com/cat.svg"
 <article data-testid="tweet"><div data-testid="tweetText">Buy this</div></article>
 <div id=list></div><script>const x = new XMLHttpRequest(); x.open('GET', '/i/api/graphql/abc/TweetDetail'); x.onload = () => document.title = 'Ready'; x.send();
 const all = ${JSON.stringify(Array.from({ length: 25 }, (_, i) => box(String(2000 + i), `Reader${i + 1}`, `Reply number ${i + 1}`)))};   // ten at a time, as X does while scrolling
-window.show = n => { document.getElementById('list').innerHTML = all.slice(n, n + 10).join(''); }; if (!localStorage.few) show(0);   // `few`: a post with only five replies, from the start
+window.show = n => { document.getElementById('list').innerHTML = all.slice(n, n + 10).join(''); }; if (!localStorage.few) show(0);   // few: a post with only five replies, from the start
 window.few = () => { document.getElementById('list').innerHTML = all.slice(0, 5).join('') + '<div data-testid="cellInnerDiv"><h2>Discover more</h2></div>' + all.slice(10, 15).join(''); };
 window.end = () => { document.getElementById('list').innerHTML = all.slice(13, 18).join(''); };</script>`);
 // X's site since late 2026, copied from the layout of a real page: no names on its parts, quoted posts are articles, adverts only known to React.
