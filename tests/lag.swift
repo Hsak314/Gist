@@ -35,7 +35,7 @@ final class Spot: NSView {
         print("screen", NSScreen.screens[0].frame, "web", web)
         let inner = web.minY + 28, height = web.height - 28
         for (name, y) in [("Gist's handle", 0.5), ("a plain handle", 0.12)] {
-            let start = CGPoint(x: web.maxX - 14, y: inner + height * y)
+            let start = CGPoint(x: web.maxX - 27, y: inner + height * y)
             for (place, middle) in [("the browser", CGPoint(x: 250, y: 360)), ("another app", CGPoint(x: 750, y: 250)), ("the desktop", CGPoint(x: 750, y: 600))] {
                 send(.mouseMoved, start); pause(0.4)
                 let before = Set(list().compactMap { $0[kCGWindowNumber as String] as? Int })
