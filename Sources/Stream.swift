@@ -49,7 +49,7 @@ struct Stream {
 
     private static func facts(of line: String) -> [String: String] {
         var facts: [String: String] = [:]
-        for match in line.matches(of: /([A-Z0-9-]+)=(?:"([^"]*)"|([^",]*))/) { facts[String(match.1)] = String(match.2 ?? match.3 ?? "") }
+        for match in line.matches(of: #/([A-Z0-9-]+)=(?:"([^"]*)"|([^",]*))/#) { facts[String(match.1)] = String(match.2 ?? match.3 ?? "") }
         return facts
     }
 
