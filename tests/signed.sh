@@ -1,0 +1,13 @@
+#!/bin/zsh
+# The self-test in an app that is already built and signed:  zsh tests/signed.sh "<path of the app>"
+# Safe on anyone's Mac: a library of its own in a temporary folder, no mouse. A window shows up for some seconds.
+emulate -L zsh
+app=${1:?which app}; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+cp -R "${0:A:h}/stream" "$tmp/Stream"
+print 'Testing it, about half a minute…'
+"$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")" --selftest "$tmp" > /dev/null 2>&1 & job=$!
+for _ in {1..180}; do [[ -f $tmp/result.txt ]] && break; kill -0 $job 2> /dev/null || break; sleep 0.5; done
+kill $job 2> /dev/null; wait 2> /dev/null
+[[ -f $tmp/result.txt ]] || { print 'The self-test never finished.'; exit 1 }
+grep '^FAIL' "$tmp/result.txt"; tail -1 "$tmp/result.txt"; print
+tail -1 "$tmp/result.txt" | grep -q '^ALL PASS'
