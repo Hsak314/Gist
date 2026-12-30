@@ -16,5 +16,5 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           swift --version; which swiftc; bash tests/sites/build.sh "$RUNNER_TEMP/sites"
-          mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright@1.56 > /dev/null; npx playwright install --with-deps chromium > /dev/null 2>&1
+          mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright > /dev/null; npx playwright install --with-deps chromium | tail -5
       - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" SHARD=${{ matrix.part }}/6 SHOTS=all node tests/sites/run.mjs "$RUNNER_TEMP/sites"

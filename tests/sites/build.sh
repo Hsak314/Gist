@@ -9,4 +9,4 @@ for f in Allowance Original Page PageBlocks PageSaver Post Item; do   # small di
   { echo 'import FoundationNetworking'; echo "#sourceLocation(file: \"$f.swift\", line: 1)"
     sed 's/= Progress()/= Progress(totalUnitCount: 0)/; s/NSTextCheckingResult.CheckingType.link.rawValue/0/' "$here/../../Sources/$f.swift"; } > "src/$f.swift"
 done
-$swift -swift-version 5 -parse-as-library -I mods -L mods -lAppKit -lUniformTypeIdentifiers -Xlinker -rpath -Xlinker "$out/mods" -o save src/*.swift "$here/linux/Downloads.swift" "$here/linux/Save.swift" -v || { echo RETRY; $swift -frontend -typecheck -swift-version 5 -parse-as-library -I mods src/*.swift "$here/linux/Downloads.swift" "$here/linux/Save.swift"; exit 1; }
+$swift -swift-version 5 -parse-as-library -I mods -L mods -lAppKit -lUniformTypeIdentifiers -Xlinker -rpath -Xlinker "$out/mods" -o save src/*.swift "$here/linux/Downloads.swift" "$here/linux/Save.swift"
