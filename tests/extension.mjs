@@ -55,7 +55,8 @@ check(p2?.quote?.text === 'The quoted one' && p2.quote.author.handle === '@bob' 
 check(p2?.replies.length === 20 && p2.replies.every((r, i) => r.text === `Reply number ${i + 1}`), 'X with new data: the first 20 replies though they scrolled away; no advert, not the post it answers');
 await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
 for (const step of ['few', 'end']) { await page.evaluate(s => window[s](), step); await page.waitForTimeout(1500); }
-check((await drag(handle())).post?.replies.length === 5, 'X with new data: posts under "Discover more" are not replies');
+const few = (await drag(handle())).post?.replies.map(r => r.text);
+check(JSON.stringify(few) === JSON.stringify([1, 2, 3, 4, 5].map(n => `Reply number ${n}`)), `X with new data: posts under "Discover more" are not replies (${few?.join(', ') ?? 'no post'})`);
 changed = '-late';
 const id3 = '2079000000000000003';
 await page.goto(`https://x.com/ada_x/status/${id3}`); await page.waitForFunction(() => document.title === 'Ready'); await page.waitForTimeout(600);

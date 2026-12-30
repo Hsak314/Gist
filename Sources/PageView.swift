@@ -474,7 +474,7 @@ final class Words: NSTextView, Part, NSTextViewDelegate {
     func height(for width: CGFloat) -> CGFloat {
         if let known, known.width == width { return known.height }
         guard let container = textContainer, let manager = layoutManager else { return 0 }
-        container.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        container.size = CGSize(width: width - 2, height: CGFloat.greatestFiniteMagnitude)   // a table draws its last line just outside
         manager.ensureLayout(for: container)
         var height = manager.usedRect(for: container).height
         if manager.extraLineFragmentTextContainer != nil { height -= manager.extraLineFragmentRect.height }
@@ -568,7 +568,6 @@ private enum Styled {
         table.collapsesBorders = true
         table.hidesEmptyCells = false
         table.layoutAlgorithm = .automaticLayoutAlgorithm
-        table.setWidth(2, type: .absoluteValueType, for: .margin, edge: .maxX)   // room for the last line
         for (row, cells) in rows.enumerated() {
             for (column, cell) in cells.enumerated() {
                 let block = NSTextTableBlock(table: table, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
