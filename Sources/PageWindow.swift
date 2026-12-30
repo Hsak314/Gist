@@ -32,7 +32,11 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         toolbar.delegate = self
         window.toolbar = toolbar
         window.toolbarStyle = .unified
+<<<<<<< HEAD
         show(original: UserDefaults.standard.bool(forKey: Self.choice))
+=======
+        show(original: UserDefaults.standard.bool(forKey: Self.choice) || page.content.isEmpty)   // nothing for Reader: a map, a drawing app
+>>>>>>> posts
     }
     required init?(coder: NSCoder) { fatalError() }
 

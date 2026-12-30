@@ -35,11 +35,13 @@
   const JUNK = /(^|[-_\s])(ads?|adverts?|advertisements?|adsense|adslot|sponsored|promo|cookies?|consent|gdpr|newsletter|subscribe|paywall|share|sharing|social|related|recommended|recommendations?|recirculation|sidebar|popup|modal|overlay|breadcrumbs?|navbar|navigation|toolbar|menu|outbrain|taboola|disqus)($|[-_\s])/i;
   const ELSEWHERE = /^(you (may|might) (also )?(like|enjoy)|related|recommended|more (from|like|stories|articles)|most (read|popular|viewed)|read (next|more)|up next|trending|discover more|popular (now|posts)|also on)\b/i;
   const weights = new Map();
+  // Some sites put the whole page in a form.
+  const never = e => NEVER.has(e.localName) && !(e.localName === 'form' && e.querySelector('h1, article, main'));
   const weigh = element => {   // how much there is to read or see
     let sum = 0;
     for (const node of kids(element)) {
       if (node.nodeType === Node.TEXT_NODE) sum += element.localName === 'a' ? tidy(node.data).length / 4 : tidy(node.data).length;
-      else if (node.nodeType === Node.ELEMENT_NODE && !NEVER.has(node.localName)) sum += node.localName === 'img' ? (isLarge(node) ? 300 : 0) : node.localName === 'video' ? 600 : weigh(node);
+      else if (node.nodeType === Node.ELEMENT_NODE && !never(node)) sum += node.localName === 'img' ? (isLarge(node) ? 300 : 0) : node.localName === 'video' ? 600 : weigh(node);
     }
     weights.set(element, sum);
     return sum;
@@ -57,14 +59,17 @@
     turned.add(e);
     return true;
   };
+  let takesAll = false;
   const isAside = e => {   // never what most of the page consists of
+    if (takesAll) return e.matches('nav, footer, [role="dialog"]');
     if ((weights.get(e) ?? 0) > whole * 0.4) return false;
     if (e.matches(ASIDE)) return !(e.localName === 'header' && e.closest('article, main')) && !(e.localName === 'footer' && e.closest('blockquote, figure'));
     const heading = e.querySelector(':scope > h2, :scope > h3, :scope > h4, :scope > :first-child > h2, :scope > :first-child > h3');
     if (heading && ELSEWHERE.test(tidy(heading.textContent)) && !e.querySelector('h1')) return true;
-    return JUNK.test(e.id) || JUNK.test(e.getAttribute('class') ?? '');
+    const names = `${e.id} ${e.getAttribute('class') ?? ''}`.replace(/(^|[-_\s])(overlay|modal|popup)(?=$|[-_\s])/gi, /fixed|absolute/.test(getComputedStyle(e).position) ? '$&' : ' ');   // what is called so, but stands in its place
+    return JUNK.test(names);
   };
-  const skips = e => NEVER.has(e.localName) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') || !shows(e) || isAside(e);
+  const skips = e => never(e) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') && !((weights.get(e) ?? 0) > whole * 0.4) || !shows(e) || isAside(e);
 
   // A chapter: large pictures below each other, that lead nowhere, with hardly a word between them.
   const strip = () => {
@@ -75,6 +80,8 @@
       for (const box of [parent, parent.parentElement, parent.parentElement?.parentElement]) if (box && box !== document.body && box !== document.documentElement) boxes.set(box, (boxes.get(box) ?? 0) + 1);
     }
     const [best, count] = [...boxes].sort((a, b) => b[1] - a[1] || (a[0].contains(b[0]) ? 1 : -1))[0] ?? [];   // of equals the innermost
+    const tops = best ? [...best.querySelectorAll('img')].map(i => i.getBoundingClientRect()).filter(r => r.width > 1 && r.height > 1).map(r => Math.round(r.top)) : [];
+    if (new Set(tops).size < tops.length || (weights.get(best) ?? 0) < whole * 0.4) return null;   // beside each other, or a small part of the page: pictures to leaf through
     return count >= 4 && tidy(best.innerText).length < 60 * count && best.querySelectorAll('img').length < count * 1.5 ? best : null;
   };
 
@@ -88,7 +95,7 @@
     let root = main?.[0] ?? document.body;
     for (let next = root; next;) {   // as deep as everything still is
       root = next;
-      const parts = [...kids(root)].filter(n => n.nodeType === Node.ELEMENT_NODE && !NEVER.has(n.localName) && !isAside(n));
+      const parts = [...kids(root)].filter(n => n.nodeType === Node.ELEMENT_NODE && !never(n) && !isAside(n));
       const sum = parts.reduce((s, p) => s + (weights.get(p) ?? 0), 0);
       next = parts.find(p => weights.has(p) && weights.get(p) === sum && weights.get(p) > 0 && !['p', 'table', 'ul', 'ol', 'a', 'picture', 'figure'].includes(p.localName)) ?? null;
     }
@@ -286,6 +293,10 @@
       }
       if (name === 'br' || name === 'hr') return [{ t: name }];
       if (skips(node)) return [];
+      if (name === 'pre' && !node.querySelector('img')) {   // the browser knows best how lines and words come out; its copy button isn't one of them
+        const code = node.innerText.split('\n').filter(line => !/^\s*(copy|copied!?|copy code)\s*$/i.test(line)).join('\n');
+        return code.trim() ? [{ t: 'pre', c: [code] }] : [];
+      }
       const c = list(kids(node), depth + 1, pre || name === 'pre');
       if (!c.some(one => typeof one !== 'string' || one.trim())) return c.length && !pre ? [' '] : c;
       if (depth > 80) return c;
@@ -301,6 +312,14 @@
     const film = filmID();
     const facts = film ? filmFacts(film) : null;
     const content = film ? filmContent(film, facts, add): list([root], 0, false);
+<<<<<<< HEAD
+=======
+    const length = nodes => nodes.reduce((sum, n) => sum + (typeof n === 'string' ? tidy(n).length : n.t === 'media' ? 300 : length(n.c ?? n.items ?? [])), 0);
+    if (!film && !takesAll && !group && whole > 60 && length(content) < Math.min(whole * 0.1, 1500)) {   // hardly anything left: then rather too much
+      takesAll = true;
+      try { return describe(); } finally { takesAll = false; }
+    }
+>>>>>>> posts
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
@@ -329,6 +348,7 @@
     const GONE = new Set(['script', 'noscript', 'template', 'link', 'meta', 'base', 'title', 'object', 'embed', 'style', 'audio', 'source', 'track', 'dialog']);
     const EMPTY = new Set(['area', 'br', 'col', 'hr', 'img', 'input', 'wbr']);
     const styled = css => css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/g, (_, a, b, c) => `url("${file((a ?? b ?? c).trim()) ?? 'data:,'}")`);
+<<<<<<< HEAD
     const attributes = e => [...e.attributes].filter(({ name }) => !/^on|^(nonce|integrity|src|srcset|sizes|loading|action|formaction|ping|target|poster|autofocus|srcdoc|background|http-equiv|download|contenteditable|tabindex)$/i.test(name) && /^[\w:.-]+$/.test(name) && !/^data-(?!theme|color|mode|style|layout|variant|size|state|type|dark|bs-)/i.test(name))
       .flatMap(({ name, value }) => {
         if (name === 'style') return [[name, styled(value)]];
@@ -336,6 +356,31 @@
         return [[name, value]];
       });
     const sheet = s => {   // its address, or what is written in it
+=======
+    const attributes = e => [...e.attributes].filter(({ name, value }) => !/^on|^(nonce|integrity|src|srcset|sizes|loading|action|formaction|ping|target|poster|autofocus|srcdoc|checked|selected|http-equiv|download|contenteditable|tabindex)$/i.test(name) && /^[\w:.-]+$/.test(name) && !(/^data-/.test(name) && value.length > 120))
+      .flatMap(({ name, value }) => {
+        if (name === 'style') return [[name, styled(value)]];
+        if (name === 'background') return file(value) ? [[name, file(value)]] : [];
+        if (/(^|:)href$/i.test(name)) return value.startsWith('#') ? [[name, value]] : e.localName === 'a' ? (web(value) ? [['href', web(value)]] : []) : [];
+        return [[name, value]];
+      });
+    // Chromium says nothing where a rule sets several things at once from a variable and then one of them again (`font: var(--a); font-size: 1em`).
+    // What the page shows there says it.
+    const EMPTIED = /([\w-]+): ;/g;
+    const said = (rule, root) => {
+      const text = rule.cssText;
+      if (!text.includes(': ;')) return text;
+      if (!rule.selectorText) return rule.cssRules ? `${text.slice(0, text.indexOf('{'))}{${[...rule.cssRules].map(r => said(r, root)).join('\n')}}` : text;
+      let now = null;
+      try {
+        const [first] = rule.selectorText.split(/,(?![^(]*\))/), part = first.match(/::[\w-]+/)?.[0];
+        const e = root.querySelector(first.replace(/::?(hover|focus|active|focus-visible|focus-within|visited|before|after|placeholder|marker|selection)\b/g, '') || '*');
+        now = e && getComputedStyle(e, part);
+      } catch { /* a selector only for a part of its own */ }
+      return text.replace(EMPTIED, (_, name) => { const value = now?.getPropertyValue(name); return value ? `${name}: ${value};` : ''; });
+    };
+    const sheet = (s, root) => {   // its address, or what is written in it
+>>>>>>> posts
       try {
         if (s.disabled || s.media?.mediaText && !matchMedia(s.media.mediaText).matches) return [];
         if (s.href) return [{ url: s.href }];
@@ -347,19 +392,33 @@
           const fresh = new CSSStyleSheet(); fresh.replaceSync(written);
           isSame = /@import/i.test(written) || fresh.cssRules.length === now.length;
         } catch { isSame = true; }
+<<<<<<< HEAD
         return [{ css: isSame ? written : now.map(r => r.cssText).join('\n') }];
       } catch { return []; }
     };
     const sheets = root => [...root.styleSheets, ...(root.adoptedStyleSheets ?? [])].flatMap(sheet);
+=======
+        return [{ css: isSame ? written : now.map(r => said(r, root)).join('\n') }];
+      } catch { return []; }
+    };
+    const sheets = root => [...root.styleSheets, ...(root.adoptedStyleSheets ?? [])].flatMap(s => sheet(s, root));
+>>>>>>> posts
     const box = (e, more = '') => { const { width, height } = e.getBoundingClientRect(); return `display:inline-block;width:${Math.round(width)}px;height:${Math.round(height)}px;max-width:100%;${more}`; };
     const shadows = [];
     // What lies over the page can't be closed without scripts. The rule for the middle of the window is Chromium's.
     const inTheWay = e => {
       const s = getComputedStyle(e);
+<<<<<<< HEAD
       if (s.position !== 'fixed' || s.display === 'none') return false;
       const r = e.getBoundingClientRect(), x = innerWidth / 2, y = innerHeight / 2;
       return Number(s.zIndex) >= 50 && r.left <= x && r.right >= x && r.top <= y && r.bottom >= y
         || /cookie|consent|gdpr|onetrust|didomi|paywall|backdrop/i.test(`${e.id} ${e.getAttribute('class') ?? ''}`);
+=======
+      if (s.position !== 'fixed' || s.display === 'none' || e.querySelector('main, article')) return false;
+      const r = e.getBoundingClientRect(), x = innerWidth / 2, y = innerHeight / 2;
+      return Number(s.zIndex) >= 50 && r.left <= x && r.right >= x && r.top <= y && r.bottom >= y
+        || /cookie|consent|gdpr|onetrust|didomi|paywall|backdrop(?!-)/i.test(`${e.id} ${e.getAttribute('class') ?? ''}`) && !e.querySelector('nav');
+>>>>>>> posts
     };
     const shadowOf = e => { try { return chrome.dom.openOrClosedShadowRoot(e); } catch { return e.shadowRoot; } };
     const film = filmID();
@@ -367,7 +426,11 @@
       if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
       if (node.nodeType !== Node.ELEMENT_NODE || node === handle || depth > 200) return '';
       const name = node.localName;
+<<<<<<< HEAD
       if (GONE.has(name) || node.hidden === true || !/^[a-z][\w.-]*$/i.test(name)) return '';
+=======
+      if (GONE.has(name) || node.hidden === true && getComputedStyle(node).display === 'none' || !/^[a-z][\w.-]*$/i.test(name)) return '';
+>>>>>>> posts
       if (node.id === 'movie_player' && film) return `<img src="${file(`https://i.ytimg.com/vi/${film}/maxresdefault.jpg`)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
       if (name === 'iframe') {
         const url = web(node.getAttribute('src') ?? '');
@@ -375,6 +438,15 @@
       }
       if (name === 'video' || name === 'canvas') {
         let still = name === 'video' ? file(node.getAttribute('poster')) : null;
+<<<<<<< HEAD
+=======
+        if (name === 'video' && !still && node.videoWidth) try {   // what it shows now, if the site lets that be read
+          const c = document.createElement('canvas'), scale = Math.min(1, 1280 / node.videoWidth);
+          c.width = node.videoWidth * scale; c.height = node.videoHeight * scale;
+          c.getContext('2d').drawImage(node, 0, 0, c.width, c.height);
+          still = c.toDataURL('image/jpeg', 0.8);
+        } catch { /* another site's */ }
+>>>>>>> posts
         if (name === 'canvas') try { const data = node.width * node.height < 4e6 ? node.toDataURL('image/webp', 0.8) : ''; still = data.length < 400_000 ? data : null; } catch { /* another site's */ }
         return `<${still ? 'img' : 'span'} class="${escape(node.getAttribute('class') ?? '')}" style="${box(node, `object-fit:cover;${name === 'video' ? 'background:#222' : ''}`)}"${still ? ` src="${still}" alt=""` : ''}>${still ? '' : '</span>'}`;
       }
@@ -391,7 +463,12 @@
         // A sharper file than the one shown would take more room.
         const { width, height } = node.getBoundingClientRect();
         if (src && width && !node.hasAttribute('width') && !node.hasAttribute('height') && node.hasAttribute('srcset')) own.push(['width', Math.round(width)], ['height', Math.round(height)]); }
+<<<<<<< HEAD
       if (name === 'input') { if (node.type === 'password' || node.type === 'hidden') return ''; own.push(['value', node.value], ['disabled', '']); }
+=======
+      if (name === 'input') { if (node.type === 'password' || node.type === 'hidden') return ''; own.push(['value', node.value], ['disabled', '']); if (node.checked) own.push(['checked', '']); }
+      if (name === 'option' && node.selected) own.push(['selected', '']);
+>>>>>>> posts
       if (name === 'details' && node.open && !node.hasAttribute('open')) own.push(['open', '']);
       const start = `<${name}${own.map(([n, v]) => ` ${n}="${escape(v)}"`).join('')}>`;
       if (EMPTY.has(name)) return start;
@@ -405,7 +482,12 @@
     };
     const html = [...document.body.childNodes].map(n => write(n, 0)).join('');
     if (html.length > 6_000_000) return null;
+<<<<<<< HEAD
     const loaded = performance.getEntriesByType('resource').filter(r => /^(css|link|img|other|early-hints)$/.test(r.initiatorType)).map(r => r.name).filter(n => n.length < 2000);
+=======
+    const all = performance.getEntriesByType('resource');   // browsers stop at 250: then all of them, so that the app sees the list isn't whole
+    const loaded = all.filter(r => all.length >= 240 || /^(css|link|img|other|early-hints)$/.test(r.initiatorType)).map(r => r.name.slice(0, 2000));
+>>>>>>> posts
     // Browsers don't say which fonts another site's style sheet loaded, but do say which are in use.
     const fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => ({ family: f.family, weight: f.weight, style: f.style, range: f.unicodeRange }));
     return { html, root: attributes(document.documentElement), body: attributes(document.body), sheets: sheets(document), shadows, files, sprites, fonts, loaded, width: innerWidth, quirks: document.compatMode === 'BackCompat' };
@@ -451,7 +533,11 @@
       try { page.original = original(); } catch (error) { console.warn('Gist: without its own look.', error); }
       let json = JSON.stringify(page);
       if (json.length > 12_000_000) { delete page.original; json = JSON.stringify(page); }
+<<<<<<< HEAD
       if (!page.content.length || json.length > 12_000_000) tell('Only the link');
+=======
+      if (!page.content.length && !page.original || json.length > 12_000_000) tell('Only the link');
+>>>>>>> posts
       else {
         dataTransfer.setData(TYPE, json);
         if (filmID() && !document.querySelector('ytd-comment-thread-renderer')) tell('Without comments: they weren’t loaded yet');

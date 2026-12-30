@@ -9,6 +9,9 @@ Code is written and tested in the cloud, here. The owner's Mac only does the fin
 1. Read `docs/OVERVIEW.md` (decisions, files). Do only what was asked; unclear or risky: ask first.
 2. Add a check for a new feature to `tests/mouse.swift` (the real app, with a simulated mouse) or `Sources/SelfTest.swift`, so
    nobody has to test it by hand.
+   Changed how pages are read or saved: `tests/sites/`, on Linux, saves 99 very different real sites and compares the copies: words, pictures, fonts,
+   height, looks, and what Reader keeps. GitHub runs it by itself (workflow Sites; its log names each page and why it needs a look). What
+   you fix there also gets a small made-up page in `tests/page.mjs`.
 3. Update **State** below, and **Decisions** for big ones. Commit code and notes together.
 4. `bash send.sh` pushes the branch. GitHub's Mac compiles it, runs `tests/run.sh` and, if all passes, moves `main` to it.
    No pull request needed. `bash send.sh wait` says how it went. It failed: fix, commit, send again.
@@ -20,27 +23,35 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## State
 - 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open (a color opens the Colors panel),
-  dragging one or several items into other apps. What hovers is shown first in the library; what is being saved shows its progress.
+  dragging one or several items into other apps, ⇧-click for a range, ⌘⌫ to delete. What hovers is shown first in the library; what is being saved shows its progress.
 - **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
-  app without the network. Comics: a chapter with all its pages, or miniatures with the page behind each. Over 10 MB it asks first; so
+  app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
+- **Two looks** for a page saved with extension 2.3 or later: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
+  its toolbar; the last choice stays. On 2026-12-30, of the 84 sites of `tests/sites` that let the server in, 72 were as they should be. The others:
+  videos of another site show as a grey box, fonts that a script fetched are replaced, Stack Overflow kept sending the browser on. 15 sites turn servers away. Pages saved before have only Reader.
+  Reader is drawn with AppKit, no web view (Original uses one). Both looks pass on GitHub's Mac (macOS 27).
+- **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
-  puts its video together itself, such as YouTube's, is a link; miniatures only from the page that is open, not from its next pages;
-  pictures a page hasn't loaded are counted and named.
+  puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts). Dragging a link
   or the handle in Helium becomes slow over other apps; cause unknown.
-- Next: what the owner finds with real comics and iCloud; then the name.
+- Next, asked for by the owner: in this order: a look by the owner at Reader; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-30: Reader follows Apple's design language (the owner): only macOS's own text styles, colours, spacing and controls. Whatever a site
+  did, it becomes one of a few standard parts: title, two kinds of headings, text, small print, list, quote, code, table, box, person.
 - 2026-12-31: a page is saved as a description of its parts, from which the app itself writes `Page.html`. So nothing of the site can run,
-  every browser can show it, and its files stay ordinary files. Its look isn't kept.
+  every browser can show it, and its files stay ordinary files.
+- 2026-12-31: its own look is a second file, `Original.html`, made like Chromium's own page saver does (`frame_serializer.cc`), but downloaded by
+  the app, as a drag can't wait. What was in the page is kept as it was drawn; scripts are taken out, and its first lines forbid them and the network.
 - 2026-12-31: what belongs to a page: what most of it consists of. Links stay links, except miniatures whose addresses count 1, 2, 3…
   or that lead straight to pictures: those are the thing itself. Chapters and other works count as things of their own.
 - 2026-12-31: a page may name any address, so only public ones are asked, without cookies.

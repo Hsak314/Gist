@@ -33,6 +33,10 @@ struct Original: Codable {
     func dressed(title: String, at page: String, file: @escaping Fetch, text: @escaping Fetch) async -> String {
         let home = URL(string: page), known = Set(loaded), listsAll = loaded.count < 240   // browsers stop noting at 250
         let places = Places(file)
+<<<<<<< HEAD
+=======
+        let inUse = fonts.map { Face($0) }
+>>>>>>> posts
         var names: [String] = []
         await places.get(files.prefix(400).compactMap(URL.init))
         for address in files.prefix(400) { names.append(await places.place(address) ?? Self.nothing) }
@@ -50,8 +54,16 @@ struct Original: Codable {
             }
             func address(_ found: [String]) -> String { [found[1], found[2], found[3]].first { !$0.isEmpty }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
             // The fonts in use, and of the pictures those the browser loaded, where it says so.
+<<<<<<< HEAD
             let faces = Self.matches(Self.face, written).filter { found in fonts.contains { Self.is($0, found[1]) } }.compactMap { Self.matches(Self.urls, $0[1]).map(address) }
             let useful = Set(faces.compactMap { list in list.first { $0.contains("woff2") } ?? list.first { !$0.hasPrefix("data:") } })
+=======
+            let faces = Self.matches(Self.face, written).filter { found in inUse.contains(where: Face(found[1]).is) }.compactMap { Self.matches(Self.urls, $0[1]).map(address) }
+            let useful = Set(faces.compactMap { list in
+                let formats = ["woff2", "woff", "otf", "ttf"].lazy.compactMap { kind in list.first { !$0.hasPrefix("data:") && $0.lowercased().contains(".\(kind)") } }
+                return formats.first ?? list.first { !$0.hasPrefix("data:") && !$0.lowercased().contains(".eot") }
+            })
+>>>>>>> posts
             let isOwn = base?.host() == home?.host()
             let wanted = Self.matches(Self.urls, Self.replace(Self.face, written) { _ in "" }).map(address).filter { !$0.hasPrefix("data:") && !$0.hasPrefix("#") && !$0.hasPrefix("gist:") }
                 .compactMap { URL(string: $0, relativeTo: base)?.absoluteURL }.filter { known.contains($0.absoluteString) || !listsAll || !isOwn }
@@ -107,6 +119,7 @@ struct Original: Codable {
         """
     }
 
+<<<<<<< HEAD
     /// Whether a style sheet's @font-face is this font.
     private static func `is`(_ font: Font, _ face: String) -> Bool {
         func fact(_ name: String) -> String? { matches(facts, face).last { $0[1].lowercased() == name }.map { $0[2].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } }
@@ -116,6 +129,29 @@ struct Original: Codable {
         guard let family = fact("font-family"), bare(family) == bare(font.family), weight(fact("font-weight") ?? "400") == weight(font.weight),
               (fact("font-style") ?? "normal") == font.style else { return false }
         return fact("unicode-range").map { first($0) == first(font.range) } ?? true
+=======
+    /// What tells fonts apart, of one in use or of a style sheet's @font-face. Read once each: some pages describe hundreds, with the fonts written in them.
+    private struct Face {
+        var family: String?, weight: String, style: String, range: String?
+        init(_ font: Font) { family = Self.bare(font.family); weight = Self.weight(font.weight); style = font.style; range = font.range }
+        init(_ face: String) {
+            var facts: [String: String] = [:]
+            for found in Original.matches(Original.facts, Original.replace(Original.urls, face) { _ in "" }) {
+                facts[found[1].lowercased()] = found[2].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+            family = facts["font-family"].map(Self.bare); weight = Self.weight(facts["font-weight"] ?? "400"); style = facts["font-style"] ?? "normal"; range = facts["unicode-range"]
+        }
+        func `is`(_ other: Face) -> Bool {
+            family != nil && family == other.family && weight == other.weight && style == other.style && (range == nil || other.range == nil || Self.first(range!) == Self.first(other.range!))
+        }
+        /// Names can be written with signs left out: `Source Sans\\ 3`, `\\36 `.
+        private static func bare(_ text: String) -> String {
+            let plain = text.replacing(#/\\([0-9a-fA-F]{1,6})\s?/#) { UInt32($0.1, radix: 16).flatMap(Unicode.Scalar.init).map(String.init) ?? "" }
+            return plain.filter { !"\"' \\".contains($0) }.lowercased()
+        }
+        private static func weight(_ text: String) -> String { text == "normal" ? "400" : text == "bold" ? "700" : text }
+        private static func first(_ range: String) -> Int? { range.lowercased().split(separator: "+").dropFirst().first.flatMap { Int($0.replacing("?", with: "0").prefix(while: \.isHexDigit), radix: 16) } }
+>>>>>>> posts
     }
     /// One icon out of a file with many, as a drawing of its own.
     static func icon(_ id: String, in file: String) -> String {

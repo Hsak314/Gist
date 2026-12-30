@@ -27,6 +27,10 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `PostSaver.swift` | Puts a post and its files together. |
 | `Page.swift` | A web page, reading it from a browser's drag, and writing it as `Page.html`. |
 | `PageSaver.swift` | Puts a page and its files together; finds the picture behind a comic's miniature. |
+| `Original.swift` | The page in its own look: puts its parts, styles, fonts, pictures and icons together as `Original.html`. |
+| `PageBlocks.swift` | A page as a list of paragraphs, tables, pictures…, for Reader. |
+| `PageView.swift` | Reader: draws those with macOS's own parts and text styles. |
+| `FileDrag.swift` | Dragging one picture or video out of an open page or post. |
 | `PageWindow.swift` | Shows a saved page. |
 | `Downloads.swift` | Downloads files, for posts and pages; asks Redgifs for theirs. |
 | `Allowance.swift` | Counts what a save downloads and asks above 10 MB. |
@@ -54,6 +58,7 @@ Aliases and symbolic links save the real thing.
 The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
+`tests/sites/` compiles the app's own page code on Linux (`linux/` stands in for AppKit and the downloads) and saves real sites with it: `build.sh`, `run.mjs`, `sites.txt`.
 `tests/mouse.swift` double-clicks and drags out of the real app, on GitHub's Mac only. The picture that follows the pointer is only visible by eye.
 
 ## 4. Calls panel (2026-12-26)
