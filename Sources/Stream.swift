@@ -17,12 +17,12 @@ struct Stream {
         let lines = index.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         var sounds: [String: URL] = [:]
         for line in lines where line.hasPrefix("#EXT-X-MEDIA:") {
-            let facts = facts(of: line)
+            let facts = Self.read(line)
             if facts["TYPE"] == "AUDIO", let group = facts["GROUP-ID"], let url = facts["URI"].flatMap({ URL(string: $0, relativeTo: address)?.absoluteURL }) { sounds[group] = sounds[group] ?? url }
         }
         var versions: [Version] = []
         for (line, next) in zip(lines, lines.dropFirst()) where line.hasPrefix("#EXT-X-STREAM-INF:") && !next.hasPrefix("#") {
-            let facts = facts(of: line)
+            let facts = Self.read(line)
             if let url = URL(string: next, relativeTo: address)?.absoluteURL {
                 versions.append(Version(url: url, size: facts["BANDWIDTH"].flatMap { Int($0) } ?? 0, sound: facts["AUDIO"].flatMap { sounds[$0] }))
             }
@@ -36,8 +36,8 @@ struct Stream {
         for line in index.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) {
             if line.hasPrefix("#EXT-X-MAP:") {
                 guard first == nil else { throw Unreadable("The video is a kind of stream Gist can't join") }
-                first = facts(of: line)["URI"].flatMap { URL(string: $0, relativeTo: address)?.absoluteURL }
-            } else if line.hasPrefix("#EXT-X-BYTERANGE") || (line.hasPrefix("#EXT-X-KEY:") && facts(of: line)["METHOD"] != "NONE") {
+                first = read(line)["URI"].flatMap { URL(string: $0, relativeTo: address)?.absoluteURL }
+            } else if line.hasPrefix("#EXT-X-BYTERANGE") || (line.hasPrefix("#EXT-X-KEY:") && read(line)["METHOD"] != "NONE") {
                 throw Unreadable("The video is a kind of stream Gist can't join")
             } else if !line.hasPrefix("#"), !line.isEmpty, let url = URL(string: line, relativeTo: address)?.absoluteURL { pieces.append(url) }
         }
@@ -47,7 +47,7 @@ struct Stream {
         return [first] + pieces
     }
 
-    private static func facts(of line: String) -> [String: String] {
+    private static func read(_ line: String) -> [String: String] {
         var facts: [String: String] = [:]
         for match in line.matches(of: #/([A-Z0-9-]+)=(?:"([^"]*)"|([^",]*))/#) { facts[String(match.1)] = String(match.2 ?? match.3 ?? "") }
         return facts

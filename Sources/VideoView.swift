@@ -151,8 +151,8 @@ final class VideoView: NSView {
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                isSeeking = false
-                if wanted != nil { seek() } else { show(player.currentTime().seconds) }
+                self.isSeeking = false
+                if self.wanted != nil { self.seek() } else { self.show(self.player.currentTime().seconds) }
             }
         }
     }
