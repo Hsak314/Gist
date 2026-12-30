@@ -270,9 +270,11 @@ final class Test {
             shot("post", view)
             let middle = CGPoint(x: view.midX, y: view.midY)
             send(.mouseMoved, middle)
-            for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -60, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
-            pause(1.5)
-            shot("post-scrolled", view)
+            for part in 1...4 {
+                for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
+                pause(1)
+                shot("post-scrolled-\(part)", view)
+            }
         }
         press(13, .maskCommand)   // ⌘W
         check(pid().map { windows(of: $0).contains { $0.width == 600 && $0.height > 500 } } == false, "its view closes")
