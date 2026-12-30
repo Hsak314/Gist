@@ -383,7 +383,7 @@
       if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
       if (node.nodeType !== Node.ELEMENT_NODE || node === handle || depth > 200) return '';
       const name = node.localName;
-      if (GONE.has(name) || node.hidden === true || !/^[a-z][\w.-]*$/i.test(name)) return '';
+      if (GONE.has(name) || node.hidden === true && getComputedStyle(node).display === 'none' || !/^[a-z][\w.-]*$/i.test(name)) return '';
       if (node.id === 'movie_player' && film) return `<img src="${file(`https://i.ytimg.com/vi/${film}/maxresdefault.jpg`)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
       if (name === 'iframe') {
         const url = web(node.getAttribute('src') ?? '');

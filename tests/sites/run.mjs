@@ -29,11 +29,15 @@ const look = () => {
   const deep = (root, found = []) => { for (const e of root.querySelectorAll('*')) { found.push(e); if (e.shadowRoot) deep(e.shadowRoot, found); } return found; };
   const all = deep(document), main = document.querySelector('article, main, [role="main"]') ?? document.body;
   const titles = new Set([...document.querySelectorAll('h1, h2, h3, h4, dt')].map(h => h.innerText.replace(/[¶#]/g, '').trim()));   // a table of contents repeats those
-  return { text: document.body.innerText + all.filter(e => e.shadowRoot).map(e => [...e.shadowRoot.children].map(c => c.innerText ?? '').join(' ')).join(' '),
+  const way = e => { const list = []; for (let up = e; up && list.length < 6; up = up.parentElement ?? up.getRootNode().host) list.push(`${up.localName}${up.id ? `#${up.id}` : ''}${up.getAttribute('class') ? `.${up.getAttribute('class').slice(0, 30)}` : ''}${up.getAttribute('aria-hidden') ? '[aria-hidden]' : ''}`); return list.join(' < '); };
+  return { fonts: [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => `${f.family.replace(/["' ]/g, '')} ${f.weight} ${f.style}`))],
+    text: document.body.innerText + all.filter(e => e.shadowRoot).map(e => [...e.shadowRoot.children].map(c => c.innerText ?? '').join(' ')).join(' '),
     images: all.filter(e => e.localName === 'img' && seen(e) && e.complete && e.naturalWidth > 1 && e.getBoundingClientRect().width >= 24).length, height: document.documentElement.scrollHeight,
-    paragraphs: [...main.querySelectorAll('p')].filter(p => seen(p) && p.innerText.trim().length > 80 && !p.closest('nav, footer, aside, [role="dialog"]')).slice(0, 60).map(p => p.innerText),
+    paragraphs: [...main.querySelectorAll('p')].filter(p => seen(p) && p.innerText.trim().length > 80 && !p.closest('nav, footer, aside, [role="dialog"]')).slice(0, 60).map(p => p.innerText), places: [...main.querySelectorAll('p')].filter(p => seen(p) && p.innerText.trim().length > 80 && !p.closest('nav, footer, aside, [role="dialog"]')).slice(0, 60).map(way),
     menu: [...document.querySelectorAll('nav a, footer a')].filter(seen).map(a => a.innerText.trim()).filter(t => t.length > 3 && !titles.has(t)).slice(0, 60) };
 };
+/** The words of some html, that of parts with their own included. */
+const plain = html => judge.evaluate(html => new DOMParser().parseFromString(html.replace(/<(\/?)template/g, '<$1div'), 'text/html').documentElement.textContent, html);
 /** How alike two pictures are, 0 to 1: brightness and shapes in small, so that a line moved by a pixel doesn't count. */
 const alike = (a, b) => judge.evaluate(async ([a, b]) => {
   const read = async data => { const i = new Image(); i.src = `data:image/png;base64,${data}`; await i.decode(); const c = document.createElement('canvas'); [c.width, c.height] = [160, 112];
@@ -66,12 +70,12 @@ const visit = async ({ kind, url }, index) => {
     const got = await limit(page.evaluate(script => { const f = new Function(script); f(); const handle = document.documentElement.lastElementChild, data = new DataTransfer(), t = performance.now();
       handle.dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true, cancelable: true })); return { json: data.getData('application/x-gist-page'), ms: Math.round(performance.now() - t), says: handle.textContent }; }, script), 40, 'the drag');
     r.ms = got.ms; r.says = got.says === 'Drag to Gist' ? undefined : got.says; r.problems = problems.length ? problems : undefined;
-    r.lost = got.json ? await page.evaluate(json => { const html = JSON.parse(json).original?.html ?? '', kept = new DOMParser().parseFromString(html, 'text/html').documentElement.textContent + html, lost = [];
+    r.lost = got.json ? await page.evaluate(kept => { const way = e => { const list = []; for (let up = e; up && list.length < 6; up = up.parentElement ?? up.getRootNode().host) list.push(`${up.localName}${up.id ? `#${up.id}` : ''}${up.getAttribute('class') ? `.${up.getAttribute('class').slice(0, 30)}` : ''}${up.getAttribute('aria-hidden') ? '[aria-hidden]' : ''}`); return list.join(' < '); }; const lost = [];
       const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       while (walk.nextNode() && lost.length < 4) { const t = walk.currentNode, e = t.parentElement, text = t.data.trim();
         if (text.length > 4 && !kept.includes(text) && e.checkVisibility({ visibilityProperty: true }) && !(globalThis.leftOut ?? []).some(l => l.contains(e)) && !e.closest('dialog, noscript, script, style')) {
-          const way = []; for (let up = e; up && way.length < 5; up = up.parentElement ?? up.getRootNode().host) way.push(`${up.localName}${up.id ? `#${up.id}` : ''}${up.getAttribute('class') ? `.${up.getAttribute('class').slice(0, 30)}` : ''}`); lost.push(`"${text.slice(0, 30)}" in ${way.join(' < ')}`); } }
-      return lost; }, got.json) : [];
+          lost.push(`"${text.slice(0, 30)}" in ${way(e)}`); } }
+      return lost; }, await plain(JSON.parse(got.json).original?.html ?? '')) : [];
     // Ads and what lay over the page aren't in the copy.
     await page.evaluate(() => { for (const e of [...(globalThis.leftOut ?? []), ...document.querySelectorAll('dialog'), document.documentElement.lastElementChild, ...[...document.querySelectorAll('iframe')].filter(f => !/youtube|vimeo/.test(f.src))]) e.style?.setProperty('display', 'none', 'important');
       for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important'); });
@@ -95,9 +99,13 @@ const visit = async ({ kind, url }, index) => {
       r.top = await alike(top, copyTop); r.below = await alike(below, copyBelow); r.outside = outside.length;
       flag(outside.length, `asks for ${outside[0]?.slice(0, 80)}`); flag(r.words < 0.93, 'words missing'); flag(r.images < 0.85, `pictures ${saved.images} of ${real.images}`);
       flag(r.height < 0.8 || r.height > 1.25, 'another height'); flag(r.top < 0.8, 'top looks different'); flag(r.below < 0.7, 'below looks different');
+      const has = new Set(saved.fonts.map(f => f.split(' ')[0])), gone = [...new Set(real.fonts.map(f => f.split(' ')[0]))].filter(f => !has.has(f));
+      flag(gone.length, `fonts missing: ${gone.slice(0, 5).join(', ')}`);
+      const have = new Set(words(saved.text)); r.without = r.words < 0.95 ? [...new Set(words(real.text))].filter(w => !have.has(w)).slice(0, 14) : undefined;
       writeFileSync(`${place}-real.png`, top); writeFileSync(`${place}-copy.png`, copyTop); writeFileSync(`${place}-real2.png`, below); writeFileSync(`${place}-copy2.png`, copyBelow);
     }
-    const lines = new Set(reader.text.toLowerCase().split('\n').map(l => l.trim())), shown = reader.text.replace(/\s+/g, ' ').toLowerCase(), kept = real.paragraphs.filter(p => share(words(p), words(shown)) > 0.95 && shown.includes(p.replace(/\s+/g, ' ').trim().slice(0, 30).toLowerCase())).length;
+    const lines = new Set(reader.text.toLowerCase().split('\n').map(l => l.trim())), shown = reader.text.replace(/\s+/g, ' ').toLowerCase(), isKept = p => share(words(p), words(shown)) > 0.95 && shown.includes(p.replace(/\s+/g, ' ').trim().slice(0, 30).toLowerCase()), kept = real.paragraphs.filter(isKept).length;
+    const gap = real.paragraphs.findIndex(p => !isKept(p)); r.gap = gap >= 0 ? `"${real.paragraphs[gap].slice(0, 40)}" in ${real.places[gap]}` : undefined;
     r.reader = real.paragraphs.length ? kept / real.paragraphs.length : null; r.readerWords = words(shown).length; r.kinds = reader.kinds; r.photos = `${reader.photos - reader.missing}/${reader.photos}`; r.pages = reader.pages || undefined;
     r.menu = real.menu.length > 5 ? real.menu.filter(m => lines.has(m.toLowerCase())).length / real.menu.length : null;
     flag(r.reader !== null && r.reader < 0.9 && real.paragraphs.length - kept > 2, `Reader lacks ${real.paragraphs.length - kept} of ${real.paragraphs.length} paragraphs`);
@@ -109,7 +117,7 @@ const visit = async ({ kind, url }, index) => {
 const results = [], queue = list.map((site, index) => [site, index * shards + shard]);
 const say = r => { const n = v => (v === undefined || v === null ? '  –' : v.toFixed(2)); 
   console.log(r.away ? `away  ${r.kind.padEnd(10)} ${r.url.slice(0, 90)}  (${r.away})`
-    : `${r.bad.length ? 'LOOK  ' : 'ok    '}${r.kind.padEnd(10)} words ${n(r.words)} pics ${n(r.images)} height ${n(r.height)} top ${n(r.top)} below ${n(r.below)} | reader ${n(r.reader)} menu ${n(r.menu)} ${String(r.readerWords ?? '–').padStart(6)} w ${r.photos ?? ''} | ${r.ms ?? '–'} ms ${r.mb ?? '–'} MB  ${r.url.slice(0, 90)}${r.bad.length ? `\n         ${r.bad.join('; ')}` : ''}${r.says ? `\n         says: ${r.says}` : ''}${r.lost?.length && r.words < 0.98 ? `\n         lost: ${r.lost.join(' ; ')}` : ''}${r.missed && r.bad.length ? `\n         missed: ${r.missed.slice(0, 6).join(' ')}` : ''}${r.slow ? `\n         slow: ${r.slow.slice(0, 4).join(' ')}` : ''}${r.problems ? `\n         ${r.problems.join('; ')}` : ''}`); };
+    : `${r.bad.length ? 'LOOK  ' : 'ok    '}${r.kind.padEnd(10)} words ${n(r.words)} pics ${n(r.images)} height ${n(r.height)} top ${n(r.top)} below ${n(r.below)} | reader ${n(r.reader)} menu ${n(r.menu)} ${String(r.readerWords ?? '–').padStart(6)} w ${r.photos ?? ''} | ${r.ms ?? '–'} ms ${r.mb ?? '–'} MB  ${r.url.slice(0, 90)}${r.bad.length ? `\n         ${r.bad.join('; ')}` : ''}${r.says ? `\n         says: ${r.says}` : ''}${r.lost?.length && r.words < 0.98 ? `\n         lost: ${r.lost.join(' ; ')}` : ''}${r.without ? `\n         without: ${r.without.join(' ')}` : ''}${r.gap && r.bad.length ? `\n         not in Reader: ${r.gap.replace(/\s+/g, ' ')}` : ''}${r.missed && r.bad.length ? `\n         missed: ${r.missed.slice(0, 6).join(' ')}` : ''}${r.slow ? `\n         slow: ${r.slow.slice(0, 4).join(' ')}` : ''}${r.problems ? `\n         ${r.problems.join('; ')}` : ''}`); };
 await Promise.all([1, 2, 3].map(async () => { while (queue.length) { const [site, index] = queue.shift(); const r = await limit(visit(site, index), 260, 'all of it').catch(e => ({ ...site, id: String(index), bad: [e.message] })); results.push(r); say(r); } }));
 writeFileSync(`${folder}/results-${shard}.json`, JSON.stringify(results));
 const seen = results.filter(r => !r.away);

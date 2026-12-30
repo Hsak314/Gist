@@ -10,6 +10,7 @@ final class Downloads {
     /// For the report: what didn't come, and what took over 5 s.
     static let notes = Notes()
     final class Notes: @unchecked Sendable { private let lock = NSLock(); private(set) var missed: [String] = [], slow: [String] = []
+        func odd(_ url: URL, _ data: Data) { lock.lock(); missed.append("unknown(\(String(decoding: data.prefix(12), as: UTF8.self).filter { $0.isLetter })):\(url.absoluteString.prefix(110))"); lock.unlock() }
         func add(_ url: URL, _ seconds: Double, _ code: Int32) { lock.lock(); defer { lock.unlock() }
             if code != 0 { missed.append("\(code):\(url.absoluteString.prefix(110))") }; if seconds > 5 { slow.append("\(Int(seconds))s:\(url.absoluteString.prefix(80))") } } }
     private func fetch(_ url: URL, _ terms: Terms) async -> Data? {
@@ -44,7 +45,7 @@ final class Downloads {
         return String(decoding: data, as: UTF8.self)
     }
     func part(_ url: URL, as name: String, in folder: URL, _ terms: Terms) async -> String? {
-        guard let data = await fetch(url, terms), let kind = Self.kind(data) else { return nil }
+        guard let data = await fetch(url, terms), let kind = Self.kind(data) else { if let data = await fetch(url, terms) { Self.notes.odd(url, data) }; return nil }
         return (try? data.write(to: folder.appendingPathComponent("\(name).\(kind)"))) == nil ? nil : "\(name).\(kind)"
     }
     func patiently(_ address: String, _ kind: Post.Media.Kind, as name: String, in folder: URL, _ progress: Progress, _ terms: Terms) async -> Post.Media {
@@ -53,4 +54,14 @@ final class Downloads {
         return Post.Media(kind: kind, url: address, file: file)
     }
     static func isPublic(_ url: URL) -> Bool { url.host?.contains(".") == true }
+}
+
+/// Linux's own isn't made for several threads at once, as Apple's is, and crashes now and then.
+final class Progress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var whole: Int64, done: Int64 = 0
+    init(totalUnitCount: Int64) { whole = totalUnitCount }
+    var totalUnitCount: Int64 { get { lock.lock(); defer { lock.unlock() }; return whole } set { lock.lock(); whole = newValue; lock.unlock() } }
+    var completedUnitCount: Int64 { get { lock.lock(); defer { lock.unlock() }; return done } set { lock.lock(); done = newValue; lock.unlock() } }
+    func addChild(_ child: Progress, withPendingUnitCount: Int64) {}
 }
