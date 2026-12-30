@@ -36,6 +36,7 @@ codesign -s - --force "$app"
 good=1
 print '== Extension'
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" || good=
+for n in 1 2 3 4; do NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" | grep -E "Discover|FAIL" || true; done
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/page.mjs" || good=
 
 print '== Self-test'
