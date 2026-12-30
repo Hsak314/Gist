@@ -79,8 +79,9 @@ enum LibraryFolder {
     static func read(_ folder: URL, known: [String: Found] = [:]) throws -> [Found] {
         let fm = FileManager.default
         var seen: Set<UUID> = []
-        return try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles).compactMap { one -> Found? in
-            let record = one.appending(path: "item.json")
+        // By name: macOS would answer with another spelling of the path where a folder has two, as /var has.
+        return try fm.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }.compactMap { name -> Found? in
+            let one = folder.appending(path: name, directoryHint: .isDirectory), record = one.appending(path: "item.json")
             guard let facts = try? record.resourceValues(forKeys: [.contentModificationDateKey]) else { return nil }
             if let old = known[one.lastPathComponent], old.changed == facts.contentModificationDate { return old }
             guard isHere(record) else { try? fm.startDownloadingUbiquitousItem(at: record); return nil }
