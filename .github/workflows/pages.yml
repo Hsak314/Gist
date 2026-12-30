@@ -4,7 +4,9 @@ permissions: { contents: read }
 jobs:
   pages:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
-      - run: node syn.mjs
+      - run: |
+          npm i --silent --no-save playwright@1.56
+          node yt.mjs

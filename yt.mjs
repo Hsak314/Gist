@@ -6,9 +6,9 @@ await Promise.all(['watch?v=jNQXAC9IVRw','watch?v=aqz-KE-bpKQ','watch?v=dQw4w9Wg
   try {
   await p.goto('https://www.youtube.com/' + (u === 'spa' ? 'watch?v=aqz-KE-bpKQ' : u), { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(6000);
   if (u === 'spa') { await p.locator('#related a[href*="/watch?v="], ytd-watch-next-secondary-results-renderer a[href*="/watch?v="]').first().click(); await p.waitForTimeout(6000); }
-  for (let i = 0; i < 4; i++) { await p.mouse.move(400, 500); await p.mouse.wheel(0, 700); await p.waitForTimeout(1000); }
   await p.evaluate(script); await p.evaluate(() => { window.got = {}; const s = DataTransfer.prototype.setData; DataTransfer.prototype.setData = function (t, v) { window.got[t] = v; return s.call(this, t, v); }; });
-  const box = await p.locator('html > div').last().boundingBox(); await p.mouse.move(box.x + 5, box.y + 20); await p.waitForTimeout(1200); await p.mouse.down(); await p.mouse.move(600, 300, { steps: 5 }); await p.mouse.up();
+  const box = await p.locator('html > div').last().boundingBox(); await p.mouse.move(box.x + 5, box.y + 20); await p.waitForTimeout(700); const at7 = await p.locator('ytd-comment-thread-renderer').count(); await p.waitForTimeout(1500); console.log('https: comments after 0.7 s', at7, 'after 2.2', await p.locator('ytd-comment-thread-renderer').count()); await p.mouse.down(); await p.mouse.move(600, 300, { steps: 5 }); await p.mouse.up();
+  if (u.endsWith('XcQ')) await p.screenshot({ path: 'a.png' });
   if (u.endsWith('IVRw')) console.log('SHOT ' + (await (await c.request.get('https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')).body()).toString('base64'));
   console.log('https: ' + u + ' ' + p.url() + '\nJSON ' + Buffer.from(await p.evaluate(() => window.got['application/x-gist-page'] ?? 'none')).toString('base64'));
   } catch (e) { console.log('https: ' + u + ' ' + e.message.split('\n')[0]); }
