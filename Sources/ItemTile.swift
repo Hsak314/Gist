@@ -97,6 +97,11 @@ final class ItemTile: NSCollectionViewItem {
             return
         }
         if isNew { tile.card.content = .empty }   // else what it showed while it was being saved stays until the picture is ready
+        guard LibraryFolder.isHere(file) else {   // only in iCloud so far: opening it downloads it, looking at the library doesn't
+            var box = CGRect(x: 0, y: 0, width: 128, height: 128)
+            if let icon = NSWorkspace.shared.icon(for: type ?? .data).cgImage(forProposedRect: &box, context: nil, hints: nil) { tile.card.content = .picture(Picture(image: icon, style: .icon)) }
+            return
+        }
         // Folders and apps are recognised by their icon; everything else may have a preview.
         let isFolder = type?.conforms(to: .folder) == true || type?.conforms(to: .application) == true
         if isFolder { return showIcon(item, file) }

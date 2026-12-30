@@ -51,6 +51,19 @@ struct Post: Codable, Hashable {
     var quote: Entry?
     var replies: [Entry]
 
+    /// To read without this app.
+    var plainText: String {
+        func part(_ entry: Entry) -> String {
+            let who = [entry.author.name, entry.author.handle].filter { !$0.isEmpty }.joined(separator: " ")
+            let when = entry.created.map { Date(timeIntervalSince1970: $0 / 1000).formatted(.iso8601.year().month().day()) }
+            let counts = [("likes", entry.likes), ("reposts", entry.reposts), ("replies", entry.replyCount), ("views", entry.views)].compactMap { name, n in n.map { "\($0) \(name)" } }.joined(separator: ", ")
+            return [([who] + (when.map { [$0] } ?? [])).joined(separator: ", "), entry.shownText, entry.media.compactMap(\.file).joined(separator: ", "), counts].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        var parts = [[place, title, url].compactMap { $0 }.joined(separator: "\n"), part(main)]
+        if let quote { parts.append("Quoted: " + part(quote)) }
+        return (parts + replies.map(part)).joined(separator: "\n\n") + "\n"
+    }
+
     static let mostReplies = 20
     static let fileName = "post.json"
     /// The page of `r/…` or `u/…`.

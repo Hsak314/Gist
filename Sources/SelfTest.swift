@@ -293,6 +293,40 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(reopened.items == library.items && !library.items.isEmpty, "reopen: all \(library.items.count) items still there, same order")
         check(reopened.items.allSatisfy { $0.file == nil || fm.fileExists(atPath: reopened.fileURL(of: $0)!.path) }, "reopen: every file present")
 
+        // The library's folder: readable names, changes from outside, moving
+        func settle(_ done: () -> Bool) async { for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(50)) } }
+        let names = try fm.contentsOfDirectory(atPath: library.itemsFolder.path)
+        check(names.contains { $0.contains("Sunset.png") } && names.contains { $0.contains("An article worth keeping") } && names.allSatisfy { $0.hasPrefix("20") }, "library: folders are named after their date and title")
+        check(page.first.map { fm.fileExists(atPath: library.content(of: $0).appending(path: "Link.webloc").path) } == true
+              && streamed.flatMap { try? String(contentsOf: library.content(of: $0).appending(path: "Post.txt"), encoding: .utf8) }?.contains("Hi @bob") == true, "library: links and posts can be read without the app")
+        let outside = library.items[1], outsideFolder = library.content(of: outside).deletingLastPathComponent(), aside = samples.appending(path: "Aside")
+        try fm.moveItem(at: outsideFolder, to: aside)
+        await settle { !library.items.contains(outside) }
+        check(!library.items.contains(outside), "library: an item removed in Finder or on another Mac disappears")
+        try fm.moveItem(at: aside, to: outsideFolder.deletingLastPathComponent().appending(path: "Renamed in Finder"))
+        await settle { library.items.contains(outside) }
+        check(library.items.contains(outside) && library.items[1] == outside && library.content(of: outside).path.contains("Renamed in Finder"), "library: one that arrives appears in its place, whatever its folder is called")
+        try fm.copyItem(at: library.itemsFolder.appending(path: "Renamed in Finder"), to: library.itemsFolder.appending(path: "Renamed in Finder 2"))
+        let doubled = try Library(root: folder.appending(path: "Doubled"), folder: library.itemsFolder)
+        check(doubled.items == library.items, "library: a folder copied in Finder isn't shown twice")
+        try fm.removeItem(at: library.itemsFolder.appending(path: "Renamed in Finder 2"))
+
+        let drive = folder.appending(path: "Drive", directoryHint: .isDirectory)
+        try fm.createDirectory(at: drive.appending(path: "Other things"), withIntermediateDirectories: true)
+        let place = try LibraryFolder.place(in: drive)
+        check(place.deletingLastPathComponent().path == drive.path, "library: gets a folder of its own where other things are")
+        let wasThere = library.items, oldFolder = library.itemsFolder
+        let moved: Result<URL, Error> = await withCheckedContinuation { back in library.move(to: place) { back.resume(returning: $0) } }
+        check((try? moved.get()) == oldFolder && library.items == wasThere && library.itemsFolder == place, "library moved: everything is in the new folder")
+        check(library.items.allSatisfy { $0.file == nil || library.fileURL(of: $0)!.path.hasPrefix(place.path) && fm.fileExists(atPath: library.fileURL(of: $0)!.path) }, "library moved: every file came along")
+        check(try LibraryFolder.read(oldFolder).count == wasThere.count, "library moved: the old folder is untouched")
+        let after = await drop("text after the move") { $0.setString("Saved in the new place", forType: .string) }
+        check(after.first.map { library.fileURL(of: $0)!.path.hasPrefix(place.path) } == true, "library moved: new things are saved there")
+        check(try LibraryFolder.place(in: drive) == place && (try? LibraryFolder.place(in: drive, app: "someone.else")) == nil, "library: found again there, and refused to another version of the app")
+        let again = try Library(root: folder.appending(path: "Second Mac"), folder: place)
+        check(again.items == library.items, "library: a second Mac sees the same items")
+        check((try? Library(root: folder.appending(path: "Third"), folder: folder.appending(path: "Not there"))) == nil, "library: a missing folder is reported, not replaced")
+
         // Looks
         try await Task.sleep(for: .seconds(2))   // previews
         try draw("light", dark: false)
@@ -300,7 +334,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 
         let gone = library.items[0]
         library.delete([gone.id])
-        let afterDelete = try Library(root: root)
+        let afterDelete = try Library(root: folder.appending(path: "After"), folder: library.itemsFolder)
         check(!library.items.contains(gone) && afterDelete.items == library.items, "delete: gone, the rest intact")
     }
 

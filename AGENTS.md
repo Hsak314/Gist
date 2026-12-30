@@ -30,12 +30,16 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   (`Arrival.swift`). A file that another app promises shows only its kind's icon while it hovers.
 - The real pages need someone who is signed in. When a site changes them, posts arrive as plain links again, and the handle says "Only
   the link"; then fix `extension/post.js`.
+- The library can be moved, for example to iCloud Drive (Library Folder…, ⌘,). Tested with ordinary folders; never with real iCloud.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts).
-- Next: what comes next, and the name.
+- Next, asked for on 2026-12-30: save any website (handle on every page, opens offline in the app, a question above 10 MB); comics: all
+  pages of a chapter, or the miniatures with the full page behind each; then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-31: the library is ordinary files in readable folders, written once per item, so it can sync through iCloud Drive without costing
+  battery and be used without the app. Dev and root versions refuse each other's folder.
 - 2026-12-31: macOS's own video player, which the owner wants, with two changes: it goes to the exact moment, because many videos have
   only one full picture and its scrubber snapped back to that; and no AirPlay, whose button first searches the network.
 - 2026-12-31: what hovers is shown in the library itself, first, where it would land, not in the middle of the window.

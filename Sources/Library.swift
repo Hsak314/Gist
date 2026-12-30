@@ -20,7 +20,6 @@ final class Library {
     var onChange: () -> Void = {}
     var onFailures: ([(name: String, error: Error)]) -> Void = { _ in }
 
-    private let itemsFolder: URL
     private let staging: URL
     private let deleting: URL   // never cleaned up on its own: a failed delete may leave an item here
     private let discard: (URL) throws -> Void
@@ -35,9 +34,10 @@ final class Library {
         URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "local.gist.mac", directoryHint: .isDirectory)
     }
 
-    init(root: URL = Library.defaultRoot, posts: PostSaver = PostSaver(),
+    /// `folder`: where the items are, if not in `root`, which also holds what is still being put together.
+    init(root: URL = Library.defaultRoot, folder: URL? = nil, posts: PostSaver = PostSaver(),
          discard: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
-        itemsFolder = root.appending(path: "Items", directoryHint: .isDirectory)
+        itemsFolder = folder ?? root.appending(path: "Items", directoryHint: .isDirectory)
         staging = root.appending(path: "Staging", directoryHint: .isDirectory)
         deleting = root.appending(path: "Deleting", directoryHint: .isDirectory)
         self.discard = discard
@@ -45,14 +45,69 @@ final class Library {
         work.maxConcurrentOperationCount = 3
         work.qualityOfService = .userInitiated
         try? fm.removeItem(at: staging)   // leftovers of a save that never finished
-        try fm.createDirectory(at: itemsFolder, withIntermediateDirectories: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        items = try fm.contentsOfDirectory(at: itemsFolder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            .compactMap { folder in
-                do { return try JSONDecoder().decode(Item.self, from: Data(contentsOf: folder.appending(path: "item.json"))) }
-                catch { NSLog("Unreadable item left in place: %@ (%@)", folder.path, "\(error)"); return nil }
+        if folder == nil { try fm.createDirectory(at: itemsFolder, withIntermediateDirectories: true) }   // a chosen one that's gone is reported, not replaced
+        try show(LibraryFolder.read(itemsFolder))
+        watch = FolderWatch(itemsFolder) { [weak self] in self?.look() }
+    }
+
+    // MARK: The folder
+
+    private(set) var itemsFolder: URL
+    private var folders: [UUID: LibraryFolder.Found] = [:]
+    private var watch: FolderWatch?
+    private var changes = 0, isLooking = false, lookAgain = false
+    private let looking = DispatchQueue(label: "library", qos: .utility)
+
+    private func show(_ found: [LibraryFolder.Found]) {
+        folders = Dictionary(uniqueKeysWithValues: found.map { ($0.item.id, $0) })
+        items = found.map(\.item)
+    }
+
+    /// Something changed in the folder: this app itself, Finder, or another Mac through iCloud.
+    func look() {
+        guard !isLooking else { lookAgain = true; return }
+        isLooking = true
+        lookAgain = false
+        let before = changes, folder = itemsFolder, known = Dictionary(folders.values.map { ($0.folder.lastPathComponent, $0) }, uniquingKeysWith: { a, _ in a })
+        looking.async { [self] in
+            let found = try? LibraryFolder.read(folder, known: known)
+            DispatchQueue.main.async { [self] in
+                isLooking = false
+                if before != changes || lookAgain { return look() }   // out of date already
+                guard let found, found.map(\.item) != items || found.map(\.folder.lastPathComponent) != items.compactMap({ folders[$0.id]?.folder.lastPathComponent }) else { return }
+                show(found)
+                onChange()
             }
-            .sorted { $0.created > $1.created }
+        }
+    }
+
+    /// Moves everything to another folder: copies it, checks the copies, and only then uses them. The old folder stays as it is.
+    /// Answers on the main thread with the old folder.
+    func move(to place: URL, then: @escaping (Result<URL, Error>) -> Void) {
+        saving += 1
+        onChange()
+        work.addBarrierBlock { [self] in   // after what is being saved now, and before what comes next
+            let old = itemsFolder
+            let result = Result {
+                let from = old.resolvingSymlinksInPath().path, to = place.resolvingSymlinksInPath().path
+                guard from != to, !to.hasPrefix(from + "/") else { throw LibraryFolder.Failure.inside }
+                try LibraryFolder.prepare(place)
+                for found in try LibraryFolder.readAll(old) { _ = try LibraryFolder.copy(found, to: place, by: staging) }
+                return try LibraryFolder.read(place)
+            }
+            DispatchQueue.main.sync { [self] in
+                saving -= 1
+                changes += 1
+                if case .success(let found) = result {
+                    itemsFolder = place
+                    watch = FolderWatch(place) { [weak self] in self?.look() }
+                    show(found)
+                }
+                onChange()
+                then(result.map { _ in old })
+            }
+        }
     }
 
     func fileURL(of item: Item) -> URL? { item.file.map { content(of: item).appending(path: $0) } }
@@ -66,14 +121,27 @@ final class Library {
     @discardableResult func complete(_ item: Item, then: @escaping (Post?) -> Void) -> Progress {
         let progress = Progress(totalUnitCount: 100)
         guard let post = post(of: item) else { then(nil); return progress }
-        work.addOperation { [self] in
-            let done = try? posts.save(post, in: content(of: item), progress: progress)
+        let content = content(of: item)
+        work.addOperation { [self] in   // put together elsewhere, so a synced folder changes once
+            let draft = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            defer { try? fm.removeItem(at: draft) }
+            let done = try? {
+                try fm.createDirectory(at: draft, withIntermediateDirectories: true)
+                let done = try posts.save(post, in: draft, progress: progress)
+                for name in try fm.contentsOfDirectory(atPath: draft.path) where name != Post.fileName {
+                    try fm.moveItem(at: draft.appending(path: name), to: content.appending(path: name))
+                }
+                try JSONEncoder().encode(done).write(to: content.appending(path: Post.fileName), options: .atomic)
+                return done
+            }()
             DispatchQueue.main.async { then(done) }
         }
         return progress
     }
 
-    private func folder(of item: Item) -> URL { itemsFolder.appending(path: item.id.uuidString, directoryHint: .isDirectory) }
+    private func folder(of item: Item) -> URL {
+        folders[item.id]?.folder ?? itemsFolder.appending(path: LibraryFolder.name(of: item), directoryHint: .isDirectory)
+    }
 
     // MARK: Saving
 
@@ -130,7 +198,11 @@ final class Library {
     private func finish(_ result: Result<Item, Error>, _ name: String, countsDown: Bool = true) {
         if countsDown { saving -= 1 }
         switch result {
-        case .success(let item): items.insert(item, at: items.firstIndex { $0.created < item.created } ?? items.endIndex)
+        case .success(let item):
+            changes += 1
+            guard !items.contains(where: { $0.id == item.id }) else { break }   // the folder's watch was faster
+            folders[item.id] = LibraryFolder.Found(item: item, folder: folder(of: item))
+            items.insert(item, at: items.firstIndex { $0.created < item.created } ?? items.endIndex)
         case .failure(let error): failures.append((name, error))
         }
         onChange()
@@ -173,10 +245,13 @@ final class Library {
                 }
             case .link(let url, let title):
                 item = Item(id: id, created: stamp, kind: .link, title: title ?? url.host() ?? url.absoluteString, url: url.absoluteString)
+                try Self.webloc(url.absoluteString, in: content)
             case .post(let dragged):
                 let post = try posts.save(dragged, in: content, progress: progress)
                 item = Item(id: id, created: stamp, kind: .link, title: String(post.headline.prefix(200)), file: post.main.media.lazy.compactMap(\.file).first,
                             url: post.url, snippet: String(post.main.text.prefix(600)), post: post.site.rawValue)
+                try Self.webloc(post.url, in: content)
+                try Data(post.plainText.utf8).write(to: content.appending(path: "Post.txt"))
             case .text(let text, let rich):
                 item = Item(id: id, created: stamp, kind: .text, title: dropped.name, file: "Text.txt", snippet: String(text.prefix(600)))
                 try Data(text.utf8).write(to: content.appending(path: "Text.txt"))
@@ -194,12 +269,17 @@ final class Library {
                 item.bytes = values.fileSize.map(Int64.init)
             }
             try JSONEncoder().encode(item).write(to: draft.appending(path: "item.json"))
-            try fm.moveItem(at: draft, to: folder(of: item))
+            try LibraryFolder.arrive(draft, at: itemsFolder.appending(path: LibraryFolder.name(of: item), directoryHint: .isDirectory))
             return item
         } catch {
             try? fm.removeItem(at: draft)
             throw error
         }
+    }
+
+    /// The link as a file that opens in any browser.
+    private static func webloc(_ url: String, in folder: URL) throws {
+        try PropertyListSerialization.data(fromPropertyList: ["URL": url], format: .xml, options: 0).write(to: folder.appending(path: "Link.webloc"))
     }
 
     /// Follows aliases and symbolic links: saving only the pointer would lose the thing itself.
@@ -242,6 +322,8 @@ final class Library {
                     throw error
                 }
                 items.removeAll { $0.id == item.id }
+                folders[item.id] = nil
+                changes += 1
             } catch { failed.append((item.title, error)) }
             rmdir(holder.path)   // only goes if empty
         }

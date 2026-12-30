@@ -18,6 +18,8 @@
     <string>NSApplication</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>During calls, Bin plays your Mac’s sound itself so macOS can’t turn it down. Nothing is recorded, saved or sent anywhere.</string>
+    <key>NSFileProviderDomainUsageDescription</key>
+    <string>So your library can be in iCloud Drive, if you choose that.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

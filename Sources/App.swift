@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         do {
-            let library = try Library()
+            let library = try Library(folder: LibraryFolder.chosen)
             self.library = library
             window = ItemsWindowController(library: library)
             window?.showWindow(nil)
@@ -39,7 +39,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = "\(Self.appName) couldn’t open its library."
-            alert.runModal()
+            if let folder = LibraryFolder.chosen {   // on a disk that isn't connected, or moved in Finder
+                alert.informativeText = "It should be in “\(folder.path)”. If it was moved, choose where it is now."
+                alert.addButton(withTitle: "Choose…")
+                alert.addButton(withTitle: "Quit")
+                if alert.runModal() == .alertFirstButtonReturn, let found = LibraryPanel.choose(), let place = try? LibraryFolder.place(in: found),
+                   FileManager.default.fileExists(atPath: place.path) {
+                    LibraryFolder.chosen = place
+                    return applicationDidFinishLaunching(notification)
+                }
+            } else { alert.runModal() }
             NSApp.terminate(nil)
         }
     }
@@ -58,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { calls.shutdown() }
 
+    @objc private func showLibraryFolder(_ sender: Any?) { if let library { LibraryPanel.show(library) } }
     @objc func showCalls(_ sender: Any?) { callsPanel.showWindow(sender) }
     @objc private func showItems(_ sender: Any?) { window?.showWindow(nil) }
 
@@ -71,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = add(appName) {
             $0.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+            $0.addItem(.separator())
+            $0.addItem(withTitle: "Library Folder…", action: #selector(showLibraryFolder(_:)), keyEquivalent: ",")
             $0.addItem(.separator())
             $0.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
             $0.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
