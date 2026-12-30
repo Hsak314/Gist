@@ -25,7 +25,10 @@ final class Spot: NSView {
         browser.arguments = ["--user-data-dir=\(a[3])/profile", "--load-extension=\(a[2])", "--disable-extensions-except=\(a[2])", "--host-resolver-rules=MAP x.com 127.0.0.1:8443", "--ignore-certificate-errors", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--test-type", "--window-position=0,60", "--window-size=500,600", "--app=https://x.com/ada/status/1000"]
         browser.standardError = FileHandle.nullDevice
         try! browser.run(); pause(8)
-        guard let web = list().first(where: { $0[kCGWindowOwnerPID as String] as? pid_t == browser.processIdentifier && rect($0).width >= 400 }).map(rect) else { print("no browser"); exit(1) }
+        func find() -> CGRect? { list().filter { ($0[kCGWindowOwnerPID as String] as? pid_t == browser.processIdentifier || ($0[kCGWindowOwnerName as String] as? String ?? "").contains("Helium")) && $0[kCGWindowLayer as String] as? Int == 0 && rect($0).width >= 400 }.map(rect).first }
+        for _ in 0..<40 where find() == nil { pause(1) }
+        pause(4)
+        guard let web = find() else { print("no browser; running \(browser.isRunning)"); for w in list() { print(w[kCGWindowOwnerName as String] ?? "", w[kCGWindowLayer as String] ?? "", rect(w)) }; exit(1) }
         print("screen", NSScreen.screens[0].frame, "web", web)
         let inner = web.minY + 28, height = web.height - 28
         for (name, y) in [("Gist's handle", 0.5), ("a plain handle", 0.12)] {
