@@ -348,6 +348,7 @@ final class Test {
         if let view = filmView {
             let film = dragged(from: CGPoint(x: view.minX + 150, y: view.minY + 220))
             check(film?.names == ["1.mp4"] && film?.onlyCopy == true, "drag a video out of an open post: its file, as a copy (\(film?.names ?? ["nothing"]))")
+            click(CGPoint(x: view.midX, y: view.minY + 20))   // the drop brought the other app to the front
         }
         press(13, .maskCommand)
 
@@ -364,8 +365,11 @@ final class Test {
             for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
             pause(1)
             shot("page-end", view)
+            click(CGPoint(x: view.midX, y: view.minY + 20))
         }
         press(13, .maskCommand)
+        let left = pid().map { windows(of: $0).filter { $0.height > 300 }.count } ?? 0
+        check(left == 1, "⌘W closes them again (\(left) windows)")
 
         let browser = Process()
         browser.executableURL = URL(filePath: CommandLine.arguments[3])
