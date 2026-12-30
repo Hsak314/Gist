@@ -394,9 +394,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let wasThere = library.items, oldFolder = library.itemsFolder
         let moved: Result<URL, Error> = await withCheckedContinuation { back in library.move(to: place) { back.resume(returning: $0) } }
         check((try? moved.get()) == oldFolder && library.items == wasThere && library.itemsFolder == place, "library moved: everything is in the new folder")
-        let files = library.items.compactMap(library.fileURL)
-        check(files.allSatisfy { fm.fileExists(atPath: $0.path) }, "library moved: every file came along")
-        check(files.allSatisfy { $0.path.hasPrefix(place.path) }, "library moved: the files in the new folder are used (\(files.first { !$0.path.hasPrefix(place.path) }?.path ?? "all"))")
+        let movedFiles = library.items.compactMap(library.fileURL)
+        check(movedFiles.allSatisfy { fm.fileExists(atPath: $0.path) }, "library moved: every file came along")
+        check(movedFiles.allSatisfy { $0.path.hasPrefix(place.path) }, "library moved: the files in the new folder are used (\(movedFiles.first { !$0.path.hasPrefix(place.path) }?.path ?? "all"))")
         check(try LibraryFolder.read(oldFolder).count == wasThere.count, "library moved: the old folder is untouched")
         let after = await drop("text after the move") { $0.setString("Saved in the new place", forType: .string) }
         check(after.first.map { library.fileURL(of: $0)!.path.hasPrefix(place.path) } == true, "library moved: new things are saved there")

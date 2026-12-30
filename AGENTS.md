@@ -28,7 +28,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
-  puts its video together itself, such as YouTube's, is a link; pictures a page hasn't loaded are counted and named.
+  puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
