@@ -72,7 +72,7 @@ final class Test {
         event.post(tap: .cghidEventTap)
         pause(0.05)
     }
-    /// As a hand does: over there, a moment's rest, then the press. A press right after a jump sometimes reached no app at all.
+    /// As a hand does: over there, a moment's rest, then the press.
     func move(to point: CGPoint) {
         let from = CGEvent(source: nil)?.location ?? point
         for step in 1...6 {
@@ -97,6 +97,8 @@ final class Test {
         }
         pause(0.5)
         send(.leftMouseUp, end)
+        // A hand never holds still. With a pointer that does, macOS sometimes finishes the drag only at its next movement.
+        for by in [1.0, 2, 1, 0] { send(.mouseMoved, CGPoint(x: end.x + by, y: end.y)) }
         pause(1)
     }
     /// The middle of the picture of a tile; four in a row.
