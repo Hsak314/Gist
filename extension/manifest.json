@@ -1,14 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Gist",
-  "version": "1.4",
-  "description": "Drag an X or Reddit post into Gist, and the post itself comes along, not only its link.",
+  "version": "2.0",
+  "description": "Drag a page into Gist, and the page itself comes along, not only its link. Posts on X and Reddit in their own way.",
   "content_scripts": [
     {
       "matches": ["https://x.com/*", "https://twitter.com/*", "https://www.reddit.com/*", "https://sh.reddit.com/*"],
       "js": ["post.js"],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["https://x.com/*", "https://twitter.com/*", "https://www.reddit.com/*", "https://sh.reddit.com/*", "https://*.reddit.com/*"],
+      "js": ["page.js"],
+      "run_at": "document_idle"
     }
   ]
 }

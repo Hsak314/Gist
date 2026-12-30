@@ -15,7 +15,7 @@ One "bin" on the Mac where everything worth saving for later gets deposited.
 
 ## 3. Current state: version 0.2 (2026-12-26)
 One window, "Items": drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
-items to the Trash. Double-click opens an item; dragging a tile copies it into another app. Not yet: previewing, pasting, search, shortcut or page previews.
+items to the Trash. Double-click opens an item; dragging a tile copies it into another app. Not yet: previewing, pasting, search or shortcut.
 Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
 
 | File (`Sources/`) | Responsibility |
@@ -24,7 +24,12 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `DropReader.swift` | Pasteboard → things to save. Order: real file, promised file, link, colour, text, image, then every raw type as is. |
 | `ItemWriter.swift` | Saved item → pasteboard, for dragging out. |
 | `Post.swift` | A post from X or Reddit, and reading it from a browser's drag. |
-| `PostSaver.swift` | Downloads its photos and videos; asks Redgifs for theirs. |
+| `PostSaver.swift` | Puts a post and its files together. |
+| `Page.swift` | A web page, reading it from a browser's drag, and writing it as `Page.html`. |
+| `PageSaver.swift` | Puts a page and its files together; finds the picture behind a comic's miniature. |
+| `PageWindow.swift` | Shows a saved page. |
+| `Downloads.swift` | Downloads files, for posts and pages; asks Redgifs for theirs. |
+| `Allowance.swift` | Counts what a save downloads and asks above 10 MB. |
 | `PostWindow.swift` | The special view of a saved post. |
 | `Library.swift` | Saving, deleting, moving, failures, noticing changes from outside. |
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
@@ -45,7 +50,8 @@ FSEvents. Files that are only in iCloud aren't downloaded for the overview. File
 Aliases and symbolic links save the real thing.
 
 **Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`. An older version shows it as a link.
-The browser extension is in `extension/`: in Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
+**Pages:** a `link` whose `item.json` also says `page`, with `page.json`, `Page.html`, `Page.txt` and folders with the files in `Content/`.
+The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
 `tests/mouse.swift` double-clicks and drags out of the real app, on GitHub's Mac only. The picture that follows the pointer is only visible by eye.

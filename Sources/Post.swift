@@ -15,7 +15,7 @@ struct Post: Codable, Hashable {
         }
     }
     struct Media: Codable, Hashable {
-        enum Kind: String, Codable { case photo, video }
+        enum Kind: String, Codable { case photo, video, audio }
         var kind: Kind
         var url: String
         /// A still picture of a video, on the web.

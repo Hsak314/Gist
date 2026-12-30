@@ -39,6 +39,8 @@ struct DropReader {
             let receiver = item.types.contains { Self.promiseTypes.contains($0.rawValue) } ? receivers.popFirst() : nil
             if let post = Post(item) {
                 ready.append(.post(post))
+            } else if let page = Page(item) {
+                ready.append(.page(page))
             } else if let file = Self.existingFile(item) {
                 ready.append(.file(file))
             } else if let receiver, !Self.promisesOnlyABookmark(item) {

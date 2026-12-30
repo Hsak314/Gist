@@ -23,7 +23,10 @@ final class Library {
     private let staging: URL
     private let deleting: URL   // never cleaned up on its own: a failed delete may leave an item here
     private let discard: (URL) throws -> Void
-    private let posts: PostSaver
+    private let posts: PostSaver, pages: PageSaver
+    /// Asks whether something this large should be saved: its name, its size, whether it's more than that. Answered on the main thread.
+    var onQuestion: (String, Int64, Bool, @escaping (Bool) -> Void) -> Void = { $3(true) }
+    private var questions: [UUID: (Bool) -> Void] = [:]
     private let work = OperationQueue()
     private var failures: [(name: String, error: Error)] = []
     private var lastStamp = Date.distantPast
@@ -35,13 +38,14 @@ final class Library {
     }
 
     /// `folder`: where the items are, if not in `root`, which also holds what is still being put together.
-    init(root: URL = Library.defaultRoot, folder: URL? = nil, posts: PostSaver = PostSaver(),
+    init(root: URL = Library.defaultRoot, folder: URL? = nil, downloads: Downloads = Downloads(),
          discard: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         itemsFolder = folder ?? root.appending(path: "Items", directoryHint: .isDirectory)
         staging = root.appending(path: "Staging", directoryHint: .isDirectory)
         deleting = root.appending(path: "Deleting", directoryHint: .isDirectory)
         self.discard = discard
-        self.posts = posts
+        posts = PostSaver(downloads)
+        pages = PageSaver(downloads)
         work.maxConcurrentOperationCount = 3
         work.qualityOfService = .userInitiated
         try? fm.removeItem(at: staging)   // leftovers of a save that never finished
@@ -122,21 +126,39 @@ final class Library {
         let progress = Progress(totalUnitCount: 100)
         guard let post = post(of: item) else { then(nil); return progress }
         let content = content(of: item)
-        work.addOperation { [self] in   // put together elsewhere, so a synced folder changes once
+        add(to: content, last: [Post.fileName], { [posts] in try posts.save(post, in: $0, progress: progress) }, then)
+        return progress
+    }
+    @discardableResult func complete(page item: Item, then: @escaping (Page?) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 100)
+        guard let page = page(of: item) else { then(nil); return progress }
+        add(to: content(of: item), last: [Page.fileName, Page.shown], { [pages] in try pages.save(page, in: $0, progress: progress) }, then)
+        return progress
+    }
+    /// Puts new files together elsewhere and then into an item, so a synced folder changes once. `last`: what mentions the others.
+    private func add<Done>(to content: URL, last: [String], _ make: @escaping (URL) throws -> Done, _ then: @escaping (Done?) -> Void) {
+        work.addOperation { [self] in
             let draft = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             defer { try? fm.removeItem(at: draft) }
             let done = try? {
                 try fm.createDirectory(at: draft, withIntermediateDirectories: true)
-                let done = try posts.save(post, in: draft, progress: progress)
-                for name in try fm.contentsOfDirectory(atPath: draft.path) where name != Post.fileName {
-                    try fm.moveItem(at: draft.appending(path: name), to: content.appending(path: name))
+                let done = try make(draft)
+                let paths = try fm.subpathsOfDirectory(atPath: draft.path).filter { !isFolder(draft.appending(path: $0)) }
+                for path in paths.filter({ !last.contains($0) }) + last {
+                    let target = content.appending(path: path)
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if fm.fileExists(atPath: target.path) { _ = try fm.replaceItemAt(target, withItemAt: draft.appending(path: path)) }
+                    else { try fm.moveItem(at: draft.appending(path: path), to: target) }
                 }
-                try JSONEncoder().encode(done).write(to: content.appending(path: Post.fileName), options: .atomic)
                 return done
             }()
             DispatchQueue.main.async { then(done) }
         }
-        return progress
+    }
+    private func isFolder(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+    func page(of item: Item) -> Page? {
+        guard item.page != nil, let data = try? Data(contentsOf: content(of: item).appending(path: Page.fileName)) else { return nil }
+        return try? JSONDecoder().decode(Page.self, from: data)
     }
 
     private func folder(of item: Item) -> URL {
@@ -157,7 +179,7 @@ final class Library {
             arriving.append(arrival)
             saving += 1
             work.addOperation { [self] in
-                let result = Result { try write(dropped, stamp, id, progress) }
+                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name)) }
                 DispatchQueue.main.async {
                     self.arriving.removeAll { $0.item.id == id }
                     self.finish(result, dropped.name)
@@ -201,8 +223,9 @@ final class Library {
         case .success(let item):
             changes += 1
             guard !items.contains(where: { $0.id == item.id }) else { break }   // the folder's watch was faster
-            folders[item.id] = LibraryFolder.Found(item: item, folder: folder(of: item))
+            folders[item.id] = LibraryFolder.Found(item: item, folder: folder(of: item), changed: nil)
             items.insert(item, at: items.firstIndex { $0.created < item.created } ?? items.endIndex)
+        case .failure(is Allowance.Declined): break
         case .failure(let error): failures.append((name, error))
         }
         onChange()
@@ -213,6 +236,22 @@ final class Library {
         }
     }
 
+    private func allowance(for name: String) -> Allowance {
+        Allowance { bytes, atLeast, answer in
+            DispatchQueue.main.async { [self] in
+                let id = UUID()
+                questions[id] = answer
+                onQuestion(name, bytes, atLeast) { [weak self] yes in self?.questions.removeValue(forKey: id)?(yes) }
+            }
+        }
+    }
+    /// Quitting: what nobody has said yes to isn't saved.
+    func declineAll() {
+        let open = questions.values
+        questions = [:]
+        open.forEach { $0(false) }
+    }
+
     /// Strictly increasing, so several things dropped at once keep their order.
     private func nextStamp() -> Date {
         lastStamp = max(Date(), lastStamp.addingTimeInterval(0.001))
@@ -220,7 +259,7 @@ final class Library {
     }
 
     /// Runs off the main thread.
-    private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress()) throws -> Item {
+    private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress(), _ allowance: Allowance = Allowance()) throws -> Item {
         let draft = staging.appending(path: id.uuidString, directoryHint: .isDirectory)
         let content = draft.appending(path: "Content", directoryHint: .isDirectory)
         try fm.createDirectory(at: content, withIntermediateDirectories: true)
@@ -247,11 +286,18 @@ final class Library {
                 item = Item(id: id, created: stamp, kind: .link, title: title ?? url.host() ?? url.absoluteString, url: url.absoluteString)
                 try Self.webloc(url.absoluteString, in: content)
             case .post(let dragged):
-                let post = try posts.save(dragged, in: content, progress: progress)
+                let post = try posts.save(dragged, in: content, progress: progress, allowance: allowance)
                 item = Item(id: id, created: stamp, kind: .link, title: String(post.headline.prefix(200)), file: post.main.media.lazy.compactMap(\.file).first,
                             url: post.url, snippet: String(post.main.text.prefix(600)), post: post.site.rawValue)
                 try Self.webloc(post.url, in: content)
                 try Data(post.plainText.utf8).write(to: content.appending(path: "Post.txt"))
+            case .page(let dragged):
+                let page = try pages.save(dragged, in: content, progress: progress, allowance: allowance)
+                item = Item(id: id, created: stamp, kind: .link, title: page.title, file: page.cover, url: page.url, snippet: String(page.plainText.prefix(600)), page: page.kind.rawValue)
+                item.bytes = try fm.subpathsOfDirectory(atPath: content.path).reduce(0) { sum, path in
+                    sum + Int64((try? content.appending(path: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                }
+                try Self.webloc(page.url, in: content)
             case .text(let text, let rich):
                 item = Item(id: id, created: stamp, kind: .text, title: dropped.name, file: "Text.txt", snippet: String(text.prefix(600)))
                 try Data(text.utf8).write(to: content.appending(path: "Text.txt"))
@@ -263,7 +309,7 @@ final class Library {
                 item = Item(id: id, created: stamp, kind: .color, title: dropped.name,
                             color: [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent].map(Double.init))
             }
-            if let file = item.file,
+            if item.bytes == nil, let file = item.file,
                let values = try? content.appending(path: file).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                values.isRegularFile == true {
                 item.bytes = values.fileSize.map(Int64.init)

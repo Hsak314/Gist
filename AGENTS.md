@@ -20,30 +20,32 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## State
 - 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open (a color opens the Colors panel),
-  dragging one or several items into other apps.
-- A post dragged from X or Reddit in the browser is saved whole, with its photos and videos (Redgifs too) and up to 20 replies,
-  and opens in its own view, where names, dates, subreddits, quoted posts and links open the site. `extension/` puts the post into the
-  drag. Everything else stays a plain link. Confirmed on real pages: X's text, numbers, replies and
-  videos (its new site offers only a stream; `Stream.swift` joins the pieces); a Redgifs video.
-- Only tested on made-up data: the post a Reddit post passes on; long X posts, which had got the thread's next post and a hidden link.
-- What hovers over the window is shown before it's dropped, and what is being saved has its tile at once, a post with its progress
-  (`Arrival.swift`). A file that another app promises shows only its kind's icon while it hovers.
-- The real pages need someone who is signed in. When a site changes them, posts arrive as plain links again, and the handle says "Only
-  the link"; then fix `extension/post.js`.
-- The library can be moved, for example to iCloud Drive (Library Folder…, ⌘,). Tested with ordinary folders; never with real iCloud.
+  dragging one or several items into other apps. What hovers is shown first in the library; what is being saved shows its progress.
+- **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
+  pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
+- **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
+  app without the network. Comics: a chapter with all its pages, or miniatures with the page behind each. Over 10 MB it asks first; so
+  do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
+  downloads, and miniatures of a real comic, never.
+- Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
+  puts its video together itself, such as YouTube's, is a link; miniatures only from the page that is open, not from its next pages;
+  pictures a page hasn't loaded are counted and named.
+- **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
+- When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
-- Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts).
-- Next, asked for on 2026-12-30: save any website (handle on every page, opens offline in the app, a question above 10 MB); comics: all
-  pages of a chapter, or the miniatures with the full page behind each; then the name.
+- Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts). Dragging a link
+  or the handle in Helium becomes slow over other apps; cause unknown.
+- Next: what the owner finds with real comics and iCloud; then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-31: a page is saved as a description of its parts, from which the app itself writes `Page.html`. So nothing of the site can run,
+  every browser can show it, and its files stay ordinary files. Its look isn't kept.
+- 2026-12-31: what belongs to a page: what most of it consists of. Links stay links, except miniatures whose addresses count 1, 2, 3…
+  or that lead straight to pictures: those are the thing itself. Chapters and other works count as things of their own.
+- 2026-12-31: a page may name any address, so only public ones are asked, without cookies.
 - 2026-12-31: the library is ordinary files in readable folders, written once per item, so it can sync through iCloud Drive without costing
   battery and be used without the app. Dev and root versions refuse each other's folder.
 - 2026-12-31: macOS's own video player, which the owner wants, with two changes: it goes to the exact moment, because many videos have
   only one full picture and its scrubber snapped back to that; and no AirPlay, whose button first searches the network.
 - 2026-12-31: what hovers is shown in the library itself, first, where it would land, not in the middle of the window.
-- 2026-12-30: a stream is joined without re-encoding, from its best version, and only from the server its index is on.
-- 2026-12-30: a download is tried three times (Redgifs each time with a new pass, then its smaller file), a post says why something is
-  missing, and Try Again fetches only that. A real Redgifs video had failed once on a Mac for a reason nobody could see.
-- 2026-12-30: scrolling over a video scrolls the post. macOS's player keeps it for itself otherwise, and the replies couldn't be reached.
