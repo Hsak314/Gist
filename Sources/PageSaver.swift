@@ -84,7 +84,7 @@ final class PageSaver {
                 }
             }
         }
-        if allowance.isDeclined { throw Allowance.Declined() }
+        try await allowance.turn()
         if !leaves.isEmpty { page.leaves = leaves }
         return page
     }

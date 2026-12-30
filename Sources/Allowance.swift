@@ -1,7 +1,7 @@
 import Foundation
 
-/// How much a save may download before the owner is asked. Everything being downloaded for it reports here; while the question is open,
-/// all of it waits.
+/// How much a save may download before the owner is asked. Everything being downloaded for it reports here. While the question is open,
+/// nothing new starts; what is on its way continues, because macOS can crash when a download is paused just as it ends. A no cancels it.
 final class Allowance {
     struct Declined: Error {}
     static let limit: Int64 = 10_000_000
@@ -11,7 +11,6 @@ final class Allowance {
     private let lock = NSLock()
     private var parts: [String: (got: Int64, whole: Int64?, isPhoto: Bool)] = [:]
     private var tasks: [ObjectIdentifier: URLSessionTask] = [:]
-    private var halted: [ObjectIdentifier: URLSessionTask] = [:]   // each only once: macOS counts
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private enum State { case fine, asking, granted, declined }
     private var state = State.fine
@@ -35,13 +34,20 @@ final class Allowance {
         if isDeclined { throw Declined() }
     }
 
+    /// When everything is there: waits for the answer if there's still a question. Not for the main thread.
+    func settle() throws {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached { [self] in try? await turn(); done.signal() }
+        done.wait()
+        if isDeclined { throw Declined() }
+    }
+
     /// `whole`: how large it will be, if that's known already.
     func report(_ name: String, got: Int64, whole: Int64?, isPhoto: Bool, task: URLSessionTask? = nil) {
-        var question: (Int64, Bool)?, paused: [URLSessionTask] = []
+        var question: (Int64, Bool)?
         lock.withLock {
             parts[name] = (got, whole.flatMap { $0 > 0 ? max($0, got) : nil }, isPhoto)
             if let task { tasks[ObjectIdentifier(task)] = task.state == .completed ? nil : task }
-            if state == .asking, let task, halted.updateValue(task, forKey: ObjectIdentifier(task)) == nil { paused = [task] }
             guard state == .fine, ask != nil else { return }
             let known = parts.values.filter { $0.isPhoto }.compactMap(\.whole), started = parts.values.filter { $0.isPhoto }.count
             var sum = parts.values.reduce(0) { $0 + ($1.whole ?? $1.got) }
@@ -50,22 +56,19 @@ final class Allowance {
             guard sum > Self.limit else { return }
             state = .asking
             question = (sum, !isWhole)
-            halted = tasks
-            paused = Array(tasks.values)
         }
-        paused.forEach { $0.suspend() }
         if let question { ask?(question.0, question.1) { [self] in answer($0) } }
     }
     func done(_ task: URLSessionTask) { lock.withLock { tasks[ObjectIdentifier(task)] = nil } }
 
     private func answer(_ yes: Bool) {
-        let (paused, back) = lock.withLock { () -> ([URLSessionTask], [CheckedContinuation<Void, Never>]) in
+        let (running, back) = lock.withLock { () -> ([URLSessionTask], [CheckedContinuation<Void, Never>]) in
             guard state == .asking else { return ([], []) }
             state = yes ? .granted : .declined
-            defer { halted = [:]; waiting = [] }
-            return (Array(halted.values), waiting)
+            defer { waiting = [] }
+            return (Array(tasks.values), waiting)
         }
-        paused.forEach { yes ? $0.resume() : $0.cancel() }
+        if !yes { running.forEach { $0.cancel() } }
         back.forEach { $0.resume() }
     }
 }
