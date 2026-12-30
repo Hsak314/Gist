@@ -124,11 +124,25 @@ final class VideoView: NSView {
     /// Follows the knob: pauses while it's dragged, and asks for the next picture only once the last one is there.
     @objc private func moved() {
         let isDown = [.leftMouseDown, .leftMouseDragged].contains(NSApp.currentEvent?.type)
-        if isDown, !isDragging { isDragging = true; wasPlaying = player.timeControlStatus != .paused; player.pause() }
+        if isDown, !isDragging {
+            isDragging = true
+            wasPlaying = player.timeControlStatus != .paused
+            player.pause()
+            waitForLetGo()
+        }
         wanted = position.doubleValue * length
         seek()
-        if !isDown, isDragging { isDragging = false; if wasPlaying { player.play() } }
         show(player.currentTime().seconds)
+    }
+    /// A slider doesn't say when the knob is let go.
+    private func waitForLetGo() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            if NSEvent.pressedMouseButtons & 1 == 1 { return waitForLetGo() }
+            isDragging = false
+            if wasPlaying { player.play() }
+            showState()
+        }
     }
     private func seek() {
         guard !isSeeking, let target = wanted, length > 0 else { return }
