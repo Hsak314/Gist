@@ -15,6 +15,22 @@ const replies = Array.from({ length: 25 }, (_, i) => tweet(String(2000 + i), `Re
 writeFileSync(`${out}/TweetDetail.json`, JSON.stringify({ data: { threaded_conversation_with_injections_v2: { instructions: [{ entries: [entry(main), ...replies.slice(0, 3).map(entry), entry(tweet('5', 'Advert', 'Buy this')), ...replies.slice(3).map(entry)] }] } } }));
 writeFileSync(`${out}/x.html`, `<!doctype html><meta charset=utf-8><title>X</title><body><article><a id=own href="/ada/status/1000"><time>Dec 28</time></a> <a id=other href="/ada">Ada</a></article>
 <script>const x = new XMLHttpRequest(); x.open('GET', '/i/api/graphql/abc/TweetDetail'); x.onload = () => document.title = 'Ready'; x.send();</script>`);
+// The same post when X's data can't be read: only what the page shows. Addresses of video files are all that is used from the data.
+const button = (kind, label) => `<button data-testid="${kind}" aria-label="${label}"></button>`;
+const box = (id, name, text, more = '', likes = '5 Likes. Like') => `<article data-testid="tweet"><div data-testid="Tweet-User-Avatar"><img src="https://pbs.twimg.com/profile_images/1/b_normal.jpg"></div>
+  <div data-testid="User-Name"><a href="/${name.toLowerCase()}"><span>${name}</span></a><a href="/${name.toLowerCase()}"><span>@${name.toLowerCase()}</span></a><span>·</span><a href="/${name.toLowerCase()}/status/${id}"><time datetime="2026-12-28T10:00:00.000Z">Dec 28</time></a></div>
+  <div data-testid="tweetText"><span>${text}</span></div>${more}${button('reply', '1,090 Replies. Reply')}${button('retweet', '678 reposts. Repost')}${button('like', likes)}</article>`;
+writeFileSync(`${out}/TweetDetail-new.json`, JSON.stringify({ data: { posts: [{ films: ['https://video.twimg.com/amplify_video/77/vid/avc1/320x180/s.mp4?tag=1', 'https://video.twimg.com/amplify_video/77/vid/avc1/1280x720/l.mp4?tag=1'] }] } }));
+writeFileSync(`${out}/x-new.html`, `<!doctype html><meta charset=utf-8><title>X</title><body>${box('999', 'Parent', 'What it answers')}
+${box('1000', 'Ada', 'Cats <img alt="🐈" src="https://abs-0.twimg.com/cat.svg"> see <a href="https://t.co/a">https://example.com/ca<span>ts</span><span>…</span></a>', `<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/one?format=jpg&amp;name=small"></div>
+  <video poster="https://pbs.twimg.com/amplify_video_thumb/77/img/p.jpg"></video><video poster="https://pbs.twimg.com/tweet_video_thumb/Gif1.jpg"></video>
+  <div role="link"><div data-testid="User-Name"><span>Bob</span><span>@bob</span><span>·</span><time datetime="2026-12-27T10:00:00.000Z">Dec 27</time></div><div data-testid="tweetText">The quoted one</div><img src="https://pbs.twimg.com/media/two?format=png&amp;name=small"></div>`, '12,345 Likes. Like')}
+<article data-testid="tweet"><div data-testid="tweetText">Buy this</div></article>
+<div id=list></div><script>const x = new XMLHttpRequest(); x.open('GET', '/i/api/graphql/abc/TweetDetail'); x.onload = () => document.title = 'Ready'; x.send();
+const all = ${JSON.stringify(Array.from({ length: 25 }, (_, i) => box(String(2000 + i), `Reader${i + 1}`, `Reply number ${i + 1}`)))};   // ten at a time, as X does while scrolling
+window.show = n => { document.getElementById('list').innerHTML = all.slice(n, n + 10).join(''); }; show(0);
+window.few = () => { document.getElementById('list').innerHTML = all.slice(0, 5).join('') + '<div data-testid="cellInnerDiv"><h2>Discover more</h2></div>' + all.slice(10, 15).join(''); };
+window.end = () => { document.getElementById('list').innerHTML = all.slice(13, 18).join(''); };</script>`);
 const comment = i => `<shreddit-comment author="reader${i}" score="${100 - i}" depth="0" created="2026-12-28T11:00:00.000000+0000"><div slot="comment"><p>Comment ${i}</p></div>
   <shreddit-comment author="nested" score="1" depth="1"><div slot="comment"><p>Nested</p></div></shreddit-comment></shreddit-comment>`;
 const packaged = JSON.stringify({ playbackMp4s: { permutations: [{ source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_480p.mp4?m=1', dimensions: { width: 854, height: 480 } } }, { source: { url: 'https://packaged-media.redd.it/v/pb/m2-res_1080p.mp4?m=1', dimensions: { width: 1920, height: 1080 } } }] } });

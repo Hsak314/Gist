@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = new URL('.', import.meta.url).pathname, made = mkdtempSync(`${tmpdir()}/gist-`);
 execFileSync('node', [`${here}pages/make.mjs`, made]);
-let failed = 0;
+let failed = 0, changed = false;   // changed: X with data the extension can't read
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
 const browser = await chromium.launch(), context = await browser.newContext();
 await context.addInitScript(readFileSync(`${here}../extension/post.js`, 'utf8'));
 await context.route('**/*', route => {
-  const url = route.request().url(), file = url.includes('/graphql/') ? 'TweetDetail.json' : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
+  const url = route.request().url(), file = url.includes('/graphql/') ? (changed ? 'TweetDetail-new.json' : 'TweetDetail.json') : changed && url.includes('x.com') ? 'x-new.html' : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
   if (route.request().resourceType() !== 'document' && !url.includes('/graphql/')) return route.abort();
   return route.fulfill({ contentType: file.endsWith('json') ? 'application/json' : 'text/html', body: readFileSync(`${made}/${file}`, 'utf8') });
 });
@@ -43,6 +43,21 @@ check((await drag('#own')).post?.replies.length === 20, 'X: a post in the timeli
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor();
 const unknown = await drag(handle());
 check(!unknown.post && unknown['text/uri-list'] === 'https://x.com/bob/status/7', 'X: a post the page never loaded is just its link');
+
+changed = true;
+await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
+for (const n of [0, 10, 15]) { await page.evaluate(n => show(n), n); await page.waitForTimeout(700); }
+const p2 = (await drag(handle())).post;
+check(p2?.main.text === 'Cats 🐈 see https://example.com/cats' && p2.main.author.name === 'Ada' && p2.main.author.handle === '@ada' && p2.url === 'https://x.com/ada/status/1000', 'X with new data: text and author, from the page');
+check(p2?.main.likes === 12345 && p2.reposts === 678 && p2.replyCount === 1090 && p2.main.created === Date.UTC(2026, 11, 28, 10), 'X with new data: date, likes, retweets, number of replies');
+check(JSON.stringify(p2?.main.media.map(m => m.url)) === JSON.stringify(['https://pbs.twimg.com/media/one?format=jpg&name=orig', 'https://video.twimg.com/amplify_video/77/vid/avc1/1280x720/l.mp4?tag=1', 'https://video.twimg.com/tweet_video/Gif1.mp4']), 'X with new data: photo in full size, best video, GIF');
+check(p2?.quote?.text === 'The quoted one' && p2.quote.author.handle === '@bob' && p2.quote.media.length === 1, 'X with new data: quoted post with its picture');
+check(p2?.replies.length === 20 && p2.replies.every((r, i) => r.text === `Reply number ${i + 1}`), 'X with new data: the first 20 replies though they scrolled away; no advert, not the post it answers');
+await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
+for (const step of ['few', 'end']) { await page.evaluate(s => window[s](), step); await page.waitForTimeout(700); }
+check((await drag(handle())).post?.replies.length === 5, 'X with new data: posts under "Discover more" are not replies');
+await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor(); await drag(handle());
+check(await page.getByText('Only the link').count() === 1, 'the handle says so when only the link came along');
 
 await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {

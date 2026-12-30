@@ -17,14 +17,24 @@
     }
     for (const inner of Object.values(value)) remember(inner);
   };
-  const isData = url => /\/graphql\//.test(String(url));
-  const read = text => { try { remember(JSON.parse(text)); } catch { /* not a post */ } };
+  const films = new Map();   // a video's own number -> its files; found by their address, whatever the rest looks like
+  const filmID = url => url.match(/\/(?:amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/([\w-]+)/)?.[1];
+  const isData = url => /\/graphql\/|\/i\/api\/|^https:\/\/api\.(x|twitter)\.com\//.test(String(url));
+  const read = text => {
+    for (const [url] of text.replaceAll('\\/', '/').matchAll(/https:\/\/video\.twimg\.com\/[^"\\\s]+?\.mp4[^"\\\s]*/g)) {
+      const id = filmID(url);
+      if (id) films.set(id, (films.get(id) ?? new Set()).add(url));
+    }
+    try { remember(JSON.parse(text)); } catch { /* not a post */ }
+  };
   if (onX) {
     const { open } = XMLHttpRequest.prototype;
     XMLHttpRequest.prototype.open = function (method, url, ...rest) {
       if (isData(url)) this.addEventListener('load', () => {
         if (this.responseType === '' || this.responseType === 'text') read(this.responseText);
-        else if (this.responseType === 'json') remember(this.response);
+        else if (this.responseType === 'json') read(JSON.stringify(this.response) ?? '');
+        else if (this.responseType === 'arraybuffer') read(new TextDecoder().decode(this.response));
+        else if (this.responseType === 'blob') this.response?.text().then(read, () => {});
       });
       return open.call(this, method, url, ...rest);
     };
@@ -52,7 +62,7 @@
       text: plain(text).trim(), created: Date.parse(post.legacy.created_at) || null, likes: number(post.legacy.favorite_count), media: xMedia(post),
     };
   };
-  const xPost = id => {
+  const xData = id => {
     const post = seen.get(id);
     if (!post) return null;
     const quoted = post.quoted_status_result?.result, quote = quoted?.tweet ?? quoted;
@@ -60,6 +70,79 @@
     const main = xEntry(post);
     return { site: 'x', url: `https://x.com/${main.author.handle.slice(1) || 'i'}/status/${id}`, main, reposts: number(post.legacy.retweet_count),
              replyCount: number(post.legacy.reply_count), quote: quote?.legacy ? xEntry(quote) : null, replies: replies.map(xEntry) };
+  };
+
+  // X changes its data now and then. What it shows on the page is the second source, for whatever the first doesn't give.
+  // X takes posts out of the page again when they scroll away, so they are noted as they appear.
+  const shown = new Map();   // id -> { entry, reposts, replyCount, quote, on: the open post at the time, below: a reply to it, beyond: after the replies }
+  const words = element => {   // the text; X shows emoji as pictures
+    if (!element) return '';
+    let text = '';
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) text += node.data;
+      else if (node.nodeName === 'IMG') text += node.alt;
+      else if (node.nodeName === 'BR') text += '\n';
+      else text += node.nodeName === 'A' ? words(node).replace(/…$/, '') : words(node);
+    }
+    return text;
+  };
+  const film = video => {
+    const id = filmID(video.poster ?? ''), size = url => { const [, w, h] = url.match(/\/(\d+)x(\d+)\//) ?? [0, 0, 0]; return w * h; };
+    if (!id) return null;
+    if (/tweet_video_thumb/.test(video.poster)) return `https://video.twimg.com/tweet_video/${id}.mp4`;
+    return [...films.get(id) ?? []].sort((a, b) => size(b) - size(a))[0] ?? `https://video.twimg.com/${id}`;   // Gist then says it couldn't get it
+  };
+  const shownEntry = (box, inside = () => true) => {
+    const all = selector => [...box.querySelectorAll(selector)].filter(inside), one = selector => all(selector)[0];
+    const [, name = '', handle = ''] = words(one('[data-testid="User-Name"]')).match(/^([^]*)@(\w{1,15})(?:·[^]*)?$/) ?? [];
+    const photos = all('img').map(i => new URL(i.src || 'about:blank')).filter(u => u.hostname === 'pbs.twimg.com' && u.pathname.startsWith('/media/'));
+    for (const u of photos) u.searchParams.set('name', 'orig');
+    return {
+      author: { name: name.trim(), handle: `@${handle}`, picture: one('[data-testid="Tweet-User-Avatar"] img, [data-testid^="UserAvatar"] img')?.src ?? null },
+      text: words(one('[data-testid="tweetText"]')).trim(), created: Date.parse(one('time')?.dateTime) || null, likes: null,
+      media: [...[...new Set(photos.map(String))].map(url => ({ kind: 'photo', url })), ...all('video').map(film).filter(Boolean).map(url => ({ kind: 'video', url }))],
+    };
+  };
+  const amount = (box, ...names) => {   // the button's label has the whole number: "1,234 Likes. Like"
+    const label = names.map(n => box.querySelector(`[data-testid="${n}"]`)).find(Boolean)?.getAttribute('aria-label');
+    const digits = label?.match(/\d[\d.,\s\u00a0\u202f’']*/)?.[0].replace(/\D/g, '');
+    return digits ? Number(digits) : null;
+  };
+  const articleID = article => article.querySelector('a[href*="/status/"] time')?.closest('a').pathname.match(/\/status\/(\d+)/)?.[1];
+  const note = () => {
+    const on = pageID(), articles = [...document.querySelectorAll('article')].map(a => [articleID(a), a]).filter(([id]) => id);   // adverts have no time
+    const top = articles.findIndex(([id]) => id === on);
+    // Under the replies comes a heading ("Discover more") with posts that aren't replies.
+    const heading = [...document.querySelectorAll('[data-testid="cellInnerDiv"] h2')].find(h => !h.closest('article')
+      && (top < 0 || articles[top][1].compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING));
+    let beyond = false;
+    articles.forEach(([id, article], index) => {
+      try {
+        const known = shown.get(id);
+        beyond ||= Boolean(heading && heading.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING) || Boolean(known?.on === on && known.beyond);
+        const quoteBox = [...article.querySelectorAll('[role="link"]')].find(b => b.querySelector('[data-testid="User-Name"]'));
+        const entry = shownEntry(article, e => !quoteBox?.contains(e));
+        entry.likes = amount(article, 'like', 'unlike');
+        shown.set(id, { entry, reposts: amount(article, 'retweet', 'unretweet'), replyCount: amount(article, 'reply'),
+                        quote: quoteBox ? shownEntry(quoteBox) : null, on, beyond, below: index > top && !beyond });
+      } catch { /* not a post as we know it */ }
+    });
+  };
+  if (onX) {
+    let waiting;
+    const soon = () => { waiting ??= setTimeout(() => { waiting = null; note(); }, 400); };
+    document.addEventListener('DOMContentLoaded', () => { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); soon(); });
+  }
+  const xPost = id => {
+    let post = null;
+    try { post = xData(id); } catch (error) { console.warn('Gist: X describes posts in a new way.', error); }
+    note();
+    const page = shown.get(id);
+    if (!page) return post;
+    post ??= { site: 'x', url: `https://x.com/${page.entry.author.handle.slice(1) || 'i'}/status/${id}`, main: page.entry, reposts: page.reposts,
+               replyCount: page.replyCount, quote: page.quote, replies: [] };
+    if (!post.replies.length) post.replies = [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).slice(0, MOST_REPLIES).map(([, p]) => p.entry);
+    return post;
   };
 
   // ---- Reddit: the page itself carries it ----
@@ -128,7 +211,8 @@
     writingMode: 'vertical-rl', font: '600 12px -apple-system, sans-serif', color: '#fff', background: 'rgba(60, 60, 67, .85)',
     borderRadius: '8px 0 0 8px', cursor: 'grab', userSelect: 'none' });
   handle.addEventListener('dragstart', event => {
-    const url = add(event.dataTransfer, pageID())?.url ?? location.href;
+    const post = add(event.dataTransfer, pageID()), url = post?.url ?? location.href;
+    if (!post) { handle.textContent = 'Only the link'; setTimeout(() => { handle.textContent = 'Drag to Gist'; }, 5000); }
     event.dataTransfer.setData('text/uri-list', url);
     event.dataTransfer.setData('text/plain', url);
     event.dataTransfer.effectAllowed = 'copyLink';
