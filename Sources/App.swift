@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = ItemsWindowController(library: library)
             window?.showWindow(nil)
             NSApp.activate()
+            NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged]) { e in
+                trace("event \(e.type.rawValue) clicks \(e.clickCount) at \(e.locationInWindow) window=\(e.window?.title ?? "nil")"); return e
+            }
             calls.start()
         } catch {
             let alert = NSAlert(error: error)
