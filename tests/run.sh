@@ -6,7 +6,7 @@ setopt err_exit no_unset pipe_fail
 [[ ${GITHUB_ACTIONS:-} == true ]] || { print -u2 'Only for GitHub: it takes over the mouse and the library.'; exit 2 }
 bin=${0:A:h:h}
 # As in the signed build, except for optimizing.
-APP_NAME=Gist EXECUTABLE=Gist IDENTIFIER=local.gist.mac MIN_MACOS=27.0
+APP_NAME=Gist EXECUTABLE=Gist IDENTIFIER=local.gist.mac MIN_MACOS=26.0
 flags=( -parse-as-library -swift-version 5 -module-name Gist -Onone )
 for f in AppKit SwiftUI SwiftData ApplicationServices CoreGraphics ImageIO ScreenCaptureKit Carbon ServiceManagement WebKit EventKit; do
   flags+=( -framework $f )
