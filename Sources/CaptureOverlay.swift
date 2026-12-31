@@ -15,7 +15,7 @@ import SwiftUI
 
     private let model = Model()
     private var answer: ((Answer) -> Void)?, isAlready = false, turn = 0
-    private lazy var panel: NSPanel = {
+    private lazy var panel: KeyPanel = {
         let panel = KeyPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Add"
         panel.level = .modalPanel
@@ -39,6 +39,7 @@ import SwiftUI
     /// Something is being looked for. The keyboard still belongs to the other app, which is about to copy.
     func wait() {
         turn += 1
+        panel.start = .infinity
         model.arrivals = []
         model.note = ""
         model.isWaiting = true
@@ -48,6 +49,9 @@ import SwiftUI
         }
         panel.orderFrontRegardless()
     }
+
+    /// The copy is made: from here on, keys aren't for the other app, where ⏎ would replace what is selected.
+    func hold() { panel.makeKeyAndOrderFront(nil) }
 
     func ask(_ found: Capture.Found, then: @escaping (Answer) -> Void) {
         turn += 1
@@ -70,6 +74,7 @@ import SwiftUI
         model.accept = { [weak self] in self?.accept() }
         model.cancel = { [weak self] in self?.finish(.cancel) }
         answer = then
+        panel.start = ProcessInfo.processInfo.systemUptime
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -107,6 +112,12 @@ import SwiftUI
 
 private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// When there was something to see. Keys pressed before that say yes to nothing.
+    var start: TimeInterval = .infinity
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.timestamp < start { return }
+        super.sendEvent(event)
+    }
 }
 
 struct CaptureView: View {

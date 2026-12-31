@@ -69,7 +69,7 @@ struct DropReader {
     }
     private static func isImage(_ type: NSPasteboard.PasteboardType) -> Bool { UTType(type.rawValue)?.conforms(to: .image) == true }
 
-    /// TextEdit gives its formatted text, pictures included, only when it's asked a second time.
+    /// TextEdit gives its formatted text, pictures included, only when it's asked a second time, the first time after up to 3 seconds.
     private static func formatted(_ item: NSPasteboardItem) -> Data? {
         guard item.types.contains(.rtfd) else { return nil }
         for _ in 0..<3 { if let data = item.data(forType: .rtfd), !data.isEmpty { return data } }

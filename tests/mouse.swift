@@ -308,8 +308,14 @@ final class Test {
         try? words.rtfdFileWrapper(from: NSRange(location: 0, length: words.length))?.write(to: mixed, originalContentsURL: nil)
         open(mixed)
         press(0, .maskCommand)
-        ask("words-and-picture")
-        press(36, [])
+        pressKeys()
+        pause(1)
+        press(36, [])   // too early, or not: TextEdit takes up to 3 seconds for its first picture
+        if records("Plums with a picture").isEmpty {
+            pause(5)
+            shot("capture-words-and-picture", CGRect(x: 0, y: 0, width: 1100, height: 760))
+            press(36, [])
+        }
         check(until { !records("Plums with a picture").isEmpty && !records("Leaf").isEmpty }, "the keys: words, and the picture among them")
 
         DispatchQueue.main.sync { NSWorkspace.shared.activateFileViewerSelecting([report, notes]) }

@@ -169,6 +169,7 @@ import UniformTypeIdentifiers
             try? await Task.sleep(for: .milliseconds(40))
             let first = board.pasteboardItems?.first, page = first?.data(forType: Post.pasteboardType).map(Post.customData) ?? [:]
             if first?.types.contains(Self.concealed) == true { return Found(refusal: "This is a password, so it isn’t saved.") }
+            if page[Self.wait] == nil { overlay.hold() }   // an app may take seconds to hand over a picture
             found = await read(board, page)
             guard page[Self.wait] != nil else { break }   // the extension is still putting the page together; so far there's its link
             limit = max(1, end.timeIntervalSinceNow)

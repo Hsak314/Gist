@@ -45,7 +45,10 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   open web page or document. ⏎ or the same keys add it, esc doesn't. Files are saved as links to the original, unless they are only there for a while.
   A text remembers its document or web page (right-click). A web page comes whole with extension 2.6, else only its link. Needs Accessibility, which an administrator
   turns on (without it, the keys say so); works while the app is open. Tested on GitHub's Mac with TextEdit, Finder and Chromium; Helium 0.17 with hidden toolbars tells its address too. Never tested: other apps, other apps' full screens,
-  downloading pictures selected in a real page, the keys on a real keyboard. Known limits: in a page's embedded frame, only the link; pictures inside selected text aren't saved.
+  downloading pictures selected in a real page, the keys on a real keyboard. Known limits: in a page's embedded frame, only the link.
+  What 17 apps put on the clipboard was recorded on GitHub's Mac (2026-12-31); `kindChecks` in `SelfTest.swift` repeats it, about 60 kinds. When an app's copies come out wrong, record
+  its types and add them there. Apple's limits: Contacts copies only a name (a drag gives the card), Photos its own version, perhaps smaller. Never tried: Notes with pictures,
+  Mail, Reminders, Numbers, Pages, Keynote, and other makers' apps (WhatsApp, Telegram, Discord, Obsidian, Things).
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
@@ -58,6 +61,8 @@ Older ones: `DECISIONS.md`.
 - 2026-12-31: adding from any app copies as ⌘C does and puts the clipboard back: the one way that works in every app. The owner asked for these keys; an
   app can notice them without a permission, but read and copy only with Accessibility. If nothing is selected, the extension answers that copy with the page, so nothing new listens or talks to the browser.
 - 2026-12-31 (the owner): what is already a file is linked, not copied, when added with the keys: a Finder alias in `Content/`, which finds it after it was renamed. Dropping a file on the window still copies it.
+- 2026-12-31: a selection with pictures among its words becomes several items, the words and each picture: a text's tile and file can't show them. Pictures under 100 pixels in a web page are icons and are left out.
+- 2026-12-31: contacts, events, mails and sounds win over the words beside them; a link that isn't of the web loses to words of several lines, which then keep it as where they're from (Calendar).
 - 2026-12-30: search reads each item once, with macOS's own parts only, and keeps what it read in `Search/` on this Mac, not in the library's folder: it can
   always be made again, and a synced folder stays as the owner sees it.
 - 2026-12-30: Reader follows Apple's design language (the owner): only macOS's own text styles, colours, spacing and controls. Whatever a site
