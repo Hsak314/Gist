@@ -67,10 +67,9 @@ enum Dropped {
     }
 
     static func firstLine(of text: String) -> String? {
-        text.split(whereSeparator: \.isNewline).lazy
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
-            .map { String($0.prefix(120)) }
+        // Not all of it is looked at: it may be a whole book.
+        let line = text.drop(while: \.isWhitespace).prefix(120).prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
+        return line.isEmpty ? nil : line
     }
 
     static func hex(_ color: NSColor) -> String {

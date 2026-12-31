@@ -69,12 +69,21 @@ struct DropReader {
     }
     private static func isImage(_ type: NSPasteboard.PasteboardType) -> Bool { UTType(type.rawValue)?.conforms(to: .image) == true }
 
+    /// TextEdit gives its formatted text, pictures included, only when it's asked a second time.
+    private static func formatted(_ item: NSPasteboardItem) -> Data? {
+        guard item.types.contains(.rtfd) else { return nil }
+        for _ in 0..<3 { if let data = item.data(forType: .rtfd), !data.isEmpty { return data } }
+        return nil
+    }
+
     /// Pictures and files that lie between the words of a formatted text.
     private static func pictures(in item: NSPasteboardItem) -> [Dropped] {
-        guard let data = item.data(forType: .rtfd), let string = NSAttributedString(rtfd: data, documentAttributes: nil) else { return [] }
+        guard let data = formatted(item), let string = NSAttributedString(rtfd: data, documentAttributes: nil) else { return [] }
         var found: [Dropped] = []
+        let isWeb = item.types.contains(.html) || item.types.contains(.init("com.apple.webarchive")), hasWords = string.string.contains { !$0.isWhitespace && $0 != "\u{fffc}" }
         string.enumerateAttribute(.attachment, in: NSRange(location: 0, length: string.length)) { value, _, _ in
             guard let wrapper = (value as? NSTextAttachment)?.fileWrapper, wrapper.isRegularFile, let data = wrapper.regularFileContents, !data.isEmpty else { return }
+            if isWeb, hasWords, isIcon(CGImageSourceCreateWithData(data as CFData, nil)) { return }
             let name = (wrapper.preferredFilename ?? "Image") as NSString
             found.append(.data([(UTType(filenameExtension: name.pathExtension)?.identifier ?? "public.data", data)], title: name.deletingPathExtension, source: nil))
         }
@@ -90,6 +99,12 @@ struct DropReader {
         guard let string = item.string(forType: .URL)?.trimmingCharacters(in: .whitespacesAndNewlines),
               let url = URL(string: string), url.scheme != nil, !url.isFileURL else { return nil }
         return url
+    }
+
+    /// Among the words of a web page, small pictures are icons.
+    static func isIcon(_ source: CGImageSource?) -> Bool {
+        guard let source, let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return min(width, height) < 100
     }
 
     /// Things that apps also describe in words, which say less.
@@ -138,6 +153,7 @@ struct DropReader {
 
     /// Text that is nothing but one address: of a web page, or one that another app opens.
     private static func linkOnly(_ text: String) -> URL? {
+        guard text.utf8.count < 20_000 else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil, let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(), scheme != "file" else { return nil }
@@ -146,7 +162,7 @@ struct DropReader {
     }
 
     private static func richText(_ item: NSPasteboardItem) -> FileWrapper? {
-        if let data = item.data(forType: .rtfd), let string = NSAttributedString(rtfd: data, documentAttributes: nil),
+        if let data = formatted(item), let string = NSAttributedString(rtfd: data, documentAttributes: nil),
            let wrapper = string.rtfdFileWrapper(from: NSRange(location: 0, length: string.length)) {
             wrapper.preferredFilename = "Text.rtfd"
             return wrapper

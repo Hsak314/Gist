@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import UniformTypeIdentifiers
 
 /// Adds what is in front, in any app, with both ⌘ and both ⌥ keys: what is selected, or else the open web page or document. It copies, as ⌘C
 /// does, because that works everywhere, and puts back what was on the clipboard. Files stay where they are: a link to them is saved.
@@ -115,6 +116,7 @@ import ApplicationServices
             if let document = place.document { found.things = [.file(document)] }
             else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = "Only the link: the Gist extension didn’t answer. Reload the extension, then the page" }
         }
+        if found.source == nil { found.source = place.web?.absoluteString }
         if let document = place.document {
             found.source = document.absoluteString
             if case .data(let copies, _, _)? = found.things.first, found.things.count == 1, copies.contains(where: { Self.isWhole($0.data, of: document) }) { found.things = [.file(document)] }
@@ -185,10 +187,14 @@ import ApplicationServices
             found.onlyLink = "Only the link"   // as on a timeline, with the pointer on no post
         }
         // Pictures of a web page: only their addresses are in what it copies, or a smaller version.
-        guard board.pasteboardItems?.count == 1, let html = first?.string(forType: .html), case let pictures = Self.pictures(in: html), !pictures.isEmpty else { return found }
-        let hasWords = first?.string(forType: .string)?.contains { !$0.isWhitespace && $0 != "\u{fffc}" } == true
+        guard board.pasteboardItems?.count == 1, found.things.count < 2, let first else { return found }   // Safari's are among its words already
+        var pictures = first.string(forType: .html).map(Self.pictures) ?? []
+        // Safari copies a picture as its address.
+        if pictures.isEmpty, first.types.contains(.URL), case .link(let url, _)? = found.things.first, Downloads.isPublic(url), UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true { pictures = [url] }
+        guard !pictures.isEmpty else { return found }
+        let hasWords = if case .text? = found.things.first { true } else { false }
         let folder = FileManager.default.temporaryDirectory.appending(path: "Capture-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let files = await downloaded(pictures, in: folder, only: hasWords ? 100 : 1)
+        let files = await downloaded(pictures, in: folder, icons: !hasWords)
         found.temporary = folder
         if hasWords { found.things += files.compactMap(\.self) }
         else if files.contains(where: { $0 != nil }) || !found.things.contains(where: { if case .data = $0 { true } else { false } }) {
@@ -204,8 +210,8 @@ import ApplicationServices
             .filter { Downloads.isPublic($0) && seen.insert($0).inserted }.prefix(20).map { $0 }
     }
 
-    /// In the same order; nil where there was none, or one with a side shorter than `shortest`: among words, those are icons.
-    private func downloaded(_ pictures: [URL], in folder: URL, only shortest: Int) async -> [Dropped?] {
+    /// In the same order; nil where there was none, or only an icon.
+    private func downloaded(_ pictures: [URL], in folder: URL, icons: Bool) async -> [Dropped?] {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var names: Set<String> = []
         let wanted = pictures.map { url in
@@ -219,8 +225,7 @@ import ApplicationServices
                 group.addTask {
                     let media = await downloads.patiently(url.absoluteString, .photo, as: name, in: folder, Progress(totalUnitCount: 100), Downloads.Terms(onlyPublic: true))
                     guard let file = media.file.map({ folder.appending(path: $0) }) else { return (index, nil) }
-                    if shortest > 1, let source = CGImageSourceCreateWithURL(file as CFURL, nil), let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                       let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int, min(width, height) < shortest { return (index, nil) }
+                    if !icons, DropReader.isIcon(CGImageSourceCreateWithURL(file as CFURL, nil)) { return (index, nil) }
                     return (index, .received(file, source: url.absoluteString))
                 }
             }

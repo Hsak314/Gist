@@ -301,6 +301,17 @@ final class Test {
         let link = records("Notes.txt").first
         check(link?.item["linked"] as? String == notes.path, "the keys: a document is a link to the original (\(link?.item["linked"] ?? "no link"))")
 
+        let mixed = folder.appending(path: "Mixed.rtfd"), words = NSMutableAttributedString(string: "Plums with a picture. ")
+        let wrapper = FileWrapper(regularFileWithContents: NSImage(systemSymbolName: "leaf", accessibilityDescription: nil)!.withSymbolConfiguration(.init(pointSize: 200, weight: .regular))!.tiffRepresentation!)
+        wrapper.preferredFilename = "Leaf.tiff"
+        words.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: wrapper)))
+        try? words.rtfdFileWrapper(from: NSRange(location: 0, length: words.length))?.write(to: mixed, originalContentsURL: nil)
+        open(mixed)
+        press(0, .maskCommand)
+        ask("words-and-picture")
+        press(36, [])
+        check(until { !records("Plums with a picture").isEmpty && !records("Leaf").isEmpty }, "the keys: words, and the picture among them")
+
         DispatchQueue.main.sync { NSWorkspace.shared.activateFileViewerSelecting([report, notes]) }
         check(front("com.apple.finder"), "Finder is in front")
         pause(2)

@@ -616,8 +616,18 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         await one("Font Book: the font’s file", [text(font.absoluteString + "#postscript-name=Helvetica")], .file, "Helvetica.ttc")
 
         // Pictures and drawings
-        for (type, ending) in [("public.jpeg", "jpeg"), ("public.heic", "heic"), ("com.compuserve.gif", "gif"), ("org.webmproject.webp", "webp"), ("public.svg-image", "svg"), ("com.adobe.photoshop-image", "psd"), ("public.tiff", "tiff")] { await one("an image: \(ending)", [(type, bits)], .file, "Image", file: "Image.\(ending)", bits) }
-        await one("Preview: a picture in two versions", [("public.tiff", bits), ("public.png", png)], .file, "Image", file: "Image.png", png)
+        func image(_ type: String) -> Data {
+            let data = NSMutableData()
+            guard let picture = NSBitmapImageRep(data: png)?.cgImage, let writer = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else { return bits }
+            CGImageDestinationAddImage(writer, picture, nil)
+            return CGImageDestinationFinalize(writer) ? data as Data : bits
+        }
+        let drawing = Data("<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='200' height='100' fill='teal'/></svg>".utf8)
+        for (type, ending, data) in [("public.jpeg", "jpeg", image("public.jpeg")), ("public.heic", "heic", image("public.heic")), ("com.compuserve.gif", "gif", image("com.compuserve.gif")),
+                                     ("com.adobe.photoshop-image", "psd", image("com.adobe.photoshop-image")), ("public.tiff", "tiff", image("public.tiff")), ("public.svg-image", "svg", drawing), ("org.webmproject.webp", "webp", bits)] {
+            await one("an image: \(ending)\(data == bits ? ", unreadable" : "")", [(type, data)], .file, "Image", file: "Image.\(ending)", data)
+        }
+        await one("Preview: a picture in two versions", [("public.tiff", image("public.tiff")), ("public.png", png)], .file, "Image", file: "Image.png", png)
         await one("a drawing app: PDF before what only it understands", [("com.example.drawing", odd), ("com.adobe.pdf", pdf)], .file, nil, pdf)
         let photos = samples.appending(path: "Some.photoslibrary/resources"), small = photos.appending(path: "3067A89C_4_5005_c.jpeg")
         try fm.createDirectory(at: photos, withIntermediateDirectories: true)
@@ -630,9 +640,11 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         await one("a chart of a spreadsheet", [("com.apple.iwork.tsp-native", odd), ("public.png", png), ("com.adobe.pdf", pdf)], .file, "Image", png)
         await one("Calculator", [text("36"), ("com.apple.Calculator.expression", Data("12*3".utf8))], .text, "36")
         await one("a code editor", [text("  let a = 1\n  let b = 2"), ("public.html", page), ("vscode-editor-data", odd)], .text, "let a = 1", Data("  let a = 1\n  let b = 2".utf8))
-        await one("words of every kind", [text("👩‍👩‍👧 שלום مرحبا 日本語 é")], .text, "👩‍👩‍👧 שלום مرحبا 日本語 é", Data("👩‍👩‍👧 שלום مرحبا 日本語 é".utf8))
+        let began = Date()
+        await one("words of every kind", [text("👩‍👩‍👧 שלום مرحبا 中文 é")], .text, "👩‍👩‍👧 שלום مرحبا 中文 é", Data("👩‍👩‍👧 שלום مرحبا 中文 é".utf8))
         let long = Data(String(repeating: "Many words. ", count: 500_000).utf8)
         await one("a text of 6 MB, whole", [("public.utf8-plain-text", long)], .text, nil, long)
+        check(Date().timeIntervalSince(began) < 3, "from a text of 6 MB: soon (\(Int(Date().timeIntervalSince(began) * 1000)) ms)")
         await one("a title that can’t be a file name", [text("a/b:c\\d"), ("public.vcard", card)], .file, "a/b:c\\d", card)
 
         // Pictures among words
@@ -654,6 +666,11 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(web.items.count == 2 && web.items.allSatisfy { $0.kind == .file && $0.url?.hasPrefix("https://site.example/") == true }, "from a web page: two pictures, and where they are from")
         web = await saved([[html("missing"), ("public.png", png)]])
         check(web.items.count == 1 && sameContent(web.items.first.flatMap(library.fileURL), png), "from a web page: a picture that can’t be downloaded, as it was copied")
+
+        web = await saved([[("public.url", Data("https://site.example/tree.png".utf8)), ("public.url-name", Data("tree.png".utf8)), text("https://site.example/tree.png")]])
+        check(web.items.count == 1 && web.items.first?.kind == .file && sameContent(web.items.first.flatMap(library.fileURL), png), "from Safari: a picture, not only its address")
+        web = await saved([[("com.apple.webarchive", odd), ("com.apple.flat-rtfd", rtfd(mixed)), html("tree.png"), text(mixed.string)]])
+        check(web.items.map(\.kind) == [.text, .file], "from Safari: words, and the picture among them once (\(web.items.map(\.title)))")
 
         // Several at once, and nothing at all
         let several = await saved([[text("One")], [("public.url", Data("https://example.com/a".utf8))], [("public.png", png)], [("com.example.made-up", bits)]]).items
