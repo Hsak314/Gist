@@ -41,8 +41,9 @@ extension Dropped {
             link.page = page.kind.rawValue
             link.snippet = String(page.plainText.prefix(600))
             return Arrival(item: link, web: page.preview)
-        case .text(let text, _):
+        case .text(let text, _, let source):
             var words = item(.text, name)
+            words.url = source
             words.snippet = String(text.prefix(600))
             return Arrival(item: words)
         case .color(let color):

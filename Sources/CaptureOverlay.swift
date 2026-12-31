@@ -98,7 +98,7 @@ import SwiftUI
         case .page(let page):
             return [count(page.plainText.split(whereSeparator: \.isWhitespace).count, "word", "words"), count(page.media.count + page.leaves.count, "picture or video", "pictures and videos")].compactMap { $0 }.joined(separator: ", ")
         case .post(let post): return [count(post.main.media.count, "picture or video", "pictures and videos"), count(post.replies.count, "reply", "replies")].compactMap { $0 }.joined(separator: ", ")
-        case .text(let text, _): return count(text.split(whereSeparator: \.isWhitespace).count, "word", "words") ?? ""
+        case .text(let text, _, _): return count(text.split(whereSeparator: \.isWhitespace).count, "word", "words") ?? ""
         case .link: return found.onlyLink ?? ""
         case .data, .received, .color: return ""
         }

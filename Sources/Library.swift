@@ -322,8 +322,8 @@ final class Library {
                     sum + Int64((try? content.appending(path: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
                 }
                 try Self.webloc(page.url, in: content)
-            case .text(let text, let rich):
-                item = Item(id: id, created: stamp, kind: .text, title: dropped.name, file: "Text.txt", snippet: String(text.prefix(600)))
+            case .text(let text, let rich, let source):
+                item = Item(id: id, created: stamp, kind: .text, title: dropped.name, file: "Text.txt", url: source, snippet: String(text.prefix(600)))
                 try Data(text.utf8).write(to: content.appending(path: "Text.txt"))
                 if let rich, let name = rich.preferredFilename {
                     try rich.write(to: content.appending(path: name), originalContentsURL: nil)

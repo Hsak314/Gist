@@ -459,6 +459,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 
         // Added with the keys: links to files, and where things come from
         await captureChecks(library)
+        try await kindChecks(library, Downloads(web))
 
         // Finding
         if let items = controller?.items {
@@ -568,6 +569,97 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(CaptureOverlay.note(for: Capture.Found(things: [.text("Three short words", rich: nil)])) == "3 words"
               && CaptureOverlay.note(for: Capture.Found(things: [.linked(sunset), .linked(elsewhere)])) == "2 items, as links to the originals"
               && CaptureOverlay.note(for: Capture.Found()).hasPrefix("Nothing to add"), "what the panel says")
+    }
+    /// What many apps put on the clipboard, with the types they use (recorded on GitHub's Mac, or as they document it), and what must become of it.
+    @MainActor private func kindChecks(_ library: Library, _ downloads: Downloads) async throws {
+        let capture = Capture(library: library, downloads: downloads) { _ in }
+        func saved(_ items: [[(String, Data)]]) async -> (items: [Item], found: Capture.Found) {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.clearContents()
+            board.writeObjects(items.map { pairs in
+                let item = NSPasteboardItem()
+                for (type, data) in pairs { item.setData(data, forType: .init(type)) }
+                return item
+            })
+            let found = await capture.read(board, [:]), before = Set(library.items.map(\.id))
+            library.save(found.things, from: found.source)
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            return (library.items.filter { !before.contains($0.id) }.reversed(), found)   // in the order they were in
+        }
+        func text(_ string: String) -> (String, Data) { ("public.utf8-plain-text", Data(string.utf8)) }
+        /// One thing in, one item out: its kind, its title, and the bytes of its file.
+        func one(_ name: String, _ pairs: [(String, Data)], _ kind: Item.Kind, _ title: String?, file: String? = nil, _ bytes: Data? = nil, url: String? = nil) async {
+            let got = await saved([pairs]).items, item = got.first
+            let isRight = got.count == 1 && item?.kind == kind && (title == nil || item?.title == title) && (file == nil || item?.file == file) && (url == nil || item?.url == url)
+            check(isRight && (bytes == nil || sameContent(item.flatMap(library.fileURL), bytes!)),
+                  "from \(name)\(isRight ? "" : ": \(got.map { "\($0.kind) “\($0.title)” \($0.file ?? "") \($0.url ?? "")" })")")
+        }
+        let png = Self.photo(), pdf = Self.pdf(), bits = Data([1, 2, 3, 4]), odd = Data("bplist00".utf8)
+        let page = Data("<p>One</p>".utf8), rtf = Data(#"{\rtf1\ansi One}"#.utf8)
+
+        // Contacts, events, messages, sound: the thing itself, not the words beside it
+        let card = Data("BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEND:VCARD".utf8), event = Data("BEGIN:VCALENDAR\nEND:VCALENDAR".utf8), mail = Data("From: ada@example.com\nSubject: Hello\n\nHi".utf8)
+        await one("a contacts app: the card, not only the name", [text("Ada Lovelace"), ("public.vcard", card)], .file, "Ada Lovelace", file: "Ada Lovelace.vcf", card)
+        await one("a calendar app: the event", [text("Lunch\nTomorrow"), ("com.apple.ical.ics", event)], .file, "Lunch", file: "Lunch.ics", event)
+        await one("a mail app: the message", [text("Hello"), ("com.apple.mail.email", mail)], .file, "Hello", file: "Hello.eml", mail)
+        await one("a sound editor", [("public.mp3", bits), text("Take 3")], .file, "Take 3", file: "Take 3.mp3", bits)
+        await one("a video editor", [("com.apple.quicktime-movie", bits)], .file, nil, bits)
+        await one("Calendar: what the event is, and its link", [("com.apple.calendar.pasteboard.event", odd), text("Lunch with Ada\nScheduled: Dec 31, 2026 at 12:00 PM to 1:00 PM"), ("public.rtf", rtf), ("public.url", Data("ical://occurrence/B27E?method=show".utf8))],
+                  .text, "Lunch with Ada", url: "ical://occurrence/B27E?method=show")
+
+        // Links that open in other apps
+        for link in ["mailto:ada@example.com", "tel:+15550100", "obsidian://open?vault=Notes&file=A", "things:///show?id=abc", "magnet:?xt=urn:btih:abc", "ftp://example.com/a"] { await one("text that is only \(link.prefix { $0 != ":" }):", [text(link)], .link, nil, url: link) }
+        for words in ["Note: buy pears", "std::vector", "a://", "12:30", "TODO:", "C:/Files/a.txt", "http://", "key:value"] { await one("text that is no link: \(words)", [text(words)], .text, words) }
+        await one("a task app: its title and link", [("public.url", Data("things:///show?id=abc".utf8)), text("Buy pears")], .link, "Buy pears", url: "things:///show?id=abc")
+        let font = URL(filePath: "/System/Library/Fonts/Helvetica.ttc")
+        await one("Font Book: the font’s file", [text(font.absoluteString + "#postscript-name=Helvetica")], .file, "Helvetica.ttc")
+
+        // Pictures and drawings
+        for (type, ending) in [("public.jpeg", "jpeg"), ("public.heic", "heic"), ("com.compuserve.gif", "gif"), ("org.webmproject.webp", "webp"), ("public.svg-image", "svg"), ("com.adobe.photoshop-image", "psd"), ("public.tiff", "tiff")] { await one("an image: \(ending)", [(type, bits)], .file, "Image", file: "Image.\(ending)", bits) }
+        await one("Preview: a picture in two versions", [("public.tiff", bits), ("public.png", png)], .file, "Image", file: "Image.png", png)
+        await one("a drawing app: PDF before what only it understands", [("com.example.drawing", odd), ("com.adobe.pdf", pdf)], .file, nil, pdf)
+        let photos = samples.appending(path: "Some.photoslibrary/resources"), small = photos.appending(path: "3067A89C_4_5005_c.jpeg")
+        try fm.createDirectory(at: photos, withIntermediateDirectories: true)
+        try bits.write(to: small)
+        await one("Photos: the picture, not the name of its file in there", [("public.jpeg", png), ("public.file-url", Data(small.absoluteString.utf8))], .file, "Image", png)
+
+        // Words, with what each app adds
+        await one("Notes", [("com.apple.notes.richtext", odd), ("public.rtf", rtf), text("One")], .text, "One")
+        await one("a spreadsheet: its cells as text, not as a picture", [text("One\t2\nThree\t4"), ("public.html", page), ("public.rtf", rtf), ("com.adobe.pdf", pdf), ("public.png", png)], .text, "One\t2")
+        await one("a chart of a spreadsheet", [("com.apple.iwork.tsp-native", odd), ("public.png", png), ("com.adobe.pdf", pdf)], .file, "Image", png)
+        await one("Calculator", [text("36"), ("com.apple.Calculator.expression", Data("12*3".utf8))], .text, "36")
+        await one("a code editor", [text("  let a = 1\n  let b = 2"), ("public.html", page), ("vscode-editor-data", odd)], .text, "let a = 1", Data("  let a = 1\n  let b = 2".utf8))
+        await one("words of every kind", [text("👩‍👩‍👧 שלום مرحبا 日本語 é")], .text, "👩‍👩‍👧 שלום مرحبا 日本語 é", Data("👩‍👩‍👧 שלום مرحبا 日本語 é".utf8))
+        let long = Data(String(repeating: "Many words. ", count: 500_000).utf8)
+        await one("a text of 6 MB, whole", [("public.utf8-plain-text", long)], .text, nil, long)
+        await one("a title that can’t be a file name", [text("a/b:c\\d"), ("public.vcard", card)], .file, "a/b:c\\d", card)
+
+        // Pictures among words
+        let mixed = NSMutableAttributedString(string: "Before. "), wrapper = FileWrapper(regularFileWithContents: png)
+        wrapper.preferredFilename = "Tree.png"
+        mixed.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: wrapper)))
+        let only = mixed.attributedSubstring(from: NSRange(location: 8, length: 1))
+        mixed.append(NSAttributedString(string: " After."))
+        func rtfd(_ string: NSAttributedString) -> Data { string.rtfd(from: NSRange(location: 0, length: string.length)) ?? Data() }
+        let both = await saved([[("com.apple.flat-rtfd", rtfd(mixed)), text(mixed.string)]]).items
+        check(both.map(\.kind) == [.text, .file] && both.last?.title == "Tree" && sameContent(both.last.flatMap(library.fileURL), png) && both.first?.snippet?.contains("\u{fffc}") == false, "from a document: words, and the picture among them (\(both.map(\.title)))")
+        await one("a document: only a picture", [("com.apple.flat-rtfd", rtfd(only)), text(only.string)], .file, "Tree", file: "Tree.png", png)
+
+        PretendWeb.photo = png
+        func html(_ names: String...) -> (String, Data) { ("public.html", Data(names.map { "<img src=\"https://site.example/\($0)\">" }.joined(separator: "<p>x</p>").utf8)) }
+        var web = await saved([[text("Some words"), html("tree.png", "missing"), ("org.chromium.source-url", Data("https://site.example/walk".utf8))]])
+        check(web.items.map(\.kind) == [.text, .file] && web.items.first?.url == "https://site.example/walk" && sameContent(web.items.last.flatMap(library.fileURL), png), "from a web page: words, their page, and the picture among them (\(web.items.map(\.title)))")
+        web = await saved([[html("tree.png", "big/two.png")]])
+        check(web.items.count == 2 && web.items.allSatisfy { $0.kind == .file && $0.url?.hasPrefix("https://site.example/") == true }, "from a web page: two pictures, and where they are from")
+        web = await saved([[html("missing"), ("public.png", png)]])
+        check(web.items.count == 1 && sameContent(web.items.first.flatMap(library.fileURL), png), "from a web page: a picture that can’t be downloaded, as it was copied")
+
+        // Several at once, and nothing at all
+        let several = await saved([[text("One")], [("public.url", Data("https://example.com/a".utf8))], [("public.png", png)], [("com.example.made-up", bits)]]).items
+        check(several.map(\.kind) == [.text, .link, .file, .file], "four different things at once (\(several.map(\.kind)))")
+        let none = await saved([[text("")]])
+        check(none.items.isEmpty && none.found.things.isEmpty, "an empty text: nothing to add")
     }
     private func sameContent(_ file: URL?, _ data: Data) -> Bool { file.flatMap { try? Data(contentsOf: $0) } == data }
 

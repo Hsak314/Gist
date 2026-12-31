@@ -50,7 +50,8 @@ enum Dropped {
     case link(URL, title: String?)
     case post(Post)
     case page(Page)
-    case text(String, rich: FileWrapper?)
+    /// `source`: what it describes, as an event in Calendar.
+    case text(String, rich: FileWrapper?, source: String? = nil)
     case color(NSColor)
 
     var name: String {
@@ -60,7 +61,7 @@ enum Dropped {
         case .link(let url, let title): title ?? url.absoluteString
         case .post(let post): post.headline
         case .page(let page): page.title
-        case .text(let text, _): Dropped.firstLine(of: text) ?? "Text"
+        case .text(let text, _, _): Dropped.firstLine(of: text) ?? "Text"
         case .color(let color): Dropped.hex(color)
         }
     }

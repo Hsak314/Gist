@@ -21,11 +21,12 @@ import ApplicationServices
 
     private let library: Library, show: (UUID) -> Void
     private let overlay = CaptureOverlay()
-    private let downloads = Downloads()
+    private let downloads: Downloads
     private var monitors: [Any] = [], isHeld = false, work: Task<Void, Never>?
 
-    init(library: Library, show: @escaping (UUID) -> Void) {
+    init(library: Library, downloads: Downloads = Downloads(), show: @escaping (UUID) -> Void) {
         self.library = library
+        self.downloads = downloads
         self.show = show
     }
 
@@ -174,18 +175,25 @@ import ApplicationServices
         return found
     }
 
-    private func read(_ board: NSPasteboard, _ page: [String: String]) async -> Found {
+    func read(_ board: NSPasteboard, _ page: [String: String]) async -> Found {
         var found = Found()
-        let first = board.pasteboardItems?.first
-        if board.pasteboardItems?.count == 1, first?.string(forType: .string)?.allSatisfy(\.isWhitespace) != false, let html = first?.string(forType: .html), case let pictures = Self.pictures(in: html), !pictures.isEmpty {
-            return await downloaded(pictures)
-        }
+        let first = board.pasteboardItems?.first, drop = DropReader(board)
         found.source = first?.string(forType: .init("org.chromium.source-url"))
-        found.things = DropReader(board).ready
+        found.things = drop.ready + drop.promises.compactMap(\.fallback)   // only a drag makes the other app write its files
         if case .link(let url, nil)? = found.things.first, page[Self.title] != nil {   // the extension's, without the page
             found.things = [.link(url, title: page[Self.title].flatMap(Dropped.firstLine))]
             found.onlyLink = "Only the link"   // as on a timeline, with the pointer on no post
         }
+        // Pictures of a web page: only their addresses are in what it copies, or a smaller version.
+        guard board.pasteboardItems?.count == 1, let html = first?.string(forType: .html), case let pictures = Self.pictures(in: html), !pictures.isEmpty else { return found }
+        let hasWords = first?.string(forType: .string)?.contains { !$0.isWhitespace && $0 != "\u{fffc}" } == true
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Capture-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let files = await downloaded(pictures, in: folder, only: hasWords ? 100 : 1)
+        found.temporary = folder
+        if hasWords { found.things += files.compactMap(\.self) }
+        else if files.contains(where: { $0 != nil }) || !found.things.contains(where: { if case .data = $0 { true } else { false } }) {
+            found.things = zip(pictures, files).map { $1 ?? .link($0, title: nil) }
+        }   // else the copied picture itself will do
         return found
     }
 
@@ -196,19 +204,30 @@ import ApplicationServices
             .filter { Downloads.isPublic($0) && seen.insert($0).inserted }.prefix(20).map { $0 }
     }
 
-    private func downloaded(_ pictures: [URL]) async -> Found {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "Capture-\(UUID().uuidString)", directoryHint: .isDirectory)
+    /// In the same order; nil where there was none, or one with a side shorter than `shortest`: among words, those are icons.
+    private func downloaded(_ pictures: [URL], in folder: URL, only shortest: Int) async -> [Dropped?] {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var found = Found(temporary: folder), names: Set<String> = []
-        for url in pictures {
+        var names: Set<String> = []
+        let wanted = pictures.map { url in
             var name = String(url.deletingPathExtension().lastPathComponent.map { "/:".contains($0) ? "-" : $0 }.prefix(60)).trimmingCharacters(in: ["."])
             if name.isEmpty { name = "Picture" }
             while !names.insert(name).inserted { name += " \(names.count)" }
-            let media = await downloads.patiently(url.absoluteString, .photo, as: name, in: folder, Progress(totalUnitCount: 100), Downloads.Terms(onlyPublic: true))
-            if let file = media.file { found.things.append(.received(folder.appending(path: file), source: url.absoluteString)) }
-            else { found.things.append(.link(url, title: nil)) }
+            return (url, name)
         }
-        return found
+        return await withTaskGroup(of: (Int, Dropped?).self) { [downloads] group in
+            for (index, (url, name)) in wanted.enumerated() {
+                group.addTask {
+                    let media = await downloads.patiently(url.absoluteString, .photo, as: name, in: folder, Progress(totalUnitCount: 100), Downloads.Terms(onlyPublic: true))
+                    guard let file = media.file.map({ folder.appending(path: $0) }) else { return (index, nil) }
+                    if shortest > 1, let source = CGImageSourceCreateWithURL(file as CFURL, nil), let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                       let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int, min(width, height) < shortest { return (index, nil) }
+                    return (index, .received(file, source: url.absoluteString))
+                }
+            }
+            var found = [Dropped?](repeating: nil, count: wanted.count)
+            for await (index, thing) in group { found[index] = thing }
+            return found
+        }
     }
 
     /// As it was. Marked, so that apps that keep a history of the clipboard don't list it again.

@@ -45,8 +45,10 @@ struct DropReader {
                 ready.append(.file(file))
             } else if let receiver, !Self.promisesOnlyABookmark(item) {
                 promises.append(Promise(receiver: receiver, source: Self.webURL(item)?.absoluteString, fallback: Self.contents(of: item, color: color, orAnything: false)))
-            } else if let contents = Self.contents(of: item, color: color) {
-                ready.append(contents)
+            } else {
+                let pictures = Self.pictures(in: item)
+                if let contents = Self.contents(of: item, color: color, hasPictures: !pictures.isEmpty) { ready.append(contents) }
+                ready += pictures
             }
         }
     }
@@ -55,9 +57,28 @@ struct DropReader {
         for type in [NSPasteboard.PasteboardType.fileURL, .URL] {
             guard let string = item.string(forType: type), let url = URL(string: string), url.isFileURL else { continue }
             let path = (url as NSURL).filePathURL ?? url   // file-reference URLs carry an id, not a name
+            // Photos hands over the picture, and where its own small version of it lies.
+            if path.path.contains(".photoslibrary/"), item.types.contains(where: isImage) { return nil }
             if FileManager.default.fileExists(atPath: path.path) { return path }
         }
+        // Font Book writes the address of a font as text.
+        if let text = item.string(forType: .string), text.hasPrefix("file:///"), !text.contains(where: \.isWhitespace), let url = URL(string: text), FileManager.default.fileExists(atPath: url.path) {
+            return URL(filePath: url.path)
+        }
         return nil
+    }
+    private static func isImage(_ type: NSPasteboard.PasteboardType) -> Bool { UTType(type.rawValue)?.conforms(to: .image) == true }
+
+    /// Pictures and files that lie between the words of a formatted text.
+    private static func pictures(in item: NSPasteboardItem) -> [Dropped] {
+        guard let data = item.data(forType: .rtfd), let string = NSAttributedString(rtfd: data, documentAttributes: nil) else { return [] }
+        var found: [Dropped] = []
+        string.enumerateAttribute(.attachment, in: NSRange(location: 0, length: string.length)) { value, _, _ in
+            guard let wrapper = (value as? NSTextAttachment)?.fileWrapper, wrapper.isRegularFile, let data = wrapper.regularFileContents, !data.isEmpty else { return }
+            let name = (wrapper.preferredFilename ?? "Image") as NSString
+            found.append(.data([(UTType(filenameExtension: name.pathExtension)?.identifier ?? "public.data", data)], title: name.deletingPathExtension, source: nil))
+        }
+        return found
     }
 
     /// Browsers can promise a .webloc for a dragged link; the link itself is worth more.
@@ -71,10 +92,20 @@ struct DropReader {
         return url
     }
 
-    /// The item's own contents, richest meaning first: link, colour, text, picture, then anything at all.
-    private static func contents(of item: NSPasteboardItem, color: NSColor?, orAnything: Bool = true) -> Dropped? {
-        let text = item.string(forType: .string)
+    /// Things that apps also describe in words, which say less.
+    private static let whole: [UTType] = [.contact, .calendarEvent, .message, .audiovisualContent]
+
+    /// The item's own contents, richest meaning first: a contact and the like, link, colour, text, picture, then anything at all.
+    private static func contents(of item: NSPasteboardItem, color: NSColor?, orAnything: Bool = true, hasPictures: Bool = false) -> Dropped? {
+        // Where a picture or file is in a text, macOS puts this sign.
+        let text = item.string(forType: .string).map { hasPictures ? $0.replacingOccurrences(of: "\u{fffc}", with: "").trimmingCharacters(in: .whitespacesAndNewlines) : $0 }
+        for type in item.types {
+            guard let kind = UTType(type.rawValue), whole.contains(where: kind.conforms), kind.preferredFilenameExtension != nil, let data = item.data(forType: type), !data.isEmpty else { continue }
+            return .data([(type.rawValue, data)], title: text.flatMap(Dropped.firstLine) ?? Self.title(kind), source: nil)
+        }
         if let url = webURL(item) {
+            // An event in Calendar: the link opens it, and the words say what it is.
+            if !["http", "https"].contains(url.scheme?.lowercased()), let text, text.split(whereSeparator: \.isNewline).count > 1 { return .text(text, rich: richText(item), source: url.absoluteString) }
             let names = [item.string(forType: .init("public.url-name")), text]
             let title = names.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty && $0 != url.absoluteString && $0 != item.string(forType: .URL) }
@@ -85,7 +116,8 @@ struct DropReader {
             if let url = linkOnly(text) { return .link(url, title: nil) }
             return .text(text, rich: richText(item))
         }
-        let images = item.types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
+        if hasPictures { return nil }
+        let images = item.types.filter(isImage)
         if let type = images.first(where: { $0 != .tiff }) ?? images.first, let data = item.data(forType: type) {
             return .data([(type.rawValue, data)], title: "Image", source: nil)
         }
@@ -94,17 +126,23 @@ struct DropReader {
         let everything = item.types.compactMap { type in
             item.data(forType: type).flatMap { $0.isEmpty ? nil : (type: type.rawValue, data: $0) }
         }
-        guard let first = everything.first else { return nil }
-        let title = UTType(first.type)?.localizedDescription ?? "Item"
-        return .data(everything, title: title.prefix(1).uppercased() + title.dropFirst(), source: nil)
+        // What other apps can open comes before what only that app understands.
+        let known = everything.filter { UTType($0.type)?.preferredFilenameExtension != nil }, sorted = known + everything.filter { UTType($0.type)?.preferredFilenameExtension == nil }
+        guard let first = sorted.first else { return nil }
+        return .data(sorted, title: title(UTType(first.type)), source: nil)
+    }
+    private static func title(_ type: UTType?) -> String {
+        let title = type?.localizedDescription ?? "Item"
+        return title.prefix(1).uppercased() + title.dropFirst()
     }
 
-    /// Text that is nothing but one web address.
+    /// Text that is nothing but one address: of a web page, or one that another app opens.
     private static func linkOnly(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil, let url = URL(string: trimmed),
-              ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else { return nil }
-        return url
+              let scheme = url.scheme?.lowercased(), scheme != "file" else { return nil }
+        if ["http", "https"].contains(scheme) { return url.host() != nil ? url : nil }
+        return ["mailto", "tel", "magnet"].contains(scheme) || scheme.count > 1 && trimmed.hasPrefix("\(url.scheme!)://") && trimmed.count > scheme.count + 3 ? url : nil
     }
 
     private static func richText(_ item: NSPasteboardItem) -> FileWrapper? {
