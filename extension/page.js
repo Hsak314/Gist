@@ -80,9 +80,36 @@
       for (const box of [parent, parent.parentElement, parent.parentElement?.parentElement]) if (box && box !== document.body && box !== document.documentElement) boxes.set(box, (boxes.get(box) ?? 0) + 1);
     }
     const [best, count] = [...boxes].sort((a, b) => b[1] - a[1] || (a[0].contains(b[0]) ? 1 : -1))[0] ?? [];   // of equals the innermost
-    const tops = best ? [...best.querySelectorAll('img')].map(i => i.getBoundingClientRect()).filter(r => r.width > 1 && r.height > 1).map(r => Math.round(r.top)) : [];
-    if (new Set(tops).size < tops.length || (weights.get(best) ?? 0) < whole * 0.4) return null;   // beside each other, or a small part of the page: pictures to leaf through
+    const shown = best ? [...best.querySelectorAll('img')].map(i => i.getBoundingClientRect()).filter(r => r.width > 1 && r.height > 1) : [];
+    // Beside each other, or a small part of the page: pictures to leaf through. A chapter can have more words in its comments than it has pictures, but it's long.
+    if (new Set(shown.map(r => Math.round(r.top))).size < shown.length) return null;
+    if ((weights.get(best) ?? 0) < whole * 0.4 && shown.reduce((sum, r) => sum + r.height, 0) < innerHeight * 3) return null;
     return count >= 4 && tidy(best.innerText).length < 60 * count && best.querySelectorAll('img').length < count * 1.5 ? best : null;
+  };
+
+  // What people say below a chapter, which is outside its pictures. How sites mark that: Webtoon, WordPress.
+  const TALK = [
+    { all: '.comment_area', one: '.wcc_CommentItem__root', by: '.wcc_CommentHeader__name', when: 'time', text: '.wcc_TextContent__content > span:not([class*="badges"])', likes: '.wcc_CommentReaction__action', count: '#commentCount' },
+    { all: '#comments, .comments-area', one: 'li.comment', by: '.fn', when: 'time, .comment-meta a', text: '.comment-content, .comment-text', likes: null, count: null },
+  ];
+  const talk = add => {
+    for (const site of TALK) {
+      const place = document.querySelector(site.all);
+      if (!place) continue;
+      const list = [...place.querySelectorAll(site.one)].slice(0, MOST_COMMENTS).flatMap(e => {
+        // Not what is in an answer inside it.
+        const own = selector => [...e.querySelectorAll(selector)].filter(n => n.closest(site.one) === e), by = tidy(own(site.by)[0]?.textContent ?? ''), when = tidy(own(site.when)[0]?.textContent ?? '');
+        const lines = own(site.text).map(n => n.innerText.trim()).filter(Boolean).join('\n').split('\n'), likes = site.likes ? tidy(own(site.likes)[0]?.textContent ?? '') : '';
+        const pictures = own(`${site.text}, .wcc_CommentItem__inside`).flatMap(n => [...n.querySelectorAll('img')]).filter((n, i, all) => all.indexOf(n) === i && isLarge(n)).map(n => add('photo', address(n))).filter(m => m !== null);
+        if (!by || !lines[0] && !pictures.length) return [];
+        return [{ t: 'div', s: 'person', c: [{ t: 'div', s: 'name', c: [{ t: 'strong', c: [by] }, ...(when ? [{ t: 'span', s: 'small', c: [` ${when}`] }] : [])] },
+          ...(lines[0] ? [{ t: 'p', c: lines.flatMap((l, i) => [...(i ? [{ t: 'br' }] : []), l]) }] : []), ...pictures.map(m => ({ t: 'media', m })),
+          ...(/^\d+$/.test(likes) && likes !== '0' ? [{ t: 'div', s: 'small', c: [`${Number(likes).toLocaleString('en')} ${likes === '1' ? 'like' : 'likes'}`] }] : [])] }];
+      });
+      const count = site.count && tidy(document.querySelector(site.count)?.textContent ?? '');
+      if (list.length) return [{ t: 'div', c: [{ t: 'h2', c: [count ? `${count} comments` : 'Comments'] }, ...list] }];   // together, as a page that starts with a person is a film
+    }
+    return [];
   };
 
   const rootOf = () => {
@@ -317,6 +344,7 @@
       takesAll = true;
       try { return describe(); } finally { takesAll = false; }
     }
+    if (!film && root === strip()) content.push(...talk(add));
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
@@ -495,6 +523,7 @@
       else {
         dataTransfer.setData(TYPE, json);
         if (filmID() && !document.querySelector('ytd-comment-thread-renderer')) tell('Without comments: they weren’t loaded yet');
+        if (document.querySelector('#comment_module') && !document.querySelector('.wcc_CommentItem__root')) tell('Without comments: they weren’t loaded yet');
         if (page.unread) tell(`${page.unread} pictures aren’t loaded: scroll to the end first`);
       }
     } catch (error) { console.warn('Gist: only the link comes along.', error); tell('Only the link'); }
