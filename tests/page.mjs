@@ -135,7 +135,7 @@ check(/<img[^>]*src="gist:\d" width="300" height="200">/.test(look.html) && look
 check(look.html.includes('<x-box><template shadowrootmode="open"><style>gist-sheets:0</style>') && look.shadows[0][0].css.includes('green'), 'own look: parts with styles of their own');
 
 // What real sites did wrong once (tests/sites)
-const show = async (address, body) => { await context.route(`${address}**`, route => route.fulfill(new URL(route.request().url()).pathname === '/' ? { contentType: 'text/html; charset=utf-8', body: `<!doctype html>${body}` } : { contentType: 'image/svg+xml', body: image(600, 400) }));
+const show = async (address, body) => { await context.route(`${address}**`, route => route.fulfill(new URL(route.request().url()).pathname === '/' ? { contentType: 'text/html; charset=utf-8', body: `<!doctype html>${body}` } : { contentType: 'image/svg+xml', body: route.request().url().includes('/small') ? image(60, 60) : image(600, 400) }));
   await page.goto(address); return (await drag(page)).page; };
 p = await show('https://sites.example/', `<title>Sites</title><style>:root { --all: italic 20px serif } .mine { font: var(--all); font-weight: 700 } [hidden].stays { display: block }</style>
   <div class="bar backdrop-blur" style="position:fixed;top:0"><nav>Top menu</nav></div><div class=stays hidden>Still here</div><input type=checkbox id=c><script>c.checked = true</script>
@@ -151,10 +151,11 @@ check(text(p).includes('In a form') && text(p).length > 200, 'a page in a form, 
 
 // A chapter with many comments below it, marked up as on Webtoon
 const said = (name, words, likes) => `<li class="wcc_CommentItem__root"><div class="wcc_CommentItem__inside"><div class="wcc_CommentHeader__root"><span class="wcc_CommentHeader__name">${name}</span><time>Nov 07, 2014</time></div><div class="wcc_CommentBody__root"><p class="wcc_TextContent__content"><span class="wcc_CommentBody__badges">TOP</span><span>${words}</span></p></div><button>Replies 152</button><button class="wcc_CommentReaction__action"><span>${likes}</span></button><button class="wcc_CommentReaction__action"><span>335</span></button></div></li>`;
-p = await show('https://toon.example/', `<title>Ep. 1</title><div class=viewer><div id=_imageList>${[1, 2, 3, 4, 5].map(n => `<img src="/${n}.png" width=700 height=1000 style="display:block">`).join('')}</div></div><div>Share this series</div>
+p = await show('https://toon.example/', `<title>Ep. 1</title><div class=episodes>${Array.from({ length: 450 }, (_, i) => `<img src="/small${i}.png" width=30 height=30>`).join('')}</div><div class=viewer><div id=_imageList>${[1, 2, 3, 4, 5].map(n => `<img src="/${n}.png" width=700 height=1000 style="display:block">`).join('')}</div></div><div>Share this series</div>
   <div class=comment_area><h2>COMMENTS</h2><span id=commentCount>8,147</span><div id=comment_module><ul>${said('Ada', 'A legend.<br>Second line', 72396)}${Array.from({ length: 30 }, (_, i) => said(`Bob ${i}`, words, 0)).join('')}</ul></div></div>`);
 const talk = p.content.at(-1).c, ada = JSON.stringify(talk[1]);
 check(p.media.length === 5 && !text(p).includes('Share this'), 'a chapter with more comments than pictures: its pictures, without what surrounds it');
+check([1, 2, 3, 4, 5].every(n => p.original.files.includes(`https://toon.example/${n}.png`)) && p.original.files.length === 400, 'own look: with too many pictures, the largest ones');
 check(talk[0].c[0] === '8,147 comments' && talk.length === 21 && ada.includes('"Ada"') && ada.includes('"A legend.",{"t":"br"},"Second line"') && ada.includes('72,396 likes') && !/TOP|Replies|335/.test(ada) && !p.content.some(n => n.s === 'person'), `and the first 20 comments, as people (${ada})`);
 
 await browser.close();
