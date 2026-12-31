@@ -93,8 +93,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             $0.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         }
         _ = add("Edit") {
+            for (title, action, key) in [("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v")] {   // for the search field
+                $0.addItem(withTitle: title, action: action, keyEquivalent: key)
+            }
             $0.addItem(withTitle: "Delete", action: #selector(ItemsViewController.delete(_:)), keyEquivalent: "\u{8}")
             $0.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
+            $0.addItem(.separator())
+            $0.addItem(withTitle: "Find", action: #selector(ItemsWindowController.find(_:)), keyEquivalent: "f")
         }
         NSApp.windowsMenu = add("Window") {
             $0.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

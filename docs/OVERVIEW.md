@@ -15,7 +15,7 @@ One "bin" on the Mac where everything worth saving for later gets deposited.
 
 ## 3. Current state: version 0.2 (2026-12-26)
 One window, "Items": drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
-items to the Trash. Double-click opens an item; dragging a tile copies it into another app. Not yet: previewing, pasting, search or shortcut.
+items to the Trash. Double-click opens an item; dragging a tile copies it into another app. ⌘F finds. Not yet: previewing, pasting or shortcut.
 Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
 
 | File (`Sources/`) | Responsibility |
@@ -37,6 +37,7 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `PostWindow.swift` | The special view of a saved post. |
 | `Library.swift` | Saving, deleting, moving, failures, noticing changes from outside. |
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
+| `Search.swift` | Reads what is in each item, in the background, and finds it. |
 | `LibraryPanel.swift` | Library Folder…: where it is, moving it. |
 | `Stream.swift` | Joins a video that a site offers only as a stream. |
 | `Arrival.swift` | What hovers or is being saved, for its tile. |
@@ -52,6 +53,9 @@ Built in the local `Staging/` and moved in one step, so an item is either whole 
 Never edit an item in place bit by bit: put changes together and write once. Changes from outside (Finder, another Mac) come through
 FSEvents. Files that are only in iCloud aren't downloaded for the overview. Files are copies (APFS clones); originals are never moved.
 Aliases and symbolic links save the real thing.
+
+**Search:** `Search/<id>.json` beside `Staging/`, always on this Mac: the words of an item and what its first pictures show. Read again when the item's main
+file changed or `Search.version` went up; can be deleted at any time.
 
 **Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`. An older version shows it as a link.
 **Pages:** a `link` whose `item.json` also says `page`, with `page.json`, `Page.html`, `Page.txt` and folders with the files in `Content/`.

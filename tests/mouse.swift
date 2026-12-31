@@ -291,6 +291,15 @@ final class Test {
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
 
         shot("window", bin)
+        press(3, .maskCommand)   // ⌘F
+        for key: CGKeyCode in [12, 32, 31, 17, 14] { press(key, []) }   // quote
+        pause(1)
+        shot("search", bin)
+        check(dropped(from: 0)?.texts == ["A quote"], "⌘F and a word: what was found comes first and can be dragged out")
+        press(3, .maskCommand)
+        press(53, [])   // esc
+        pause(1)
+        check(dropped(from: 0)?.files == ["Dear Bin"], "esc: everything is there again")
         click(tile(4), times: 2)
         var view: CGRect?
         check(until { view = pid().flatMap { windows(of: $0).first { $0.width == 600 && $0.height > 500 } }; return view != nil }, "double-click a post: its own view opens")

@@ -1,7 +1,10 @@
 import AppKit
 
 /// The one window: everything saved, newest first. The whole window accepts drops.
-final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate {
+    let items: ItemsViewController
+    private let searchItem = NSSearchToolbarItem(itemIdentifier: .init("Search"))
+
     init(library: Library) {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 880, height: 600),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -14,7 +17,8 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
         window.toolbar?.allowsUserCustomization = false
         window.animationBehavior = .documentWindow
         window.isReleasedWhenClosed = false
-        window.contentViewController = ItemsViewController(library: library)
+        items = ItemsViewController(library: library)
+        window.contentViewController = items
         window.setContentSize(CGSize(width: 880, height: 600))
         window.contentMinSize = CGSize(width: 400, height: 320)
         window.center()
@@ -22,15 +26,19 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
         window.delegate = self
         window.setFrameAutosaveName("Items")
         toolbar.delegate = self
+        searchItem.searchField.delegate = self
+        searchItem.searchField.placeholderString = "Search"
+        items.onSearchEnd = { [weak self] in self?.endSearch() }
         for (index, id) in Self.toolbarItems.enumerated() { toolbar.insertItem(withItemIdentifier: id, at: index) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     private static let callsItem = NSToolbarItem.Identifier("Calls")
-    private static let toolbarItems = [NSToolbarItem.Identifier.flexibleSpace, callsItem]
+    private static let toolbarItems = [NSToolbarItem.Identifier.flexibleSpace, callsItem, .init("Search")]
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
+        if id == searchItem.itemIdentifier { return searchItem }
         guard id == Self.callsItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = "Calls"
@@ -39,6 +47,23 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
         item.isBordered = true
         item.action = #selector(AppDelegate.showCalls(_:))   // found through the responder chain
         return item
+    }
+
+    // MARK: Searching
+
+    @objc func find(_ sender: Any?) { searchItem.beginSearchInteraction() }
+    func controlTextDidChange(_ notification: Notification) { items.query = searchItem.searchField.stringValue }
+    func searchFieldDidEndSearching(_ sender: NSSearchField) { items.query = sender.stringValue }   // its ✕, or esc
+    /// ⏎ and ↓ go on to what was found.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:))].contains(selector), !textView.hasMarkedText() else { return false }
+        items.selectFirst()
+        return true
+    }
+    private func endSearch() {
+        searchItem.searchField.stringValue = ""
+        searchItem.endSearchInteraction()
+        items.query = ""
     }
 
     /// Hidden rather than closed: same native animation, and the Dock icon brings it straight back.
@@ -57,9 +82,15 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private var arriving: [UUID: Arrival] = [:]   // and what only hovers
     private var hovering: [Arrival] = []
     private var postWindows: [UUID: NSWindowController] = [:]   // of posts and pages
+    private let search: Search
+    private var found: [UUID]?   // while something is looked for: the best first
+    var onSearchEnd: () -> Void = {}
+    /// What is looked for. Only spaces: nothing.
+    var query = "" { didSet { if query != oldValue { look() } } }
 
     init(library: Library) {
         self.library = library
+        search = Search(folder: library.searchFolder)
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -96,6 +127,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
             let ids = hovering.map(\.item.id)
             hovering = []
             let saved = library.save(from: pasteboard, as: ids)
+            if saved, found != nil { onSearchEnd() }   // or what was just saved would vanish
             if !saved { reload(animated: true); explainEmptyDrop() }
             return saved
         }
@@ -103,10 +135,49 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        library.onChange = { [weak self] in self?.reload(animated: true) }
+        library.onChange = { [weak self] in self?.changed() }
+        search.onChange = { [weak self] in if self?.found != nil { self?.look() } }
         library.onFailures = { [weak self] in self?.explain($0) }
         library.onQuestion = { [weak self] in self?.ask($0, $1, $2, $3) }
         reload(animated: false)
+        read()
+    }
+
+    // MARK: Searching
+
+    private var lastRead: [Item] = [], lastFolder: URL?
+    var isReading: Bool { search.isReading }
+    /// What the window shows, in order.
+    var shown: [Item] { source.snapshot().itemIdentifiers.compactMap { byID[$0] } }
+    private func changed() {
+        reload(animated: true)
+        read()
+    }
+    /// Lets Search read what is new.
+    private func read() {
+        guard library.items != lastRead || library.itemsFolder != lastFolder else { return }   // progress of a save, not a new item
+        (lastRead, lastFolder) = (library.items, library.itemsFolder)
+        search.update(lastRead.map { Search.Source(item: $0, content: library.content(of: $0)) })
+        if found != nil { look() }
+    }
+    private func look() {
+        guard !query.allSatisfy(\.isWhitespace) else {
+            search.cancel()
+            found = nil
+            return reload(animated: true)
+        }
+        search.find(query, in: library.items) { [weak self] ids in
+            guard let self else { return }
+            let isNew = found != ids
+            found = ids
+            reload(animated: true)
+            if isNew, let top = grid.enclosingScrollView { grid.scroll(CGPoint(x: 0, y: -top.contentInsets.top)) }
+        }
+    }
+    func selectFirst() {
+        guard grid.numberOfItems(inSection: 0) > 0 else { return }
+        if grid.selectionIndexPaths.isEmpty { grid.selectItems(at: [IndexPath(item: 0, section: 0)], scrollPosition: .nearestHorizontalEdge) }
+        view.window?.makeFirstResponder(grid)
     }
 
     private static func layout() -> NSCollectionViewLayout {
@@ -134,7 +205,11 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         arriving = Dictionary(uniqueKeysWithValues: coming.map { ($0.item.id, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([0])
-        snapshot.appendItems((library.items + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
+        if let found {
+            snapshot.appendItems(hovering.map(\.item.id) + found.filter { byID[$0] != nil })
+        } else {
+            snapshot.appendItems((library.items + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
+        }
         let moves = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         source.apply(snapshot, animatingDifferences: moves)
         // What has arrived keeps its tile.
@@ -142,6 +217,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
             if let path = source.indexPath(for: id), let tile = grid.item(at: path) as? ItemTile { fill(tile, id) }
         }
         empty.isHidden = snapshot.numberOfItems > 0
+        empty.show(noResults: found != nil && !library.items.isEmpty)
         view.window?.subtitle = library.saving == 0 ? "" : library.saving == 1 ? "Saving…" : "Saving \(library.saving) items…"
     }
 
@@ -367,15 +443,21 @@ final class DropHighlight: NSView {
 }
 
 final class EmptyView: NSView {
+    private let symbol = NSImageView(), title = NSTextField(labelWithString: ""), hint = NSTextField(labelWithString: "")
+
+    func show(noResults: Bool) {
+        symbol.image = NSImage(systemSymbolName: noResults ? "magnifyingglass" : "tray.and.arrow.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 44, weight: .regular))
+        title.stringValue = noResults ? "No Results" : "No Items"
+        hint.stringValue = noResults ? "Check the spelling or try another word." : "Drag anything here to save it."
+    }
+
     init() {
         super.init(frame: .zero)
-        let symbol = NSImageView(image: NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: nil)!
-            .withSymbolConfiguration(.init(pointSize: 44, weight: .regular))!)
+        show(noResults: false)
         symbol.contentTintColor = .tertiaryLabelColor
-        let title = NSTextField(labelWithString: "No Items")
         title.font = .systemFont(ofSize: 20, weight: .semibold)
         title.textColor = .secondaryLabelColor
-        let hint = NSTextField(labelWithString: "Drag anything here to save it.")
         hint.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [symbol, title, hint])
         stack.orientation = .vertical

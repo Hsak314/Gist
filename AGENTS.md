@@ -37,15 +37,19 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
   puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
+- **Search** (⌘F): every word of titles, texts, PDFs, documents, posts, pages and names in folders; the words in pictures and what pictures show,
+  as macOS names it (in English only). Best first. Not yet: by meaning, sound, videos. A text edited in another app is read again after the next save or start.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
 - Open: after editing an opened item, its tile keeps showing the old text or picture (a picture until the app restarts). Dragging a link
   or the handle in Helium becomes slow over other apps; cause unknown.
-- Next, asked for by the owner: in this order: a look by the owner at Reader; then finding anything by meaning, on this Mac only: words, pictures, sound, videos. Then the name.
+- Next, asked for by the owner: a look by the owner at Reader; finding anything by meaning, on this Mac only: words, pictures, sound, videos (begun: see Search). Then the name.
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-30: search reads each item once, with macOS's own parts only, and keeps what it read in `Search/` on this Mac, not in the library's folder: it can
+  always be made again, and a synced folder stays as the owner sees it.
 - 2026-12-30: Reader follows Apple's design language (the owner): only macOS's own text styles, colours, spacing and controls. Whatever a site
   did, it becomes one of a few standard parts: title, two kinds of headings, text, small print, list, quote, code, table, box, person.
 - 2026-12-31: a page is saved as a description of its parts, from which the app itself writes `Page.html`. So nothing of the site can run,

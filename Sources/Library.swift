@@ -20,6 +20,8 @@ final class Library {
     var onChange: () -> Void = {}
     var onFailures: ([(name: String, error: Error)]) -> Void = { _ in }
 
+    /// What Search has read. Always on this Mac, also when the items are in iCloud Drive.
+    let searchFolder: URL
     private let staging: URL
     private let deleting: URL   // never cleaned up on its own: a failed delete may leave an item here
     private let discard: (URL) throws -> Void
@@ -41,6 +43,7 @@ final class Library {
     init(root: URL = Library.defaultRoot, folder: URL? = nil, downloads: Downloads = Downloads(),
          discard: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         itemsFolder = folder ?? root.appending(path: "Items", directoryHint: .isDirectory)
+        searchFolder = root.appending(path: "Search", directoryHint: .isDirectory)
         staging = root.appending(path: "Staging", directoryHint: .isDirectory)
         deleting = root.appending(path: "Deleting", directoryHint: .isDirectory)
         self.discard = discard

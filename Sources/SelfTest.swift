@@ -456,6 +456,45 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(again.items == library.items, "library: a second Mac sees the same items")
         check((try? Library(root: folder.appending(path: "Third"), folder: folder.appending(path: "Not there"))) == nil, "library: a missing folder is reported, not replaced")
 
+        // Finding
+        if let items = controller?.items {
+            let ticket = await drop("picture with words", raw([("public.png", Self.photo(saying: "Boarding pass Lisbon"))])).first
+            for _ in 0..<900 where items.isReading { try await Task.sleep(for: .milliseconds(50)) }
+            check(!items.isReading, "search: everything was read")
+            /// What the window shows for this.
+            func found(_ query: String) async -> [Item] {
+                items.query = ""
+                items.query = query
+                try? await Task.sleep(for: .milliseconds(300))
+                return items.shown
+            }
+            check(await found("simple possible").first?.kind == .text, "search: words in a text, in any order")
+            check(await found("INVOICE 0042").contains { $0.title == "Invoice.pdf" }, "search: words in a PDF")
+            check(await found("fish chips").contains { $0.id == walked?.id }, "search: words in a web page")
+            check(await found("reader20").contains { $0.id == posted?.id }, "search: someone who answered a post")
+            check(await found("lisbon").map(\.id) == [ticket?.id].compactMap { $0 }, "search: words in a picture")
+            check(await found("ete").first?.title == "Notes été 日本.txt", "search: without accents")
+            check(await found("日本").first?.title == "Notes été 日本.txt", "search: in Japanese")
+            check(await found("deep.txt").contains { $0.title == "Project" }, "search: a file in a folder")
+            check(await found("nvoice").isEmpty, "search: not the middle of a word")
+            check(await found("invoice").first?.title.hasPrefix("Invoice") == true, "search: what has it in its title comes first")
+            check(await found("zzzz").isEmpty, "search: nothing found")
+            try draw("search-nothing", dark: false)
+            _ = await found("invoice")
+            try await Task.sleep(for: .seconds(1))   // previews
+            try draw("search", dark: true)
+            let new = await drop("text saved while searching") { $0.setString("Quite another thing", forType: .string) }.first
+            items.query = ""
+            check(items.shown.first?.id == new?.id && items.shown.count == library.items.count, "search: ended, everything is there again")
+            for _ in 0..<200 where items.isReading { try await Task.sleep(for: .milliseconds(50)) }
+            let kept = try fm.contentsOfDirectory(atPath: library.searchFolder.path).count
+            check(kept == library.items.count, "search: remembers \(kept) of \(library.items.count) items, outside the library's folder")
+            let second = Search(folder: library.searchFolder), began = Date()
+            second.update(library.items.map { Search.Source(item: $0, content: library.content(of: $0)) })
+            while second.isReading { try await Task.sleep(for: .milliseconds(5)) }
+            check(Date().timeIntervalSince(began) < 1, "search: nothing is read twice (\(Int(Date().timeIntervalSince(began) * 1000)) ms after reopening)")
+        }
+
         // Looks
         try await Task.sleep(for: .seconds(2))   // previews
         try draw("light", dark: false)
@@ -552,7 +591,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         return Data(number(body.count) + body)
     }
 
-    private static func photo() -> Data {
+    private static func photo(saying words: String = "") -> Data {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         NSGraphicsContext.saveGraphicsState()
@@ -560,6 +599,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         NSGradient(colors: [.systemIndigo, .systemPink, .systemOrange])!.draw(in: CGRect(x: 0, y: 0, width: 1200, height: 800), angle: 270)
         NSColor.systemYellow.setFill()
         NSBezierPath(ovalIn: CGRect(x: 480, y: 160, width: 240, height: 240)).fill()
+        (words as NSString).draw(at: CGPoint(x: 120, y: 560), withAttributes: [.font: NSFont.systemFont(ofSize: 80, weight: .bold), .foregroundColor: NSColor.white])
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])!
     }
