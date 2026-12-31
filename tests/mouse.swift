@@ -353,7 +353,7 @@ final class Test {
         func front() -> String? { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
         guard until(30, { shown().contains { $0.width > 700 } }) else { check(false, "Bin's window appears"); finish() }
         pause(2)
-        DispatchQueue.main.sync { NSWorkspace.shared.activateFileViewerSelecting([app]) }
+        DispatchQueue.main.sync { _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate() }   // without a window, which would cover Bin later
         check(until { front() == "com.apple.finder" }, "the keys without Accessibility: Finder is in front")
         pause(1)
         let before = shown().count
