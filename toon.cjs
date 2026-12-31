@@ -9,4 +9,6 @@ console.log('ITEM', await p.evaluate(() => { const l = document.querySelector('[
 await p.evaluate(s => new Function(s)(), fs.readFileSync('extension/page.js', 'utf8'));
 const j = await p.evaluate(() => { const d = new DataTransfer(); document.documentElement.lastElementChild.dispatchEvent(new DragEvent('dragstart', { dataTransfer: d, cancelable: true })); return d.getData('application/x-gist-page'); });
 const g = j && JSON.parse(j); console.log('SAVED', j.length, g && JSON.stringify(g.content).slice(0, 2600), g?.media.length, 'original has comments', /omment/.test(g?.original?.html ?? ''));
+const h = g.original.html, i = h.indexOf('id="_imageList"'); console.log('HTML', h.slice(i - 100, i + 900).replace(/\n/g, ' ')); console.log('REAL', await p.evaluate(() => [...document.querySelectorAll('#_imageList img')].slice(0, 2).map(e => e.outerHTML + ' ' + JSON.stringify(e.getBoundingClientRect()) + ' ' + e.naturalWidth + 'x' + e.naturalHeight).join(' ')));
+console.log('FILES', g.original.files.slice(0, 6).join(' '));
 await b.close(); })().catch(e => { console.log('ERR', e.message.slice(0, 500)); process.exit(0); });
