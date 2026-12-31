@@ -155,9 +155,9 @@ import UniformTypeIdentifiers
         for _ in 0..<50 where !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskAlternate]) { try? await Task.sleep(for: .milliseconds(10)) }
         let board = NSPasteboard.general, before = board.changeCount
         let kept = (board.pasteboardItems ?? []).map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } }
-        defer { if board.changeCount != before { Self.restore(kept, to: board) } }
+        defer { if board.changeCount != before { Self.restore(kept, to: board) } else { undoLate(kept, on: board, before) } }
         let end = Date().addingTimeInterval(12)
-        var found = Found(), limit = place.copies == true ? 3 : 0.8
+        var found = Found(), limit = place.copies == true ? 3 : place.web != nil ? 2.5 : 0.8   // a busy browser is slow
         while Date() < end {
             let count = board.changeCount
             Self.pressCopy()
@@ -233,6 +233,17 @@ import UniformTypeIdentifiers
             var found = [Dropped?](repeating: nil, count: wanted.count)
             for await (index, thing) in group { found[index] = thing }
             return found
+        }
+    }
+
+    /// The other app may still answer after Gist gave up. While the panel asks, nobody else copies.
+    private func undoLate(_ kept: [[(NSPasteboard.PasteboardType, Data)]], on board: NSPasteboard, _ before: Int) {
+        Task {
+            for n in 0..<100 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if board.changeCount != before { return Self.restore(kept, to: board) }
+                if n > 2, !overlay.isAsking { return }
+            }
         }
     }
 
