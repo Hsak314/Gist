@@ -60,7 +60,11 @@ import SwiftUI
             return
         }
         let now = Date()
-        model.arrivals = found.things.enumerated().map { $1.arrival(UUID(), now.addingTimeInterval(Double($0) / 1000)) }
+        model.arrivals = found.things.enumerated().map { index, thing in
+            var arrival = thing.arrival(UUID(), now.addingTimeInterval(Double(index) / 1000))
+            if arrival.item.url == nil, arrival.item.linked == nil { arrival.item.url = found.source }   // as it will be saved
+            return arrival
+        }
         isAlready = found.already != nil
         model.action = isAlready ? "Show" : "Add"
         model.accept = { [weak self] in self?.accept() }
@@ -95,7 +99,7 @@ import SwiftUI
             return [count(page.plainText.split(whereSeparator: \.isWhitespace).count, "word", "words"), count(page.media.count + page.leaves.count, "picture or video", "pictures and videos")].compactMap { $0 }.joined(separator: ", ")
         case .post(let post): return [count(post.main.media.count, "picture or video", "pictures and videos"), count(post.replies.count, "reply", "replies")].compactMap { $0 }.joined(separator: ", ")
         case .text(let text, _): return count(text.split(whereSeparator: \.isWhitespace).count, "word", "words") ?? ""
-        case .link: return found.onlyLink ? "Only the link: the Gist extension didn’t answer on this page" : ""
+        case .link: return found.onlyLink ?? ""
         case .data, .received, .color: return ""
         }
     }

@@ -41,6 +41,11 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   as macOS names it (in English only). Best first. All words are read before any picture: a new build's first pictures
   take macOS about a minute, later ones well under a second. Not yet: by meaning, sound, videos. A text edited in another app is read again after the next save or start.
   Pictures can only be tested on a real Mac (`tests/signed.sh`): macOS reads none on GitHub's virtual ones.
+- **Adding from any app**: both ⌘ and both ⌥ keys at once. A panel shows what would be added: what is selected (text, files, pictures), or else the
+  open web page or document. ⏎ or the same keys add it, esc doesn't. Files are saved as links to the original, unless they are only there for a while.
+  A text remembers its document or web page (right-click). A web page comes whole with extension 2.6, else only its link. Needs Accessibility, which an administrator
+  turns on; works while the app is open. Tested on GitHub's Mac with TextEdit, Finder and Chromium. Never tested: other apps, other apps' full screens,
+  downloading pictures selected in a real page, the keys on a real keyboard. Known limits: in a page's embedded frame, only the link; pictures inside selected text aren't saved.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
@@ -50,6 +55,9 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-31: adding from any app copies as ⌘C does and puts the clipboard back: the one way that works in every app. The owner asked for these keys; an
+  app can only notice them, and copy, with Accessibility. If nothing is selected, the extension answers that copy with the page, so nothing new listens or talks to the browser.
+- 2026-12-31 (the owner): what is already a file is linked, not copied, when added with the keys: a Finder alias in `Content/`, which finds it after it was renamed. Dropping a file on the window still copies it.
 - 2026-12-30: search reads each item once, with macOS's own parts only, and keeps what it read in `Search/` on this Mac, not in the library's folder: it can
   always be made again, and a synced folder stays as the owner sees it.
 - 2026-12-30: Reader follows Apple's design language (the owner): only macOS's own text styles, colours, spacing and controls. Whatever a site

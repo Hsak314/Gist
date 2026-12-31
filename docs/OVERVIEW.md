@@ -15,7 +15,7 @@ One "bin" on the Mac where everything worth saving for later gets deposited.
 
 ## 3. Current state: version 0.2 (2026-12-26)
 One window, "Items": drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
-items to the Trash. Double-click opens an item; dragging a tile copies it into another app. ⌘F finds. Not yet: previewing, pasting or shortcut.
+items to the Trash. Double-click opens an item; dragging a tile copies it into another app. ⌘F finds. Both ⌘ and both ⌥ keys add what is in front in any app. Not yet: previewing or pasting.
 Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
 
 | File (`Sources/`) | Responsibility |
@@ -37,6 +37,8 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `PostWindow.swift` | The special view of a saved post. |
 | `Library.swift` | Saving, deleting, moving, failures, noticing changes from outside. |
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
+| `Capture.swift` | Adding from any app: the keys, copying what is selected, the web page or document in front. |
+| `CaptureOverlay.swift` | The panel that shows it and asks. |
 | `Search.swift` | Reads what is in each item, in the background, and finds it. |
 | `LibraryPanel.swift` | Library Folder…: where it is, moving it. |
 | `Stream.swift` | Joins a video that a site offers only as a stream. |
@@ -51,7 +53,8 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 `~/Library/Application Support/local.gist.mac/Items/` until the owner chooses another folder (Library Folder…, ⌘,), such as iCloud Drive.
 Built in the local `Staging/` and moved in one step, so an item is either whole or absent, and a synced folder changes once per item.
 Never edit an item in place bit by bit: put changes together and write once. Changes from outside (Finder, another Mac) come through
-FSEvents. Files that are only in iCloud aren't downloaded for the overview. Files are copies (APFS clones); originals are never moved.
+FSEvents. Files that are only in iCloud aren't downloaded for the overview. Files dropped on the window are copies (APFS clones); originals are never moved. With `linked` in `item.json`, the file in
+`Content/` is a Finder alias and the thing itself stays where it was.
 Aliases and symbolic links save the real thing.
 
 **Search:** `Search/<id>.json` beside `Staging/`, always on this Mac: the words of an item and what its first pictures show. Read again when the item's main
@@ -59,7 +62,7 @@ file changed or `Search.version` went up; can be deleted at any time.
 
 **Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`. An older version shows it as a link.
 **Pages:** a `link` whose `item.json` also says `page`, with `page.json`, `Page.html`, `Page.txt` and folders with the files in `Content/`.
-The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
+The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else, `ask.js` answers the keys in both. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
 `tests/sites/` compiles the app's own page code on Linux (`linux/` stands in for AppKit and the downloads) and saves real sites with it: `build.sh`, `run.mjs`, `sites.txt`.

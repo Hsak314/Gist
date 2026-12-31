@@ -12,8 +12,8 @@ import ApplicationServices
         var source: String?
         /// Already saved: a link to this file.
         var already: UUID?
-        /// It's a web page, but only its address could be had.
-        var onlyLink = false
+        /// It's a web page, but only its address could be had: what the panel says about it.
+        var onlyLink: String?
         /// Pictures downloaded for this.
         var temporary: URL?
         var refusal: String?
@@ -106,7 +106,7 @@ import ApplicationServices
         var found = place.copies == false ? Found() : await copied(place)   // some apps beep when there is nothing to copy
         if found.things.isEmpty, found.refusal == nil {
             if let document = place.document { found.things = [.file(document)] }
-            else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = true }
+            else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = "Only the link: the Gist extension didn’t answer on this page" }
         }
         if let document = place.document {
             found.source = document.absoluteString
@@ -178,7 +178,7 @@ import ApplicationServices
         found.things = DropReader(board).ready
         if case .link(let url, nil)? = found.things.first, page[Self.title] != nil {   // the extension's, without the page
             found.things = [.link(url, title: page[Self.title].flatMap(Dropped.firstLine))]
-            found.onlyLink = true
+            found.onlyLink = "Only the link"   // as on a timeline, with the pointer on no post
         }
         return found
     }
