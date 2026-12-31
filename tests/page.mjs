@@ -149,5 +149,13 @@ check(text(p).includes('Named oddly') && text(p).includes('Title') && JSON.strin
 p = await show('https://form.example/', `<title>Form</title><form><h1>In a form</h1><p>${words}</p><p>${words}</p></form><div id=slides>${[1, 2, 3, 4, 5].map(n => `<img src="/${n}.png" width=600 height=400 style="display:inline-block">`).join('')}</div><p>${words.repeat(12)}</p>`);
 check(text(p).includes('In a form') && text(p).length > 200, 'a page in a form, with pictures to leaf through');
 
+// A chapter with many comments below it, marked up as on Webtoon
+const said = (name, words, likes) => `<li class="wcc_CommentItem__root"><div class="wcc_CommentItem__inside"><div class="wcc_CommentHeader__root"><span class="wcc_CommentHeader__name">${name}</span><time>Nov 07, 2014</time></div><div class="wcc_CommentBody__root"><p class="wcc_TextContent__content"><span class="wcc_CommentBody__badges">TOP</span><span>${words}</span></p></div><button>Replies 152</button><button class="wcc_CommentReaction__action"><span>${likes}</span></button><button class="wcc_CommentReaction__action"><span>335</span></button></div></li>`;
+p = await show('https://toon.example/', `<title>Ep. 1</title><div class=viewer><div id=_imageList>${[1, 2, 3, 4, 5].map(n => `<img src="/${n}.png" width=700 height=1000 style="display:block">`).join('')}</div></div><div>Share this series</div>
+  <div class=comment_area><h2>COMMENTS</h2><span id=commentCount>8,147</span><div id=comment_module><ul>${said('Ada', 'A legend.<br>Second line', 72396)}${Array.from({ length: 30 }, (_, i) => said(`Bob ${i}`, words, 0)).join('')}</ul></div></div>`);
+const talk = p.content.at(-1).c, ada = JSON.stringify(talk[1]);
+check(p.media.length === 5 && !text(p).includes('Share this'), 'a chapter with more comments than pictures: its pictures, without what surrounds it');
+check(talk[0].c[0] === '8,147 comments' && talk.length === 21 && ada.includes('"Ada"') && ada.includes('"A legend.",{"t":"br"},"Second line"') && ada.includes('72,396 likes') && !/TOP|Replies|335/.test(ada) && !p.content.some(n => n.s === 'person'), `and the first 20 comments, as people (${ada})`);
+
 await browser.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);
