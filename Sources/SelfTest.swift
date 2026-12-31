@@ -457,6 +457,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(again.items == library.items, "library: a second Mac sees the same items")
         check((try? Library(root: folder.appending(path: "Third"), folder: folder.appending(path: "Not there"))) == nil, "library: a missing folder is reported, not replaced")
 
+        // Added with the keys: links to files, and where things come from
+        await captureChecks(library)
+
         // Finding
         if let items = controller?.items {
             let ticket = await drop("picture with words", raw([("public.png", Self.photo(saying: "Boarding pass Lisbon"))])).first
@@ -486,6 +489,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(await found("deep.txt").contains { $0.title == "Project" }, "search: a file in a folder")
             check(await found("nvoice").isEmpty, "search: not the middle of a word")
             check(await found("invoice").first?.title.hasPrefix("Invoice") == true, "search: what has it in its title comes first")
+            check(await found("zucchini").map(\.title) == ["Moved.txt"], "search: words in a linked file")
             check(await found("zzzz").isEmpty, "search: nothing found")
             try draw("search-nothing", dark: false)
             _ = await found("invoice")
@@ -513,6 +517,59 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let afterDelete = try Library(root: folder.appending(path: "After"), folder: library.itemsFolder)
         check(!library.items.contains(gone) && afterDelete.items == library.items, "delete: gone, the rest intact")
     }
+
+    // MARK: Adding from other apps (the keys, the copying and the panel itself: tests/mouse.swift)
+
+    @MainActor private func captureChecks(_ library: Library) async {
+        func add(_ things: [Dropped], from source: String? = nil) async -> Item? {
+            let before = Set(library.items.map(\.id))
+            library.save(things, from: source)
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            return library.items.first { !before.contains($0.id) }
+        }
+        check(Capture.areKeys(0x180178) && !Capture.areKeys(0x180138) && !Capture.areKeys(0x1a017a), "keys: both ⌘ and both ⌥, not three of them, not with ⇧")
+
+        let place = samples.appending(path: "Kept here.txt"), words = Data("Zucchini and other things".utf8)
+        try? words.write(to: place)
+        let linked = await add([.linked(place)])
+        let alias = linked.map { library.content(of: $0).appending(path: "Kept here.txt") }
+        check((try? alias?.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true, "link to a file: the library has an alias, not a copy")
+        check(linked.flatMap(library.fileURL)?.resolvingSymlinksInPath().path == place.resolvingSymlinksInPath().path && sameContent(linked.flatMap(library.fileURL), words), "link to a file: opens the original")
+        check((linked.flatMap(library.pasteboardWriter) as? NSURL)?.lastPathComponent == "Kept here.txt", "link to a file: dragged out, it's the original")
+        let elsewhere = samples.appending(path: "Moved.txt")
+        try? fm.moveItem(at: place, to: elsewhere)
+        check(linked.flatMap(library.fileURL)?.lastPathComponent == "Moved.txt", "link to a file: found after it was renamed")
+        try? fm.moveItem(at: elsewhere, to: samples.appending(path: "Away"))
+        try? fm.moveItem(at: samples.appending(path: "Away"), to: elsewhere)
+        let folderLink = await add([.linked(samples.appending(path: "Project"))])
+        check(folderLink.flatMap(library.fileURL)?.lastPathComponent == "Project", "link to a folder")
+        if let linked, let folderLink {
+            library.delete([linked.id, folderLink.id])
+            check(fm.fileExists(atPath: elsewhere.path) && fm.fileExists(atPath: samples.appending(path: "Project/Inner/deep.txt").path), "link to a file: deleting it leaves the original")
+        }
+        _ = await add([.linked(elsewhere)])
+        let short = samples.appending(path: "Gone soon.txt")
+        try? words.write(to: short)
+        let lost = await add([.linked(short)])
+        try? fm.removeItem(at: short)
+        check(lost.map { library.fileURL(of: $0) == nil && library.existingFile(of: $0) == nil } == true, "link to a file: says so when the original is gone")
+        if let lost { library.delete([lost.id]) }
+
+        let quote = await add([.text("From a report", rich: nil)], from: place.absoluteString)
+        check(quote?.url == place.absoluteString && quote?.origin == "Kept here.txt", "text from a document: remembers which")
+        check(Capture.stays(URL.homeDirectory.appending(path: "Documents/a.txt")) && !Capture.stays(FileManager.default.temporaryDirectory.appending(path: "a.png"))
+              && !Capture.stays(URL.libraryDirectory.appending(path: "Containers/a.png")) && Capture.stays(URL.libraryDirectory.appending(path: "Mobile Documents/com~apple~CloudDocs/a.png")), "files that apps put somewhere for a while are copied")
+        check(Capture.pictures(in: #"<meta charset='utf-8'><img src="https://a.example/x.png?a=1&amp;b=2" alt=""><p><IMG class=y src="https://a.example/z.jpg"><img src="http://192.168.1.1/p.png">"#).map(\.absoluteString)
+              == ["https://a.example/x.png?a=1&b=2", "https://a.example/z.jpg"], "selected pictures of a web page")
+        check(Place.address(written: "example.com/a?b=1")?.absoluteString == "https://example.com/a?b=1" && Place.address(written: "http://a.example")?.scheme == "http"
+              && Place.address(written: "two words") == nil && Place.address(written: "word") == nil && Place.address(written: "chrome://settings") == nil, "what an address bar says")
+        let sunset = samples.appending(path: "Sunset.png")
+        check(Capture.isWhole(Self.photo(), of: sunset) && !Capture.isWhole(Self.photo(), of: samples.appending(path: "Invoice.pdf")), "a copied picture and the file it's from")
+        check(CaptureOverlay.note(for: Capture.Found(things: [.text("Three short words", rich: nil)])) == "3 words"
+              && CaptureOverlay.note(for: Capture.Found(things: [.linked(sunset), .linked(elsewhere)])) == "2 items, as links to the originals"
+              && CaptureOverlay.note(for: Capture.Found()).hasPrefix("Nothing to add"), "what the panel says")
+    }
+    private func sameContent(_ file: URL?, _ data: Data) -> Bool { file.flatMap { try? Data(contentsOf: $0) } == data }
 
     // MARK: Calls (never touches the Mac's real sound: made-up samples and decisions only)
 

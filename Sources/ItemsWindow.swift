@@ -105,6 +105,8 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         let menu = NSMenu()
         menu.addItem(withTitle: "Delete", action: #selector(delete(_:)), keyEquivalent: "").image =
             NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        menu.addItem(withTitle: "Show Original", action: #selector(showOriginal(_:)), keyEquivalent: "").image =
+            NSImage(systemSymbolName: "arrow.up.forward.app", accessibilityDescription: nil)
         grid.menu = menu
         grid.delegate = self
         grid.setDraggingSourceOperationMask(.copy, forLocal: false)   // never a move: the saved item stays
@@ -247,7 +249,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         switch item.kind {
         case .file, .text:
             guard let file = library.existingFile(of: item) else {
-                return explain([(item.title, CocoaError(.fileNoSuchFile))])
+                return explain([(item.title, item.linked == nil ? CocoaError(.fileNoSuchFile) : Library.Failure.originalGone)])
             }
             NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration())   // macOS itself says so if no app can open it
         case .link:
@@ -283,6 +285,29 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         grid.dragBegan = true
     }
 
+    /// Where an item came from: the linked file or the document in Finder, or the web page.
+    private var original: (item: Item, place: URL)? {
+        guard grid.selectionIndexPaths.count == 1, let item = grid.selectionIndexPaths.first.flatMap(item(at:)), item.kind != .link else { return nil }
+        guard let place = item.linked.map({ URL(filePath: $0) }) ?? item.url.flatMap(URL.init(string:)), place.isFileURL || ["http", "https"].contains(place.scheme) else { return nil }
+        return (item, place)
+    }
+    @objc private func showOriginal(_ sender: Any?) {
+        guard let (item, place) = original else { return }
+        guard place.isFileURL else { NSWorkspace.shared.open(place); return }
+        let file = item.linked == nil ? place : library.fileURL(of: item) ?? place
+        guard FileManager.default.fileExists(atPath: file.path) else { return explain([(item.title, Library.Failure.originalGone)]) }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    /// Selects one that is saved, for Capture.
+    func reveal(_ id: UUID) {
+        if found != nil { onSearchEnd() }
+        guard let path = source.indexPath(for: id) else { return }
+        grid.deselectAll(nil)
+        grid.selectItems(at: [path], scrollPosition: .centeredVertically)
+        view.window?.makeFirstResponder(grid)
+    }
+
     // MARK: Deleting
 
     @objc func delete(_ sender: Any?) {
@@ -292,7 +317,11 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action != #selector(delete(_:)) || !grid.selectionIndexPaths.isEmpty
+        if menuItem.action == #selector(showOriginal(_:)) {
+            menuItem.isHidden = original == nil
+            menuItem.title = original?.place.isFileURL == false ? "Open Web Page" : "Show Original in Finder"
+        }
+        return menuItem.action != #selector(delete(_:)) || !grid.selectionIndexPaths.isEmpty
     }
 
     // MARK: Problems and questions
@@ -304,9 +333,17 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         alert.informativeText = "“\(name)” waits until you decide."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Don’t Save").keyEquivalent = "\u{1b}"
+        surface()
         if let window = view.window, window.isVisible {
             alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
         } else { answer(alert.runModal() == .alertFirstButtonReturn) }
+    }
+
+    /// Another app is in front after a capture: the window comes up over it, without taking the keyboard.
+    private func surface() {
+        guard !NSApp.isActive, SelfTest.requestedFolder == nil else { return }
+        view.window?.orderFrontRegardless()
+        NSApp.requestUserAttention(.informationalRequest)
     }
 
     private func explain(_ failures: [(name: String, error: Error)]) {
@@ -329,6 +366,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
     private func present(_ alert: NSAlert) {
         // After the drop has returned, so the other app isn't kept waiting.
         DispatchQueue.main.async { [self] in
+            surface()
             if let window = view.window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
         }
     }

@@ -47,6 +47,9 @@ kill $self 2> /dev/null || true
 cat "$tmp/self/result.txt"; print
 tail -1 "$tmp/self/result.txt" | grep -q '^ALL PASS' || good=
 
+# As the owner does in System Settings: the app may read what is selected in others. These Macs let their own list be changed.
+defaults write $IDENTIFIER ToldAboutCapture -bool YES
+sudo -n sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier) values ('kTCCServiceAccessibility', '$IDENTIFIER', 0, 2, 4, 1, 'UNUSED')" || print 'Accessibility could not be turned on'
 print '== Mouse'
 "$tmp/mouse" "$app" "$HOME/Library/Application Support/$IDENTIFIER" "$(<$tmp/browser)" "$bin/extension" "$tmp" || good=
 [[ -n $good ]]

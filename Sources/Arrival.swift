@@ -19,6 +19,10 @@ extension Dropped {
         switch self {
         case .file(let url), .received(let url, _):
             return Arrival(item: item(.file, url.lastPathComponent), file: url)
+        case .linked(let url):
+            var link = item(.file, url.lastPathComponent)
+            link.linked = url.path
+            return Arrival(item: link, file: url)
         case .data(let representations, let title, _):
             return Arrival(item: item(.file, title), image: representations.first.flatMap { NSImage(data: $0.data) })
         case .link(let url, let title):

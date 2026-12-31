@@ -80,7 +80,7 @@ final class Search {
                 let id = source.item.id, changed = Self.changed(source)
                 if let before = had[id], before == changed { return }
                 if let entry = (try? Data(contentsOf: folder.appending(path: "\(id.uuidString).json"))).flatMap({ try? JSONDecoder().decode(Entry.self, from: $0) }),
-                   entry.version == Self.version, entry.changed == changed, entry.problem == nil { return tell(source, entry) }
+                   entry.version == Self.version, entry.changed == changed && entry.problem == nil || Self.isGone(source) { return tell(source, entry) }
                 guard let read = Self.read(source, changed, pictures: false) else { return }   // still only in iCloud: another time
                 if read.hasPictures { withPictures.append((source, changed)); tell(source, read.entry) } else { keep(source, read.entry) }
             }
@@ -100,9 +100,13 @@ final class Search {
         }
     }
 
+    /// The original of a link to a file, not here now: what was read before still counts.
+    private static func isGone(_ source: Source) -> Bool {
+        source.item.linked.map { LibraryFolder.original(source.content.appending(path: source.item.file ?? ""), $0) == nil } ?? false
+    }
     private static func changed(_ source: Source) -> Date? {
         let name = source.item.post != nil ? Post.fileName : source.item.page != nil ? Page.fileName : source.item.file   // these change when something missing arrives
-        let file = name.map { source.content.appending(path: $0) } ?? source.content
+        let kept = name.map { source.content.appending(path: $0) } ?? source.content, file = source.item.linked.flatMap { LibraryFolder.original(kept, $0) } ?? kept
         return (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
@@ -113,7 +117,9 @@ final class Search {
         let item = source.item, content = source.content
         func text(_ name: String) -> String? { try? String(contentsOf: content.appending(path: name), encoding: .utf8) }
         var words = [item.url, item.snippet].compactMap { $0 }, pictures: [URL] = []
-        let main = item.file.map { content.appending(path: $0) }
+        if isGone(source) { return nil }
+        let kept = item.file.map { content.appending(path: $0) }
+        let main = item.linked.flatMap { path in kept.map { LibraryFolder.original($0, path) ?? $0 } } ?? kept
         if let main, !FileManager.default.fileExists(atPath: main.path) || !LibraryFolder.isHere(main) { return nil }
         if item.post != nil {
             guard let data = try? Data(contentsOf: content.appending(path: Post.fileName)), let post = try? JSONDecoder().decode(Post.self, from: data) else { return nil }
@@ -129,11 +135,13 @@ final class Search {
             let type = (try? main.resourceValues(forKeys: [.contentTypeKey]))?.contentType
             if type?.conforms(to: .image) == true { pictures = [main] }
             else if type?.conforms(to: .pdf) == true { words.append(PDFDocument(url: main)?.string ?? "") }
-            else if type?.conforms(to: .plainText) == true || type?.conforms(to: .sourceCode) == true || type?.conforms(to: .json) == true || type?.conforms(to: .xml) == true { words.append(text(main.lastPathComponent) ?? "") }
+            else if type?.conforms(to: .plainText) == true || type?.conforms(to: .sourceCode) == true || type?.conforms(to: .json) == true || type?.conforms(to: .xml) == true { words.append((try? String(contentsOf: main, encoding: .utf8)) ?? "") }
             else if type?.conforms(to: .rtf) == true || type?.conforms(to: .rtfd) == true || type?.identifier == "org.openxmlformats.wordprocessingml.document" {   // not HTML: reading that loads what it names
                 words.append((try? NSAttributedString(url: main, options: [:], documentAttributes: nil))?.string ?? "")
             } else if type?.conforms(to: .folder) == true {
-                words.append(((try? FileManager.default.subpathsOfDirectory(atPath: main.path)) ?? []).prefix(500).joined(separator: "\n"))
+                var names: [String] = []   // stops there: a linked folder can hold any number
+                for case let name as String in FileManager.default.enumerator(atPath: main.path) ?? NSEnumerator() { names.append(name); if names.count == 500 { break } }
+                words.append(names.joined(separator: "\n"))
             }
             words.append(type?.localizedDescription ?? "")
         }

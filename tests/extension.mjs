@@ -9,7 +9,7 @@ execFileSync('node', [`${here}pages/make.mjs`, made]);
 let failed = 0, changed = '';   // changed: which of X's sites, the ones whose data the extension can't read
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
 const browser = await chromium.launch(), context = await browser.newContext();
-await context.addInitScript(readFileSync(`${here}../extension/post.js`, 'utf8'));
+await context.addInitScript(['ask', 'post'].map(n => readFileSync(`${here}../extension/${n}.js`, 'utf8')).join('\n'));
 await context.route('**/*', route => {
   const url = route.request().url(), file = url.includes('/graphql/') ? `TweetDetail${changed}.json` : changed && url.includes('x.com') ? `x${changed}.html` : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
   if (route.request().resourceType() !== 'document' && !url.includes('/graphql/')) return route.abort();
@@ -25,6 +25,7 @@ const drag = async selector => {   // a real drag; what the page put in it
   return { ...got, post: got['application/x-gist-post'] && JSON.parse(got['application/x-gist-post']) };
 };
 const handle = () => page.getByText('Drag to Gist');
+const { press, copies } = await import('./keys.mjs');
 
 await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
 for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
@@ -40,6 +41,12 @@ check(!(await drag('#other')).post, 'X: a link to a profile stays a link');
 await page.goto('https://x.com/home'); await page.waitForFunction(() => document.title === 'Ready');
 check(await handle().count() === 0, 'X: no handle on the timeline');
 check((await drag('#own')).post?.replies.length === 20, 'X: a post in the timeline works too');
+await page.mouse.move(790, 590); await press(page);
+let copied = (await copies(page)).at(-1);
+check(!copied['application/x-gist-post'] && copied['text/plain'] === 'https://x.com/home', 'X, the keys: on a timeline, the link');
+await page.locator('#own').hover(); await press(page);
+copied = (await copies(page)).at(-1);
+check(JSON.parse(copied['application/x-gist-post'] ?? '{}').replies?.length === 20 && copied['text/plain'] === 'https://x.com/ada/status/1000', 'X, the keys: on a timeline, the post under the pointer');
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor();
 const unknown = await drag(handle());
 check(!unknown.post && unknown['text/uri-list'] === 'https://x.com/bob/status/7', 'X: a post the page never loaded is just its link');
@@ -89,6 +96,9 @@ await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await han
 check(await page.getByText('Only the link').count() === 1, 'the handle says so when only the link came along');
 
 await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
+await press(page);
+copied = (await copies(page)).at(-1);
+check(JSON.parse(copied['application/x-gist-post'] ?? '{}').title === 'A cat' && copied['text/plain'] === 'https://www.reddit.com/r/aww/comments/abc12/a_cat/', 'Reddit, the keys: the open post');
 for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
   const p = (await drag(target)).post;
   check(p?.title === 'A cat' && p.place === 'r/aww' && p.main.text === 'Look at it.' && p.main.author.name === 'u/ada', `Reddit, ${how}: title, place, text, author`);

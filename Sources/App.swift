@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let calls = CallAudio()
     private lazy var callsPanel = CallsPanelController(calls: calls)
     private var selfTest: SelfTest?
+    private var capture: Capture?
 
     static var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Bin"
@@ -36,6 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window?.showWindow(nil)
             NSApp.activate()
             calls.start()
+            let capture = Capture(library: library) { [weak self] id in
+                NSApp.activate()
+                self?.window?.showWindow(nil)
+                self?.window?.items.reveal(id)
+            }
+            self.capture = capture
+            capture.start()
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = "\(Self.appName) couldn’t open its library."
@@ -69,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { calls.shutdown() }
 
     @objc private func showLibraryFolder(_ sender: Any?) { if let library { LibraryPanel.show(library) } }
+    @MainActor @objc private func explainCapture(_ sender: Any?) { capture?.explain() }
     @objc func showCalls(_ sender: Any?) { callsPanel.showWindow(sender) }
     @objc private func showItems(_ sender: Any?) { window?.showWindow(nil) }
 
@@ -83,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = add(appName) {
             $0.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
             $0.addItem(.separator())
+            $0.addItem(withTitle: "Add From Any App…", action: #selector(explainCapture(_:)), keyEquivalent: "")
             $0.addItem(withTitle: "Library Folder…", action: #selector(showLibraryFolder(_:)), keyEquivalent: ",")
             $0.addItem(.separator())
             $0.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")

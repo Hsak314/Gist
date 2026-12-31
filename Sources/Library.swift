@@ -5,11 +5,12 @@ import UniformTypeIdentifiers
 /// item is either fully saved or not there. `items` and the callbacks belong to the main thread.
 final class Library {
     enum Failure: LocalizedError {
-        case containsLibrary, nothingReceived
+        case containsLibrary, nothingReceived, originalGone
         var errorDescription: String? {
             switch self {
             case .containsLibrary: "This folder contains the app’s own library, so it can’t be saved inside it."
             case .nothingReceived: "The other app didn’t hand over the file."
+            case .originalGone: "Only a link to this file was saved. The file itself was deleted, or its disk isn’t connected."
             }
         }
     }
@@ -117,7 +118,15 @@ final class Library {
         }
     }
 
-    func fileURL(of item: Item) -> URL? { item.file.map { content(of: item).appending(path: $0) } }
+    /// Its main file. For a link to a file, that's the original.
+    func fileURL(of item: Item) -> URL? {
+        let file = item.file.map { content(of: item).appending(path: $0) }
+        guard let path = item.linked, let file else { return file }
+        if let known = originals[item.id], fm.fileExists(atPath: known.path) { return known }
+        originals[item.id] = LibraryFolder.original(file, path)
+        return originals[item.id]
+    }
+    private var originals: [UUID: URL] = [:]
     func content(of item: Item) -> URL { folder(of: item).appending(path: "Content", directoryHint: .isDirectory) }
     func post(of item: Item) -> Post? {
         guard item.post != nil, let data = try? Data(contentsOf: content(of: item).appending(path: Post.fileName)) else { return nil }
@@ -175,23 +184,29 @@ final class Library {
     func save(from pasteboard: NSPasteboard, as ids: [UUID] = []) -> Bool {
         let drop = DropReader(pasteboard)
         guard !drop.ready.isEmpty || !drop.promises.isEmpty else { return false }
-        for (index, dropped) in drop.ready.enumerated() {
+        save(drop.ready, as: ids)
+        receive(drop.promises)
+        onChange()
+        return true
+    }
+
+    /// `source`: where texts and pictures among them come from.
+    func save(_ things: [Dropped], as ids: [UUID] = [], from source: String? = nil) {
+        for (index, dropped) in things.enumerated() {
             let stamp = nextStamp(), id = ids.indices.contains(index) ? ids[index] : UUID(), progress = Progress(totalUnitCount: -1)   // how long only posts can tell
             var arrival = dropped.arrival(id, stamp)
             arrival.progress = progress
             arriving.append(arrival)
             saving += 1
             work.addOperation { [self] in
-                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name)) }
+                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: source) }
                 DispatchQueue.main.async {
                     self.arriving.removeAll { $0.item.id == id }
                     self.finish(result, dropped.name)
                 }
             }
         }
-        receive(drop.promises)
         onChange()
-        return true
     }
 
     private func receive(_ promises: [DropReader.Promise]) {
@@ -262,7 +277,8 @@ final class Library {
     }
 
     /// Runs off the main thread.
-    private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress(), _ allowance: Allowance = Allowance()) throws -> Item {
+    private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress(), _ allowance: Allowance = Allowance(),
+                       from place: String? = nil) throws -> Item {
         let draft = staging.appending(path: id.uuidString, directoryHint: .isDirectory)
         let content = draft.appending(path: "Content", directoryHint: .isDirectory)
         try fm.createDirectory(at: content, withIntermediateDirectories: true)
@@ -273,6 +289,11 @@ final class Library {
                 let source = try original(of: url)
                 item = Item(id: id, created: stamp, kind: .file, title: source.lastPathComponent, file: source.lastPathComponent)
                 try copy(source, to: content.appending(path: source.lastPathComponent))
+            case .linked(let url):
+                let source = try original(of: url)
+                item = Item(id: id, created: stamp, kind: .file, title: source.lastPathComponent, file: source.lastPathComponent, linked: source.path)
+                try URL.writeBookmarkData(source.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil),
+                                          to: content.appending(path: source.lastPathComponent))
             case .received(let url, let source):
                 item = Item(id: id, created: stamp, kind: .file, title: url.lastPathComponent, file: url.lastPathComponent, url: source)
                 try fm.moveItem(at: url, to: content.appending(path: url.lastPathComponent))
@@ -312,7 +333,8 @@ final class Library {
                 item = Item(id: id, created: stamp, kind: .color, title: dropped.name,
                             color: [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent].map(Double.init))
             }
-            if item.bytes == nil, let file = item.file,
+            if item.url == nil, item.linked == nil { item.url = place }
+            if item.bytes == nil, item.linked == nil, let file = item.file,
                let values = try? content.appending(path: file).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                values.isRegularFile == true {
                 item.bytes = values.fileSize.map(Int64.init)

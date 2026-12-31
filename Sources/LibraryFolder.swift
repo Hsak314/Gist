@@ -55,7 +55,7 @@ enum LibraryFolder {
         try Data("""
         Everything saved in Gist, one folder per item. All of it can be opened, copied and kept without Gist.
 
-        Content     the saved thing itself: pictures, videos, texts and pages as ordinary files
+        Content     the saved thing itself: pictures, videos, texts and pages as ordinary files, or an alias to a file elsewhere
         item.json   its title, date, kind and web address
 
         Deleting an item's folder deletes the item. Folders can be renamed.
@@ -101,12 +101,21 @@ enum LibraryFolder {
     static func readAll(_ folder: URL) throws -> [Found] {
         let fm = FileManager.default
         var waiting = false
-        for case let file as URL in fm.enumerator(at: folder, includingPropertiesForKeys: [.ubiquitousItemDownloadingStatusKey]) ?? FileManager.DirectoryEnumerator() where !isHere(file) {
+        guard let all = fm.enumerator(at: folder, includingPropertiesForKeys: [.ubiquitousItemDownloadingStatusKey]) else { throw CocoaError(.fileReadUnknown) }
+        for case let file as URL in all where !isHere(file) {
             try? fm.startDownloadingUbiquitousItem(at: file)
             waiting = true
         }
         if waiting { throw Failure.notHere }
         return try read(folder)
+    }
+
+    // MARK: Files that stay where they are
+
+    /// The original behind a link to a file, wherever it is now. Nil if it's gone, or on a disk that isn't connected.
+    static func original(_ alias: URL, _ path: String) -> URL? {
+        if let found = try? URL(resolvingAliasFileAt: alias, options: [.withoutUI, .withoutMounting]), found != alias, FileManager.default.fileExists(atPath: found.path) { return found }
+        return FileManager.default.fileExists(atPath: path) ? URL(filePath: path) : nil
     }
 
     // MARK: Moving
@@ -132,7 +141,7 @@ enum LibraryFolder {
     }
     private static func sizes(_ folder: URL) -> [String: Int] {
         var sizes: [String: Int] = [:]
-        for case let path as String in FileManager.default.enumerator(atPath: folder.path) ?? FileManager.DirectoryEnumerator() where !path.hasSuffix(".DS_Store") {
+        for path in (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? [] where !path.hasSuffix(".DS_Store") {
             let facts = try? folder.appending(path: path).resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             if facts?.isRegularFile == true { sizes[path] = facts?.fileSize ?? -1 }
         }

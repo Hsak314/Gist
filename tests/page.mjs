@@ -3,7 +3,8 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const script = readFileSync(new URL('../extension/page.js', import.meta.url), 'utf8');
+const script = ['ask', 'page'].map(n => readFileSync(new URL(`../extension/${n}.js`, import.meta.url), 'utf8')).join('\n');
+const { press, copies } = await import('./keys.mjs');
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
 const drag = async page => {   // a real drag; what the page put in it
@@ -74,6 +75,23 @@ check(text(p).startsWith('A walk First bold words, another page. Many') && !/Hom
 check(JSON.stringify(names(p)) === '["large.jpg","late.jpg","film.mp4"]', `article: the largest version of a picture, one not loaded yet, the video; no icon (${names(p)})`);
 check(kinds(p, 'a').map(a => a.h).join(' ') === `${at}/other https://www.youtube.com/watch?v=abc123`, 'article: links stay links, a YouTube video becomes one');
 check(kinds(p, 'li').length === 2 && kinds(p, 'strong').length === 1 && kinds(p, 'pre')[0].c[0] === 'a\n  b' && kinds(p, 'figcaption').length === 1, 'article: lists, bold words, code, captions');
+
+
+// The keys, and then the copy that Gist makes
+check((await copies(page))[0] === null, 'the keys: without them, copying is left alone');
+await press(page, ['MetaLeft', 'MetaRight', 'AltLeft']);
+check((await copies(page))[0] === null, 'the keys: three of them are not enough');
+await press(page);
+let copied = await copies(page), pages = copied.at(-1)?.['application/x-gist-page'];
+check(copied[0]?.['application/x-gist-wait'] && copied[0]['text/plain'] === `${at}/article` && copied[0]['application/x-gist-title'] === 'A walk | Site', 'the keys: at once the link, and to wait');
+check(pages && JSON.stringify({ ...JSON.parse(pages), original: 0 }) === JSON.stringify({ ...p, original: 0 }), 'the keys: then the page, the same as dragged');
+check((await copies(page))[0] === null, 'the keys: once');
+await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('h1'))); await press(page);
+check((await copies(page))[0] === null, 'the keys: selected words are copied as always');
+await page.evaluate(() => { getSelection().removeAllRanges(); const box = document.createElement('input'); box.value = 'words'; document.body.append(box); box.focus(); }); await press(page);
+check((await copies(page))[0]?.['text/plain'] === `${at}/article`, 'the keys: in a box with nothing selected, the page');
+await page.evaluate(() => document.querySelector('input').select()); await press(page);
+check((await copies(page))[0] === null, 'the keys: words selected in a box are copied as always');
 
 p = (await take('/comic/chapter-3')).page;
 check(names(p).join() === 'p1.jpg,p2.jpg,p3.jpg,p4.jpg,p5.jpg,p6.jpg' && !p.unread, `chapter: all its pages in order, also those not loaded yet, and no other comics (${names(p)})`);

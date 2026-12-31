@@ -11,7 +11,7 @@ struct Item: Codable, Hashable, Identifiable {
     var title: String
     /// Main file inside Content/. Nil for links and colours, which fit in this record.
     var file: String?
-    /// The link itself, or where a dragged file came from on the web.
+    /// The link itself, or where a file or text came from: a web address, or the document it was selected in.
     var url: String?
     /// Opening lines of a text item, for its tile. The whole text is in Content/.
     var snippet: String?
@@ -22,6 +22,14 @@ struct Item: Codable, Hashable, Identifiable {
     var post: String?
     /// The kind of a saved web page (Page.swift). `file` is then its first picture.
     var page: String?
+    /// A file that stays where it is: its path. `file` is then an alias to it, which also finds it after it was moved or renamed.
+    var linked: String?
+
+    /// In short, where a text came from: the site or the document.
+    var origin: String? {
+        guard kind != .link, let url = url.flatMap(URL.init(string:)) else { return nil }
+        return url.isFileURL ? url.lastPathComponent : url.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+    }
 
     var nsColor: NSColor {
         let c = (color ?? [0, 0, 0, 1]).map { CGFloat($0) }
@@ -33,6 +41,8 @@ struct Item: Codable, Hashable, Identifiable {
 enum Dropped {
     /// Someone else's file or folder: copied.
     case file(URL)
+    /// The same, but it stays where it is, and only a link to it is saved.
+    case linked(URL)
     /// A file another app just wrote for us: moved.
     case received(URL, source: String?)
     /// Raw data with no file behind it, most faithful representation first.
@@ -45,7 +55,7 @@ enum Dropped {
 
     var name: String {
         switch self {
-        case .file(let url), .received(let url, _): url.lastPathComponent
+        case .file(let url), .linked(let url), .received(let url, _): url.lastPathComponent
         case .data(_, let title, _): title
         case .link(let url, let title): title ?? url.absoluteString
         case .post(let post): post.headline

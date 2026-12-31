@@ -233,6 +233,118 @@ final class Test {
             .compactMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
     }
 
+    // MARK: Adding from other apps
+
+    /// Both ⌘ and both ⌥ keys, pressed and let go one after the other, as fingers do.
+    func pressKeys() {
+        let keys: [(CGKeyCode, UInt64)] = [(55, 0x100008), (54, 0x100010), (58, 0x80020), (61, 0x80040)]
+        var held: Set<Int> = []
+        func tell(_ index: Int, _ down: Bool) {
+            if down { held.insert(index) } else { held.remove(index) }
+            let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: keys[index].0, keyDown: down)!
+            event.type = .flagsChanged
+            event.flags = CGEventFlags(rawValue: held.reduce(0x100) { $0 | keys[$1].1 })
+            event.post(tap: .cghidEventTap)
+            pause(0.02)
+        }
+        for index in keys.indices { tell(index, true) }
+        for index in keys.indices { tell(index, false) }
+    }
+    /// The saved records with these words in them.
+    func records(_ words: String) -> [(item: [String: Any], folder: URL)] {
+        ((try? FileManager.default.contentsOfDirectory(at: items, includingPropertiesForKeys: nil)) ?? []).compactMap { folder in
+            guard let data = try? Data(contentsOf: folder.appending(path: "item.json")), String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/").contains(words),
+                  let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            return (item, folder)
+        }
+    }
+
+    func capture(_ pid: pid_t) {
+        func panel() -> CGRect? { windows(of: pid).first { $0.width == 640 && $0.height == 520 } }
+        func front(_ id: String) -> Bool { until { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id } } }
+        func open(_ file: URL) { DispatchQueue.main.sync { NSWorkspace.shared.open([file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) }; pause(2) }
+        /// Presses the keys and waits for the panel and what it found.
+        func ask(_ name: String) {
+            pressKeys()
+            check(until(5) { panel() != nil }, "the keys, \(name): the panel opens")
+            pause(2)
+            shot("capture-\(name)", CGRect(x: 0, y: 0, width: 1100, height: 760))
+        }
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Capture test"), report = folder.appending(path: "Report.txt"), notes = folder.appending(path: "Notes.txt")
+        let board = NSPasteboard.general
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("Pears are in season".utf8).write(to: report)
+            try Data("Something else".utf8).write(to: notes)
+        } catch { return check(false, "files to capture: \(error)") }
+        board.clearContents()
+        board.setString("Mine", forType: .string)
+
+        open(report)
+        check(front("com.apple.TextEdit"), "TextEdit is in front")
+        press(0, .maskCommand)   // ⌘A
+        ask("text")
+        check(board.string(forType: .string) == "Mine", "the keys: the clipboard is as it was (\(board.string(forType: .string) ?? "empty"))")
+        press(53, [])   // esc
+        check(until(3) { panel() == nil } && records("Pears are in season").isEmpty, "the keys, then esc: nothing is added")
+        check(front("com.apple.TextEdit"), "the keys, then esc: the other app is still in front")
+        ask("text-again")
+        press(36, [])   // ⏎
+        check(until { !records("Pears are in season").isEmpty }, "the keys, then ⏎: the selected text is added")
+        let text = records("Pears are in season").first?.item
+        check(text?["kind"] as? String == "text" && (text?["url"] as? String)?.hasSuffix("/Report.txt") == true, "the keys: a text remembers its document (\(text?["url"] ?? "nothing"))")
+
+        open(notes)
+        ask("document")
+        pressKeys()   // the same keys again
+        check(until { !records("Notes.txt").isEmpty }, "the keys twice, nothing selected: the open document is added")
+        let link = records("Notes.txt").first
+        check(link?.item["linked"] as? String == notes.path, "the keys: a document is a link to the original (\(link?.item["linked"] ?? "no link"))")
+
+        DispatchQueue.main.sync { NSWorkspace.shared.activateFileViewerSelecting([report, notes]) }
+        check(front("com.apple.finder"), "Finder is in front")
+        pause(2)
+        ask("files")
+        press(36, [])
+        check(until { records("\(report.path)").contains { $0.item["linked"] != nil } && records("Notes.txt").count == 2 }, "the keys, then ⏎: two files selected in Finder are added, as links")
+        let one = records(report.path).first { $0.item["linked"] != nil }
+        let kept = one.flatMap { try? URL(resolvingAliasFileAt: $0.folder.appending(path: "Content/Report.txt")) }
+        check(kept?.resolvingSymlinksInPath().path == report.path, "a link to a file: the alias in the library leads to it (\(kept?.path ?? "nowhere"))")
+        DispatchQueue.main.sync { NSWorkspace.shared.activateFileViewerSelecting([report]) }
+        pause(2)
+        let before = saved
+        ask("already")
+        press(36, [])
+        pause(1)
+        check(saved == before && front(Bundle(url: app)?.bundleIdentifier ?? ""), "a file that is already there: shown in Bin, not added again")
+
+        let browser = Process()
+        browser.executableURL = URL(filePath: CommandLine.arguments[3])
+        browser.arguments = ["--user-data-dir=\(CommandLine.arguments[5])/profile", "--load-extension=\(CommandLine.arguments[4])", "--disable-extensions-except=\(CommandLine.arguments[4])",
+                             "--host-resolver-rules=MAP x.com 127.0.0.1:8443", "--ignore-certificate-errors", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--test-type",
+                             "--window-position=0,60", "--window-size=700,600", "https://x.com/ada/status/1000"]
+        browser.standardError = FileHandle.nullDevice
+        try? browser.run()
+        var web: CGRect?
+        check(until(30) { web = windows(of: browser.processIdentifier).first { $0.width >= 400 && $0.height > 400 }; return web != nil }, "a browser opens again")
+        pause(4)
+        if let web {
+            click(CGPoint(x: web.midX, y: web.maxY - 60))
+            let post = "https://x.com/ada/status/1000", had = records(post).count
+            ask("page")
+            press(36, [])
+            check(until(40) { records(post).count == had + 1 }, "the keys in a browser: the page is added")
+            let newest = records(post).max { ($0.item["created"] as? Double ?? 0) < ($1.item["created"] as? Double ?? 0) }
+            check(newest?.item["post"] as? String == "x", "the keys in a browser: the post itself, not only its link")
+            press(0, .maskCommand)
+            ask("selection")
+            press(36, [])
+            check(until { records("Dec 28").contains { $0.item["kind"] as? String == "text" && ($0.item["url"] as? String)?.hasPrefix("https://x.com/") == true } }, "the keys in a browser: selected words, and the page they are from")
+            check(board.string(forType: .string) == "Mine", "the keys: after all this, the clipboard is as it was")
+        }
+        browser.terminate()
+    }
+
     func run() {
         do {
             try save(0, ["kind": "file", "title": "Letter.txt"], file: "Letter.txt", "Dear Bin")
@@ -421,6 +533,7 @@ final class Test {
         check(until { savedFolders().count == all.count - 3 }, "⇧-click, then ⌘⌫: the three from one to the other are deleted (\(all.count), then \(savedFolders().count))")
         click(tile(1), times: 2)
         check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
+        capture(pid() ?? 0)
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")
         finish()
     }

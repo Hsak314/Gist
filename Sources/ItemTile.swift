@@ -13,7 +13,7 @@ final class ItemTile: NSCollectionViewItem {
 
     private var tile: TileView { view as! TileView }
     private var request: QLThumbnailGenerator.Request?
-    private var isNew = true
+    private var isNew = true, isArriving = false
     private static let pictures: NSCache<NSUUID, Picture> = {
         let cache = NSCache<NSUUID, Picture>()
         cache.countLimit = 300
@@ -39,16 +39,23 @@ final class ItemTile: NSCollectionViewItem {
     /// Something that isn't saved yet: hovering, or on its way with its progress.
     func show(_ arrival: Arrival) {
         show(arrival.item, file: arrival.file, progress: arrival.progress)
+        isArriving = true
         tile.isHovering = arrival.progress == nil
         let id = arrival.item.id
         if let image = arrival.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             tile.card.content = .picture(Picture(image: image, style: .page))
         } else if let web = arrival.web {
             Stills.get(web) { [weak self] picture in
-                guard let self, representedObject as? UUID == id, tile.progress != nil || tile.isHovering else { return }
+                guard let self, representedObject as? UUID == id, isArriving else { return }
                 tile.card.content = .picture(picture)
             }
         }
+    }
+
+    /// The same outside the library, as something to look at.
+    func preview(_ arrival: Arrival) {
+        show(arrival)
+        tile.isHovering = false
     }
 
     func show(_ item: Item, file: URL?, progress: Progress? = nil) {
@@ -56,9 +63,10 @@ final class ItemTile: NSCollectionViewItem {
         representedObject = item.id
         tile.progress = progress
         tile.isHovering = false
+        isArriving = false
         let type = file.flatMap { try? $0.resourceValues(forKeys: [.contentTypeKey]).contentType }
         tile.name.stringValue = item.title
-        tile.detail.stringValue = Self.detail(item, type)
+        tile.detail.stringValue = item.linked != nil && file == nil ? "Original not found" : Self.detail(item, type)
         tile.toolTip = item.url ?? item.title
         tile.setAccessibilityLabel("\(item.title), \(tile.detail.stringValue)")
         switch item.kind {
@@ -86,10 +94,11 @@ final class ItemTile: NSCollectionViewItem {
             let kind = item.page.flatMap(Page.Kind.init)?.name ?? "Web page"
             return item.bytes.map { "\(kind) · \($0.formatted(.byteCount(style: .file).locale(Locale(identifier: "en"))))" } ?? kind
         case .link: return item.post.map { $0 == Post.Site.x.rawValue ? "Post on X" : "Post on Reddit" } ?? "Link"
-        case .text: return "Text"
+        case .text: return item.origin.map { "Text · \($0)" } ?? "Text"
         case .color: return "Color"
         case .file:
             let kind = type?.localizedDescription.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "File"
+            if item.linked != nil { return "Link · \(kind)" }
             return item.bytes.map { "\(kind) · \($0.formatted(.byteCount(style: .file).locale(Locale(identifier: "en"))))" } ?? kind
         }
     }

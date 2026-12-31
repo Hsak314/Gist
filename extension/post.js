@@ -315,20 +315,22 @@
     writingMode: 'vertical-rl', font: '600 12px -apple-system, sans-serif', color: '#fff', background: 'rgba(60, 60, 67, .85)',
     borderRadius: '8px 0 0 8px', cursor: 'grab', userSelect: 'none' });
   // The last resort for a video that no one knows the file of: let it start, without sound. Then the browser asks for the file.
-  handle.addEventListener('pointerenter', () => {
+  const wake = async id => {
     if (!onX) return;
     thorough = true;
     try { note(); } finally { thorough = false; }
-    const article = [...document.querySelectorAll('article')].find(a => statusID(a) === pageID());
-    for (const video of article?.querySelectorAll('video') ?? []) {
-      const id = filmID(video.poster ?? '');
-      if (!id || films.has(id) || !video.paused || /tweet_video_thumb/.test(video.poster)) continue;
+    const article = [...document.querySelectorAll('article')].find(a => statusID(a) === id);
+    await Promise.all([...article?.querySelectorAll('video') ?? []].map(async video => {
+      const film = filmID(video.poster ?? '');
+      if (!film || films.has(film) || !video.paused || /tweet_video_thumb/.test(video.poster)) return;
       const { muted } = video, end = Date.now() + 4000;
       video.muted = true;
       video.play().catch(() => {});
-      const stop = setInterval(() => { if (films.has(id) || Date.now() > end) { clearInterval(stop); video.pause(); video.muted = muted; } }, 100);
-    }
-  });
+      while (!films.has(film) && Date.now() < end) await new Promise(next => setTimeout(next, 100));
+      video.pause(); video.muted = muted;
+    }));
+  };
+  handle.addEventListener('pointerenter', () => wake(pageID()));
   handle.addEventListener('dragstart', event => {
     const post = add(event.dataTransfer, pageID()), url = post?.url ?? location.href;
     if (!post) { handle.textContent = 'Only the link'; setTimeout(() => { handle.textContent = 'Drag to Gist'; }, 5000); }
@@ -336,6 +338,20 @@
     event.dataTransfer.setData('text/plain', url);
     event.dataTransfer.effectAllowed = 'copyLink';
   });
+  // Gist's shortcut (ask.js): the open post, or on a timeline the one under the pointer.
+  const wanted = () => {
+    const under = [...document.querySelectorAll(':hover')].at(-1);
+    if (pageID() || !under) return pageID();
+    if (!onX) return linkID(under.closest('shreddit-post')?.getAttribute('permalink') ?? '');
+    let article = under.closest('article');
+    while (article?.parentElement.closest('article')) article = article.parentElement.closest('article');   // not the quoted one
+    return article ? statusID(article) : undefined;
+  };
+  let picked;
+  gistAsk(() => {
+    const pairs = [['application/x-gist-title', document.title]], post = picked && add({ setData: (...pair) => pairs.push(pair) }, picked);
+    return [...pairs, ['text/plain', post?.url ?? location.href]];
+  }, () => { picked = wanted(); return picked && wake(picked); });
   const place = () => { if (pageID()) document.documentElement.append(handle); else handle.remove(); };
   window.navigation?.addEventListener('navigatesuccess', place);
   document.addEventListener('DOMContentLoaded', place);

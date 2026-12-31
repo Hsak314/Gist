@@ -509,15 +509,14 @@
   };
   handle.addEventListener('pointerenter', getComments);
   // YouTube keeps the data of the film it was opened with. For later ones, it's asked for when the pointer comes to the handle.
-  handle.addEventListener('pointerenter', async () => {
+  const getFacts = async () => {
     const id = filmID();
     if (!id) return;
     filmFacts(id);
     if (!films.has(id)) try { readFilm(await (await fetch(`/watch?v=${id}`)).text(), id); } catch { /* what the page shows will do */ }
-  });
-  handle.addEventListener('dragstart', event => {
-    event.stopImmediatePropagation();
-    const { dataTransfer } = event;
+  };
+  handle.addEventListener('pointerenter', getFacts);
+  const give = set => {
     try {
       const page = describe();
       try { page.original = original(); } catch (error) { console.warn('Gist: without its own look.', error); }
@@ -525,16 +524,27 @@
       if (json.length > 12_000_000) { delete page.original; json = JSON.stringify(page); }
       if (!page.content.length && !page.original || json.length > 12_000_000) tell('Only the link');
       else {
-        dataTransfer.setData(TYPE, json);
+        set(TYPE, json);
         if (filmID() && !document.querySelector('ytd-comment-thread-renderer')) tell('Without comments: they weren’t loaded yet');
         if (document.querySelector('#comment_module') && !document.querySelector('.wcc_CommentItem__root')) tell('Without comments: they weren’t loaded yet');
         if (page.unread) tell(`${page.unread} pictures aren’t loaded: scroll to the end first`);
       }
     } catch (error) { console.warn('Gist: only the link comes along.', error); tell('Only the link'); }
-    dataTransfer.setData('text/uri-list', location.href);
-    dataTransfer.setData('text/plain', location.href);
-    dataTransfer.effectAllowed = 'copyLink';
+    set('text/uri-list', location.href);
+    set('text/plain', location.href);
+  };
+  handle.addEventListener('dragstart', event => {
+    event.stopImmediatePropagation();
+    give((type, value) => event.dataTransfer.setData(type, value));
+    event.dataTransfer.effectAllowed = 'copyLink';
   }, true);
+  gistAsk(() => { const pairs = [['application/x-gist-title', document.title]]; give((...pair) => pairs.push(pair)); return pairs; }, async () => {
+    if (!filmID()) return;
+    getComments();
+    await getFacts();
+    const comments = document.querySelector('ytd-comments#comments, ytd-comments');
+    for (let n = 0; n < 30 && comments && !document.querySelector('ytd-comment-thread-renderer #content-text'); n++) await new Promise(next => setTimeout(next, 100));
+  });
   const place = () => { if (!handle.isConnected && innerWidth >= 480) document.documentElement.append(handle); };
   place();
   window.navigation?.addEventListener('navigatesuccess', place);
