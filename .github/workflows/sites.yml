@@ -1,0 +1,20 @@
+# Saves about a hundred very different real websites on Linux and compares the copies: tests/sites. Only a report; it holds nothing up.
+name: Sites
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tests/sites/**', 'extension/page.js', 'Sources/Page.swift', 'Sources/PageBlocks.swift', 'Sources/PageSaver.swift', 'Sources/Original.swift']
+permissions: { contents: read }
+concurrency: { group: 'sites-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  sites:
+    name: Sites ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { part: [1] } }
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          bash tests/sites/build.sh "$RUNNER_TEMP/sites"
+          mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright > /dev/null; npx playwright install --with-deps chromium | tail -5
+      - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" SHOTS=all node tests/sites/run.mjs "$RUNNER_TEMP/sites" "https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1" https://elpais.com/ https://poorlydrawnlines.com/

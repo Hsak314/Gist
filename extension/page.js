@@ -423,6 +423,7 @@
     };
     const shadowOf = e => { try { return chrome.dom.openOrClosedShadowRoot(e); } catch { return e.shadowRoot; } };
     const film = filmID();
+    const source = img => (img.complete && img.naturalWidth > 1 && !isLarge(img) ? img.currentSrc || img.src : address(img));
     const write = (node, depth) => {
       if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
       if (node.nodeType !== Node.ELEMENT_NODE || node === handle || depth > 200) return '';
@@ -453,7 +454,7 @@
       }
       if (inTheWay(node)) return '';
       const own = attributes(node);
-      if (name === 'img') { const src = file(node.complete && node.naturalWidth > 1 && !isLarge(node) ? node.currentSrc || node.src : address(node)); if (src) own.push(['src', src]);
+      if (name === 'img') { const src = file(source(node)); if (src) own.push(['src', src]);
         // A sharper file than the one shown would take more room.
         const { width, height } = node.getBoundingClientRect();
         if (src && width && !node.hasAttribute('width') && !node.hasAttribute('height') && node.hasAttribute('srcset')) own.push(['width', Math.round(width)], ['height', Math.round(height)]); }
@@ -470,6 +471,9 @@
       if (name === 'textarea') return `${start}${escape(node.value)}</${name}>`;
       return `${start}${inside}${[...node.childNodes].map(n => write(n, depth + 1)).join('')}</${name}>`;
     };
+    // The largest first, for pages with more pictures than are taken: hundreds of tiny ones can come before a comic.
+    const room = i => { const r = i.getBoundingClientRect(); return r.width * r.height; };
+    for (const [i] of [...document.images].map(i => [i, room(i)]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1])) file(source(i));
     const html = [...document.body.childNodes].map(n => write(n, 0)).join('');
     if (html.length > 6_000_000) return null;
     const all = performance.getEntriesByType('resource');   // browsers stop at 250: then all of them, so that the app sees the list isn't whole

@@ -70,6 +70,7 @@ pictures https://www.flickr.com/explore
 pictures https://apod.nasa.gov/apod/astropix.html
 pictures https://www.metmuseum.org/art/collection/search/436535
 comic https://xkcd.com/353/
+comic https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1
 comic https://www.smbc-comics.com/
 comic https://poorlydrawnlines.com/
 comic https://www.questionablecontent.net/
