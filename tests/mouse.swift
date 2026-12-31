@@ -3,14 +3,14 @@ import AVFoundation
 
 /// Opens Bin with four saved items, then drags them into this program's window and double-clicks them, with real mouse
 /// events, and drags a post into it from a browser with the extension. Run by run.sh:
-///   mouse <Bin's app> <its library folder> <Chromium> <extension folder> <temporary folder>
+///   mouse <Bin's app> <its library folder> <Chromium> <extension folder> <temporary folder> [blocked: only the keys, while Bin has no Accessibility]
 @main
 enum Mouse {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let test = Test(app: URL(filePath: CommandLine.arguments[1]), library: URL(filePath: CommandLine.arguments[2]))
-        Thread.detachNewThread { test.run() }
+        Thread.detachNewThread { CommandLine.arguments.last == "blocked" ? test.blocked() : test.run() }
         withExtendedLifetime(test) { app.run() }
     }
 }
@@ -343,6 +343,28 @@ final class Test {
             check(board.string(forType: .string) == "Mine", "the keys: after all this, the clipboard is as it was")
         }
         browser.terminate()
+    }
+
+    /// Without Accessibility, Bin says that that is what's missing, and not that there is nothing to add.
+    func blocked() {
+        var process: NSRunningApplication?
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) { opened, _ in DispatchQueue.main.async { process = opened } }
+        func shown() -> [CGRect] { DispatchQueue.main.sync { process?.processIdentifier }.map(windows) ?? [] }
+        func front() -> String? { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
+        guard until(30, { shown().contains { $0.width > 700 } }) else { check(false, "Bin's window appears"); finish() }
+        pause(2)
+        DispatchQueue.main.sync { NSWorkspace.shared.activateFileViewerSelecting([app]) }
+        check(until { front() == "com.apple.finder" }, "the keys without Accessibility: Finder is in front")
+        pause(1)
+        let before = shown().count
+        pressKeys()
+        check(until(5) { shown().count == before + 1 && front() == Bundle(url: app)?.bundleIdentifier }, "the keys without Accessibility: Bin comes to the front and says something")
+        check(!shown().contains { $0.width == 640 && $0.height == 520 }, "the keys without Accessibility: not that there is nothing to add")
+        pause(1)
+        shot("blocked", CGRect(x: 0, y: 0, width: 1100, height: 760))
+        press(53, [])   // esc
+        check(until(3) { shown().count == before }, "the keys without Accessibility, then esc: it's gone")
+        finish()
     }
 
     func run() {

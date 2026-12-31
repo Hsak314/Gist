@@ -3,7 +3,7 @@ import ApplicationServices
 
 /// Adds what is in front, in any app, with both ⌘ and both ⌥ keys: what is selected, or else the open web page or document. It copies, as ⌘C
 /// does, because that works everywhere, and puts back what was on the clipboard. Files stay where they are: a link to them is saved.
-/// Needs Accessibility, which macOS asks for reading another app's selection and for a shortcut of these keys alone.
+/// Needs Accessibility, which macOS asks for reading another app's window and for pressing ⌘C in it. The keys are noticed without it.
 @MainActor final class Capture {
     /// What would be added.
     struct Found {
@@ -32,7 +32,7 @@ import ApplicationServices
     // MARK: The keys
 
     func start() {
-        // Only while Accessibility is on does macOS tell about keys in other apps. It says when that changes.
+        // macOS says when Accessibility changes. Listening starts anew then.
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self?.listen() } }
         }
@@ -62,17 +62,22 @@ import ApplicationServices
         begin()
     }
 
-    /// Says how it works, and helps with the permission.
-    func explain() {
+    /// Says how it works, and helps with the permission. `isBlocked`: the keys were pressed without it.
+    func explain(isBlocked: Bool = false) {
+        guard NSApp.modalWindow == nil else { return }
         let alert = NSAlert(), isOn = AXIsProcessTrusted()
-        alert.messageText = "Add anything, from any app"
-        alert.informativeText = """
+        alert.messageText = isBlocked ? "\(AppDelegate.appName) can’t see other apps yet" : "Add anything, from any app"
+        alert.informativeText = isBlocked ? "To add what is selected or open in another app, turn on \(AppDelegate.appName) in System Settings › Privacy & Security › Accessibility. It may ask for an administrator’s password." : """
         Press both ⌘ and both ⌥ keys at the same time. \(AppDelegate.appName) shows what it would add: what is selected, or else the web page or document in front. ⏎ or the same keys add it, esc doesn’t.
 
         Files stay where they are: \(AppDelegate.appName) keeps a link to the original. It works while \(AppDelegate.appName) is open.
         """ + (isOn ? "" : "\n\nmacOS allows this only with Accessibility turned on for \(AppDelegate.appName), in System Settings › Privacy & Security. It may ask for an administrator’s password.")
         alert.addButton(withTitle: isOn ? "OK" : "Turn On…")
         if !isOn { alert.addButton(withTitle: "Later").keyEquivalent = "\u{1b}" }
+        if isBlocked {   // another app is in front
+            NSApp.activate(ignoringOtherApps: true)
+            alert.window.level = .modalPanel
+        }
         if alert.runModal() == .alertFirstButtonReturn, !isOn {
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         }
@@ -85,6 +90,7 @@ import ApplicationServices
         // Both versions may be open: the one being tested answers.
         let id = Bundle.main.bundleIdentifier ?? ""
         if !id.hasSuffix(".dev"), !NSRunningApplication.runningApplications(withBundleIdentifier: id + ".dev").isEmpty { return }
+        guard AXIsProcessTrusted() else { return explain(isBlocked: true) }   // it would find nothing, whatever is in front
         overlay.wait()
         work = Task { [self] in
             let found = await look(in: app)
@@ -106,7 +112,7 @@ import ApplicationServices
         var found = place.copies == false ? Found() : await copied(place)   // some apps beep when there is nothing to copy
         if found.things.isEmpty, found.refusal == nil {
             if let document = place.document { found.things = [.file(document)] }
-            else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = "Only the link: the Gist extension didn’t answer on this page" }
+            else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = "Only the link: the Gist extension didn’t answer. Reload the extension, then the page" }
         }
         if let document = place.document {
             found.source = document.absoluteString
