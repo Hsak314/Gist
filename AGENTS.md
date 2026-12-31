@@ -39,6 +39,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
 - **Search** (⌘F): every word of titles, texts, PDFs, documents, posts, pages and names in folders; the words in pictures and what pictures show,
   as macOS names it (in English only). Best first. Not yet: by meaning, sound, videos. A text edited in another app is read again after the next save or start.
+  Pictures can only be tested on a real Mac (`tests/signed.sh`): macOS reads none on GitHub's virtual ones.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.

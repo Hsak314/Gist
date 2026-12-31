@@ -109,6 +109,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
         grid.delegate = self
         grid.setDraggingSourceOperationMask(.copy, forLocal: false)   // never a move: the saved item stays
         grid.onOpen = { [unowned self] in open($0) }
+        grid.onEscape = { [unowned self] in if found != nil { onSearchEnd() } }   // also when a result was clicked, not only in the field
 
         source = NSCollectionViewDiffableDataSource(collectionView: grid) { [unowned self] grid, path, id in
             let tile = grid.makeItem(withIdentifier: ItemTile.id, for: path) as! ItemTile
@@ -337,6 +338,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSColle
 /// clicked tile to this one.
 final class ItemsGrid: NSCollectionView {
     var onOpen: (IndexPath) -> Void = { _ in }
+    var onEscape: () -> Void = {}
     /// Which item is at a place, and where an item is: things arrive while others are selected.
     var identify: (IndexPath) -> UUID? = { _ in nil }, find: (UUID) -> IndexPath? = { _ in nil }
     var dragBegan = false
@@ -372,6 +374,7 @@ final class ItemsGrid: NSCollectionView {
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == "\u{7f}", event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]), !selectionIndexPaths.isEmpty {
             NSApp.sendAction(#selector(ItemsViewController.delete(_:)), to: nil, from: self)
+        } else if event.charactersIgnoringModifiers == "\u{1b}" { onEscape()
         } else { super.keyDown(with: event) }
     }
 

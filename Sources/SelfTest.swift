@@ -29,7 +29,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
     func run() {
         Task { @MainActor in
             do { try await steps() } catch { check(false, "stopped: \(error)") }
-            lines.append(failed == 0 ? "ALL PASS (\(lines.count))" : "\(failed) FAILED")
+            let skipped = lines.count { $0.hasPrefix("skip") }
+            lines.append(failed == 0 ? "ALL PASS (\(lines.count - skipped)\(skipped > 0 ? ", \(skipped) skipped" : ""))" : "\(failed) FAILED")
             try? lines.joined(separator: "\n").write(to: folder.appending(path: "result.txt"), atomically: true, encoding: .utf8)
             exit(failed == 0 ? 0 : 1)
         }
@@ -473,7 +474,12 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(await found("fish chips").contains { $0.id == walked?.id }, "search: words in a web page")
             check(await found("reader20").contains { $0.id == posted?.id }, "search: someone who answered a post")
             let seen = ticket.flatMap(library.fileURL).map(Search.look)
-            check(await found("lisbon").map(\.id) == [ticket?.id].compactMap { $0 }, "search: words in a picture (\(seen.map { "\($0)" } ?? "no file"))")
+            let isBlind = seen?.words.isEmpty == true && seen?.problem != nil
+            if isBlind, let problem = seen?.problem {   // GitHub's Macs are virtual, and macOS can't read pictures there
+                lines.append("skip  search: words in a picture: this Mac can't read pictures (\(problem))")
+            } else {
+                check(await found("lisbon").map(\.id) == [ticket?.id].compactMap { $0 }, "search: words in a picture (\(seen.map { "\($0)" } ?? "no file"))")
+            }
             check(await found("ete").first?.title == "Notes été 日本.txt", "search: without accents")
             check(await found("日本").first?.title == "Notes été 日本.txt", "search: in Japanese")
             check(await found("deep.txt").contains { $0.title == "Project" }, "search: a file in a folder")
@@ -493,7 +499,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             let second = Search(folder: library.searchFolder), began = Date()
             second.update(library.items.map { Search.Source(item: $0, content: library.content(of: $0)) })
             while second.isReading { try await Task.sleep(for: .milliseconds(5)) }
-            check(Date().timeIntervalSince(began) < 1, "search: nothing is read twice (\(Int(Date().timeIntervalSince(began) * 1000)) ms after reopening)")
+            if !isBlind { check(Date().timeIntervalSince(began) < 1, "search: nothing is read twice (\(Int(Date().timeIntervalSince(began) * 1000)) ms after reopening)") }   // pictures that couldn't be read are tried again
         }
 
         // Looks

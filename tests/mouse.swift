@@ -296,10 +296,16 @@ final class Test {
         pause(1)
         shot("search", bin)
         check(dropped(from: 0)?.texts == ["A quote"], "⌘F and a word: what was found comes first and can be dragged out")
-        press(3, .maskCommand)
-        press(53, [])   // esc
+        press(53, [])   // esc, while the keyboard belongs to the tiles
         pause(1)
-        check(dropped(from: 0)?.files == ["Dear Bin"], "esc: everything is there again")
+        shot("search-ended", bin)
+        check(dropped(from: 0)?.files == ["Dear Bin"], "esc after a click on what was found: everything is there again")
+        press(3, .maskCommand)
+        for key: CGKeyCode in [12, 32, 31, 17, 14] { press(key, []) }
+        press(53, [])   // esc in the field
+        pause(1)
+        shot("search-ended-in-field", bin)
+        check(dropped(from: 0)?.files == ["Dear Bin"], "esc in the search field: everything is there again")
         click(tile(4), times: 2)
         var view: CGRect?
         check(until { view = pid().flatMap { windows(of: $0).first { $0.width == 600 && $0.height > 500 } }; return view != nil }, "double-click a post: its own view opens")
