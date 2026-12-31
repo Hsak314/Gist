@@ -460,8 +460,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         // Finding
         if let items = controller?.items {
             let ticket = await drop("picture with words", raw([("public.png", Self.photo(saying: "Boarding pass Lisbon"))])).first
-            for _ in 0..<900 where items.isReading { try await Task.sleep(for: .milliseconds(50)) }
-            check(!items.isReading, "search: everything was read")
+            let start = Date()
+            for _ in 0..<2400 where items.isReading { try await Task.sleep(for: .milliseconds(50)) }   // a new build's first time takes macOS about a minute
+            check(!items.isReading, "search: everything was read (\(Int(Date().timeIntervalSince(start))) s)")
             /// What the window shows for this.
             func found(_ query: String) async -> [Item] {
                 items.query = ""

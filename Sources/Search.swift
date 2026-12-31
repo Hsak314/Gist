@@ -62,23 +62,31 @@ final class Search {
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let had = DispatchQueue.main.sync { known.mapValues(\.changed) }
-        var told = Date()
+        var told = Date(), withPictures: [(Source, Date?)] = []
+        func tell(_ source: Source, _ entry: Entry) {
+            let ready = Known(entry, title: source.item.title)
+            DispatchQueue.main.async { [self] in
+                if waiting[source.item.id] != nil { known[source.item.id] = ready }
+                if told.timeIntervalSinceNow < -0.5 { told = Date(); onChange() }
+            }
+        }
+        func keep(_ source: Source, _ entry: Entry) {
+            try? JSONEncoder().encode(entry).write(to: folder.appending(path: "\(source.item.id.uuidString).json"), options: .atomic)
+            tell(source, entry)
+        }
+        // First all words. Pictures take longer, and the first time macOS needs about a minute to get ready for them.
         for source in sources {
             autoreleasepool {
-                let id = source.item.id, file = folder.appending(path: "\(id.uuidString).json"), changed = Self.changed(source)
+                let id = source.item.id, changed = Self.changed(source)
                 if let before = had[id], before == changed { return }
-                var entry = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Entry.self, from: $0) }
-                if entry?.version != Self.version || entry?.changed != changed || entry?.problem != nil {
-                    guard let read = Self.read(source, changed) else { return }   // still only in iCloud: another time
-                    entry = read
-                    try? JSONEncoder().encode(read).write(to: file, options: .atomic)
-                }
-                let ready = Known(entry!, title: source.item.title)
-                DispatchQueue.main.async { [self] in
-                    if waiting[id] != nil { known[id] = ready }
-                    if told.timeIntervalSinceNow < -0.5 { told = Date(); onChange() }
-                }
+                if let entry = (try? Data(contentsOf: folder.appending(path: "\(id.uuidString).json"))).flatMap({ try? JSONDecoder().decode(Entry.self, from: $0) }),
+                   entry.version == Self.version, entry.changed == changed, entry.problem == nil { return tell(source, entry) }
+                guard let read = Self.read(source, changed, pictures: false) else { return }   // still only in iCloud: another time
+                if read.hasPictures { withPictures.append((source, changed)); tell(source, read.entry) } else { keep(source, read.entry) }
             }
+        }
+        for (source, changed) in withPictures {
+            autoreleasepool { if let read = Self.read(source, changed, pictures: true) { keep(source, read.entry) } }
         }
         let names = Set(sources.map { "\($0.item.id.uuidString).json" })
         for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".json") && !names.contains(name) {
@@ -101,7 +109,7 @@ final class Search {
     static let mostWords = 200_000, mostPictures = 6
 
     /// Nil if a file isn't on this Mac yet.
-    static func read(_ source: Source, _ changed: Date?) -> Entry? {
+    static func read(_ source: Source, _ changed: Date?, pictures look: Bool) -> (entry: Entry, hasPictures: Bool)? {
         let item = source.item, content = source.content
         func text(_ name: String) -> String? { try? String(contentsOf: content.appending(path: name), encoding: .utf8) }
         var words = [item.url, item.snippet].compactMap { $0 }, pictures: [URL] = []
@@ -130,13 +138,13 @@ final class Search {
             words.append(type?.localizedDescription ?? "")
         }
         var shows: [String] = [], problem: String?
-        for picture in pictures.prefix(mostPictures) where LibraryFolder.isHere(picture) {
-            let seen = look(picture)
+        for picture in pictures.prefix(look ? mostPictures : 0) where LibraryFolder.isHere(picture) {
+            let seen = Self.look(picture)
             words.append(seen.words)
             problem = problem ?? seen.problem
             shows += seen.shows.filter { !shows.contains($0) }
         }
-        return Entry(changed: changed, words: String(words.joined(separator: "\n").prefix(mostWords)), shows: shows, problem: problem)
+        return (Entry(changed: changed, words: String(words.joined(separator: "\n").prefix(mostWords)), shows: shows, problem: problem), !pictures.isEmpty)
     }
 
     /// The words in a picture, and what it shows.
