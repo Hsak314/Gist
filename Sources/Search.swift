@@ -14,6 +14,8 @@ final class Search {
         var words: String
         /// What its pictures show, as macOS names it.
         var shows: [String] = []
+        /// Why macOS couldn't read a picture. It's tried again after the next start.
+        var problem: String?
     }
     static let version = 1
 
@@ -66,7 +68,7 @@ final class Search {
                 let id = source.item.id, file = folder.appending(path: "\(id.uuidString).json"), changed = Self.changed(source)
                 if let before = had[id], before == changed { return }
                 var entry = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Entry.self, from: $0) }
-                if entry?.version != Self.version || entry?.changed != changed {
+                if entry?.version != Self.version || entry?.changed != changed || entry?.problem != nil {
                     guard let read = Self.read(source, changed) else { return }   // still only in iCloud: another time
                     entry = read
                     try? JSONEncoder().encode(read).write(to: file, options: .atomic)
@@ -127,24 +129,28 @@ final class Search {
             }
             words.append(type?.localizedDescription ?? "")
         }
-        var shows: [String] = []
+        var shows: [String] = [], problem: String?
         for picture in pictures.prefix(mostPictures) where LibraryFolder.isHere(picture) {
             let seen = look(picture)
             words.append(seen.words)
+            problem = problem ?? seen.problem
             shows += seen.shows.filter { !shows.contains($0) }
         }
-        return Entry(changed: changed, words: String(words.joined(separator: "\n").prefix(mostWords)), shows: shows)
+        return Entry(changed: changed, words: String(words.joined(separator: "\n").prefix(mostWords)), shows: shows, problem: problem)
     }
 
     /// The words in a picture, and what it shows.
-    static func look(_ picture: URL) -> (words: String, shows: [String]) {
+    static func look(_ picture: URL) -> (words: String, shows: [String], problem: String?) {
         let letters = VNRecognizeTextRequest(), things = VNClassifyImageRequest()
         letters.automaticallyDetectsLanguage = true
-        do { try VNImageRequestHandler(url: picture).perform([letters, things]) } catch { return ("", []) }
+        var problem: String?
+        for request in [letters, things] {   // each by itself, so that one that fails doesn't take the other along
+            do { try VNImageRequestHandler(url: picture).perform([request]) } catch { problem = "\(type(of: request)): \(error.localizedDescription)" }
+        }
         let words = (letters.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
         // As sure as Apple suggests for finding: hardly anything wrong, though not everything.
         let shows = (things.results ?? []).filter { $0.hasMinimumRecall(0.01, forPrecision: 0.9) }.map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
-        return (words, shows)
+        return (words, shows, problem)
     }
 
     // MARK: Finding
