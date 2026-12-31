@@ -296,6 +296,7 @@ final class Test {
         pause(1)
         shot("search", bin)
         check(dropped(from: 0)?.texts == ["A quote"], "⌘F and a word: what was found comes first and can be dragged out")
+        click(tile(0))   // after a drop, macOS sometimes leaves the other app in front, and it gets the keys
         press(53, [])   // esc, while the keyboard belongs to the tiles
         pause(1)
         shot("search-ended", bin)
