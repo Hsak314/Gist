@@ -32,7 +32,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   downloads, and miniatures of a real comic, never.
 - **Two looks** for a page saved with extension 2.3 or later: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
   its toolbar; the last choice stays. On 2026-12-30, of the 84 sites of `tests/sites` that let the server in, 72 were as they should be. The others:
-  videos of another site show as a grey box, fonts that a script fetched are replaced, Stack Overflow kept sending the browser on. 15 sites turn servers away. Pages saved before have only Reader.
+  videos of another site show as a grey box, fonts that a script fetched are replaced, Stack Overflow kept sending the browser on. 15 sites turn servers away. Original takes at most 400 pictures, the largest first. Pages saved before have only Reader.
   Reader is drawn with AppKit, no web view (Original uses one). Both looks pass on GitHub's Mac (macOS 27).
 - **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
