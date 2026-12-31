@@ -1,0 +1,11 @@
+name: Toon
+on: push
+jobs:
+  toon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright > /dev/null; npx playwright install --with-deps chromium | tail -1
+      - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" node toon.cjs

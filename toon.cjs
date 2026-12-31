@@ -1,0 +1,13 @@
+const { chromium } = require('playwright'), fs = require('fs');
+(async () => { const b = await chromium.launch(), c = await b.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US' }), p = await c.newPage();
+const api = []; p.on('response', r => { if (/comment|post|wcc/i.test(r.url()) && !/\.(js|css|png|jpg|svg)/.test(r.url())) api.push(r.status() + ' ' + r.url().slice(0, 200)); });
+await p.goto('https://www.webtoons.com/en/fantasy/tower-of-god/season-1-ep-0/viewer?title_no=95&episode_no=1', { waitUntil: 'domcontentloaded', timeout: 40000 }); await p.waitForTimeout(4000);
+const tell = n => p.evaluate(n => { const all = [...document.querySelectorAll('[id*="omment"], [class*="omment"]')]; return n + ' ' + location.href + ' ' + document.title + '\n' + all.slice(0, 60).map(e => { const r = e.getBoundingClientRect(); return `${e.localName}#${e.id}.${(e.getAttribute('class') ?? '').slice(0, 70)} ${Math.round(r.top + scrollY)} ${Math.round(r.height)} "${(e.innerText ?? '').slice(0, 40).replace(/\n/g, '|')}"`; }).join('\n'); }, n);
+console.log(await tell('START'));
+await p.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight; y += 800) { scrollTo(0, y); await new Promise(f => setTimeout(f, 60)); } }); await p.waitForTimeout(5000);
+console.log(await tell('END')); console.log(api.slice(0, 15).join('\n'));
+console.log('ITEM', await p.evaluate(() => { const l = document.querySelector('[class*="CommentItem__root"], [class*="omment"] li, li[class*="omment"]'); return l ? l.outerHTML.slice(0, 5000) + '\nWAY ' + (() => { const w = []; for (let e = l; e; e = e.parentElement) w.push(`${e.localName}#${e.id}.${(e.getAttribute('class') ?? '').slice(0, 60)}`); return w.join(' < '); })() + '\nSIBLINGS ' + l.parentElement.children.length : 'none'; }));
+await p.evaluate(s => new Function(s)(), fs.readFileSync('extension/page.js', 'utf8'));
+const j = await p.evaluate(() => { const d = new DataTransfer(); document.documentElement.lastElementChild.dispatchEvent(new DragEvent('dragstart', { dataTransfer: d, cancelable: true })); return d.getData('application/x-gist-page'); });
+const g = j && JSON.parse(j); console.log('SAVED', j.length, g && JSON.stringify(g.content).slice(0, 700), g?.media.length, 'original has comments', /omment/.test(g?.original?.html ?? ''));
+await b.close(); })().catch(e => { console.log('ERR', e.message.slice(0, 500)); process.exit(0); });
