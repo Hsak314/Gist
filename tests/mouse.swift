@@ -353,18 +353,8 @@ final class Test {
         check(until(3) { panel() == nil } && records("Pears are in season").isEmpty, "the keys, then esc: nothing is added")
         check(front("com.apple.TextEdit"), "the keys, then esc: the other app is still in front")
         ask("text-again")
-        press(36, [], rest: 0.1)   // ⏎
-        let isLeaving = panel() != nil
-        press(7, [])    // and at once an x, while the panel dissolves
+        press(36, [])   // ⏎
         check(until { !records("Pears are in season").isEmpty }, "the keys, then ⏎: the selected text is added")
-        func typed() -> String {
-            guard let edit = DispatchQueue.main.sync(execute: { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.processIdentifier }) else { return "no TextEdit" }
-            var field: CFTypeRef?, value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(edit), kAXFocusedUIElementAttribute as CFString, &field) == .success, let field else { return "nothing focused" }
-            AXUIElementCopyAttributeValue(field as! AXUIElement, kAXValueAttribute as CFString, &value)
-            return value as? String ?? "nothing"
-        }
-        check(isLeaving && until(3) { typed().lowercased() == "x" }, "typing right after ⏎, while it dissolves: the other app gets it (\(isLeaving), \(typed()))")
         let text = records("Pears are in season").first?.item
         check(text?["kind"] as? String == "text" && (text?["url"] as? String)?.hasSuffix("/Report.txt") == true, "the keys: a text remembers its document (\(text?["url"] ?? "nothing"))")
 
@@ -434,6 +424,23 @@ final class Test {
             check(board.string(forType: .string) == "Mine", "the keys: after all this, the clipboard is as it was")
         }
         browser.terminate()
+
+        // Last, as it changes the document
+        open(report)
+        _ = front("com.apple.TextEdit")
+        press(0, .maskCommand)
+        ask("leaving")
+        press(36, [], rest: 0.05)   // ⏎
+        let isLeaving = panel() != nil
+        press(7, [])    // and at once an x, while the panel dissolves
+        func typed() -> String {
+            guard let edit = DispatchQueue.main.sync(execute: { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.processIdentifier }) else { return "no TextEdit" }
+            var field: CFTypeRef?, value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(edit), kAXFocusedUIElementAttribute as CFString, &field) == .success, let field else { return "nothing focused" }
+            AXUIElementCopyAttributeValue(field as! AXUIElement, kAXValueAttribute as CFString, &value)
+            return value as? String ?? "nothing"
+        }
+        check(isLeaving && until(3) { typed().lowercased() == "x" }, "typing right after ⏎, while it dissolves: the other app gets it (\(isLeaving), \(typed()))")
     }
 
     /// There are now: the post from the browser, the letter, the post, the film, the page, the three photos.
