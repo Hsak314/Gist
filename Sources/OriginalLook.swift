@@ -8,6 +8,8 @@ final class OriginalLook: NSObject, WKNavigationDelegate {
     private var file: URL { folder.appending(path: Original.fileName) }
     /// Everything is there to see.
     private(set) var isShown = false
+    /// Opens what a link leads to from the saved copy, if it's there. Otherwise the link opens in the browser.
+    var opensSaved: ((URL) -> Bool)?
 
     init(_ folder: URL) {
         self.folder = folder
@@ -26,6 +28,7 @@ final class OriginalLook: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.isFileURL { return url.path == file.path ? .allow : .cancel }
+        if action.navigationType == .linkActivated, opensSaved?(url) == true { return .cancel }
         if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
         return .cancel
     }

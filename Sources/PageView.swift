@@ -2,13 +2,16 @@ import AppKit
 
 // A saved page drawn with macOS's own parts (Parts.swift), no web page.
 
-/// The whole page, scrolling.
+/// The whole page, scrolling; or only a comic's pages, opened from its site's own look.
 final class PageView: PartsView {
     private let page: Page
     private(set) var texts: [Words] = [], comicPages: [SavedPicture] = []
+    private let onBack: (() -> Void)?
 
-    init(_ page: Page, folder: URL) {
+    /// `onBack`: only its pages, and where esc or ⌘[ leads from them.
+    init(_ page: Page, folder: URL, onBack: (() -> Void)? = nil) {
         self.page = page
+        self.onBack = onBack
         super.init(folder: folder, size: CGSize(width: 820, height: 760))
         build()
     }
@@ -17,6 +20,10 @@ final class PageView: PartsView {
     // MARK: Its parts
 
     private func build() {
+        show((onBack == nil ? self.parts() : []) + leaves(), gap: 16)
+        if page.kind == .comic, page.leaves.isEmpty { comicPages = pictures }
+    }
+    private func parts() -> [Part] {
         var parts: [Part] = []
         if page.titleInside != true { parts.append(words([Page.Paragraph(kind: .heading(0), pieces: [Page.Piece(text: page.title)])])) }
         let isFilm = page.content.contains { $0.s == "person" }   // who made it and when is in it already
@@ -29,6 +36,10 @@ final class PageView: PartsView {
         parts += self.parts(page.blocks)
         if !page.more.isEmpty { parts.append(note("\(page.more.count) further pages of miniatures couldn’t be read, so some of this comic is missing. Try Again, or save those pages by themselves.")) }
         if let unread = page.unread, unread > 0 { parts.append(note("\(unread) pictures weren’t loaded in the browser when this was saved. To have them, scroll to the end of the page there and save it again.")) }
+        return parts
+    }
+    private func leaves() -> [Part] {
+        var parts: [Part] = []
         for (index, leaf) in page.leaves.enumerated() {
             guard let picture = leaf.picture, picture.file != nil else {
                 parts.append(note("Page \(index + 1) couldn’t be downloaded. \(leaf.picture?.problem ?? "")", Page.opens(leaf.page)))
@@ -39,8 +50,7 @@ final class PageView: PartsView {
             comicPages.append(one)
             parts.append(one)
         }
-        if page.kind == .comic, page.leaves.isEmpty { comicPages = pictures }
-        show(parts, gap: 16)
+        return parts
     }
 
     private func parts(_ blocks: [Page.Block]) -> [Part] {
@@ -121,6 +131,7 @@ final class PageView: PartsView {
     }
     override func keyDown(with event: NSEvent) {
         let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        if let onBack, plain, event.keyCode == 53 { return onBack() }   // esc
         switch event.specialKey {
         case .rightArrow? where plain && !comicPages.isEmpty, .leftArrow? where plain && !comicPages.isEmpty:
             let top = contentView.bounds.minY + 12, at = comicPages.lastIndex { $0.convert(CGPoint.zero, to: paper).y <= top } ?? -1
@@ -128,6 +139,11 @@ final class PageView: PartsView {
             if next < 0 { scroll(to: 0) } else if next < comicPages.count { turn(to: next) }
         default: super.keyDown(with: event)
         }
+    }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let onBack, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "[" else { return super.performKeyEquivalent(with: event) }
+        onBack()
+        return true
     }
 }
 

@@ -9,6 +9,8 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private let onClose: () -> Void
     /// Gist's own look, while it's shown.
     private(set) var reader: PageView?
+    /// A comic's saved pages, while they're open over its site's own look.
+    private(set) var leaves: PageView?
     private var trying: Progress?
     /// Once everything is there to see.
     var isShown: Bool { !isOriginal || own.isShown }
@@ -35,6 +37,7 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         toolbar.delegate = self
         window.toolbar = toolbar
         window.toolbarStyle = .unified
+        own.opensSaved = { [weak self] in self?.turn(to: $0) ?? false }
         show(original: UserDefaults.standard.bool(forKey: Self.choice) || page.content.isEmpty)   // nothing for Reader: a map, a drawing app
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -47,6 +50,7 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private func load() {
         reader?.stop()
         reader = nil
+        close(leaves)
         if isOriginal {
             window?.contentView = web
             own.load()
@@ -63,6 +67,37 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         (window?.toolbar?.items.first { $0.itemIdentifier == Self.looks } as? NSToolbarItemGroup)?.selectedIndex = isOriginal ? 1 : 0
         load()
     }
+
+    // MARK: A comic's pages from its own look
+
+    /// A miniature there leads to a page on the site. That page is saved, so it's shown from here, with the others below it.
+    private func turn(to address: URL) -> Bool {
+        func plain(_ text: String) -> String { String(text.prefix { $0 != "#" }) }
+        let all = page.leaves
+        guard isOriginal, let index = all.firstIndex(where: { plain($0.page) == plain(address.absoluteString) }), all[index].picture?.file != nil else { return false }
+        let view = PageView(page, folder: folder) { [weak self] in self?.goBack(nil) }
+        leaves = view
+        window?.contentView = view
+        window?.layoutIfNeeded()
+        view.turn(to: all[..<index].count { $0.picture?.file != nil })
+        window?.makeFirstResponder(view)
+        window?.toolbar?.insertItem(withItemIdentifier: Self.back, at: 0)
+        return true
+    }
+    /// To the site's own look, where it was.
+    @objc func goBack(_ sender: Any?) {
+        guard let view = leaves else { return }
+        close(view)
+        window?.contentView = web
+        window?.makeFirstResponder(web)
+    }
+    private func close(_ view: PageView?) {
+        guard let view else { return }
+        view.stop()
+        leaves = nil
+        if let toolbar = window?.toolbar, let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.back }) { toolbar.removeItem(at: index) }
+    }
+
     @objc private func look(_ sender: NSToolbarItemGroup) {
         UserDefaults.standard.set(sender.selectedIndex == 1, forKey: Self.choice)
         show(original: sender.selectedIndex == 1)
@@ -70,17 +105,29 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     func windowWillClose(_ notification: Notification) {
         reader?.stop()
+        leaves?.stop()
         window?.contentView = nil
         onClose()
     }
 
     // MARK: Its buttons
 
-    private static let original = NSToolbarItem.Identifier("Original"), again = NSToolbarItem.Identifier("Again"), looks = OriginalLook.item
+    private static let original = NSToolbarItem.Identifier("Original"), again = NSToolbarItem.Identifier("Again"), back = NSToolbarItem.Identifier("Back"), looks = OriginalLook.item
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace] + (hasOriginal ? [Self.looks] : []) + (page.missing > 0 ? [Self.again] : []) + [Self.original] }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.looks, Self.again, Self.original] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.back, Self.looks, Self.again, Self.original] }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         if id == Self.looks { return OriginalLook.choice(isOriginal, self, #selector(look)) }
+        if id == Self.back {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Back"
+            item.toolTip = "Back to the comic’s own page (esc)"
+            item.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: item.label)
+            item.isBordered = true
+            item.isNavigational = true
+            item.target = self
+            item.action = #selector(goBack)
+            return item
+        }
         let item = NSToolbarItem(itemIdentifier: id), isAgain = id == Self.again
         item.label = isAgain ? "Try Again" : "Open Original"
         item.toolTip = isAgain ? "Download the \(page.missing) missing files again" : "Open the page on its site"

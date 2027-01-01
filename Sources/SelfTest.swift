@@ -349,7 +349,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 
         func comic(_ name: String, _ count: Int) -> String {
             let leaves = (1...count).map { #"{"page":"https://site.example/\#(name)/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
-            return pageJSON("https://site.example/\(name)/", #"{"t":"p","c":["By Ada"]},{"t":"div","c":[{"t":"gallery","direct":false,"items":[\#(leaves)]}]}"#, [])
+            let links = (1...count).map { "<a href='https://site.example/\(name)/\($0)/'>\($0)</a>" }.joined()
+            return String(pageJSON("https://site.example/\(name)/", #"{"t":"p","c":["By Ada"]},{"t":"div","c":[{"t":"gallery","direct":false,"items":[\#(leaves)]}]}"#, []).dropLast())
+                + #","original":{"html":"<h1>Comic</h1>\#(links)<p style='height:3000px'></p>","root":[],"body":[],"sheets":[],"shadows":[],"files":[],"sprites":[],"fonts":[],"loaded":[],"width":900}}"#
         }
         for name in ["comic", "scripted"] {   // the picture is on each page; or all are listed for its scripts
             let read = await drop("comic, \(name)", pageDrag(comic(name, 6), "https://site.example/\(name)/")).first
@@ -368,6 +370,31 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             view.pictures[3].action?()
             let at = view.comicPages[3].convert(CGPoint.zero, to: view.documentView).y - view.contentView.bounds.minY
             check(at >= 0 && at < view.contentSize.height && view.contentView.bounds.minY > 0, "comic: a click on a miniature goes to its page (\(at))")
+            // In its site's own look, a miniature opens the saved page too, not the site
+            window.show(original: true)
+            for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
+            _ = try? await window.web.evaluateJavaScript("window.scrollTo(0, 400); document.querySelectorAll('a')[3].click(); 1")
+            for _ in 0..<100 where window.leaves == nil { try await Task.sleep(for: .milliseconds(50)) }
+            if let pages = window.leaves {
+                func top(_ index: Int) -> CGFloat { pages.comicPages[index].convert(CGPoint.zero, to: pages.documentView).y - pages.contentView.bounds.minY }
+                func press(_ code: UInt16, _ sign: String) {
+                    guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.window!.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: false, keyCode: code) else { return }
+                    window.window?.sendEvent(key)
+                }
+                let first = top(3)
+                check(window.window?.contentView === pages && pages.pictures.count == 6 && first >= 0 && first < pages.contentSize.height, "comic, own look: a miniature opens its saved page (\(first))")
+                for _ in 0..<100 where !pages.comicPages[3].isLoaded { try await Task.sleep(for: .milliseconds(50)) }
+                check(pages.comicPages[3].isLoaded, "comic, own look: the page is there to see")
+                check(window.window?.toolbar?.items.first?.label == "Back", "comic, own look: a button back")
+                let before = pages.contentView.bounds.minY
+                press(123, String(UnicodeScalar(NSLeftArrowFunctionKey)!))
+                check(pages.contentView.bounds.minY < before, "comic, own look: ← goes to the page before (\(before), \(pages.contentView.bounds.minY))")
+                press(53, "\u{1b}")
+                try await Task.sleep(for: .milliseconds(300))
+                let scrolled = (try? await window.web.evaluateJavaScript("window.scrollY")).map { "\($0)" } ?? "nothing"
+                check(window.leaves == nil && window.isOriginal && window.window?.contentView === window.web && scrolled == "400" && window.window?.toolbar?.items.contains { $0.label == "Back" } == false,
+                      "comic, own look: esc goes back to where it was (\(scrolled))")
+            } else { check(false, "comic, own look: a miniature opens its saved page") }
             window.close()
         }
         check(Set(PretendWeb.referers) .isSuperset(of: ["https://site.example/comic/", "https://site.example/comic/2/"]), "comic: its pictures are asked for as from its pages")

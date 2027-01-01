@@ -30,7 +30,7 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Original.swift` | The page in its own look: puts its parts, styles, fonts, pictures and icons together as `Original.html`. |
 | `PageBlocks.swift` | A page as a list of paragraphs, tables, pictures…, for Reader. |
 | `Parts.swift` | What Reader and the view of a post are drawn with (AppKit): text, pictures, videos, in a column that scrolls. Opens pictures off the main thread and makes players only when it rests. |
-| `PageView.swift` | Reader: puts a page together from them. |
+| `PageView.swift` | Reader: puts a page together from them. Also only a comic's pages, opened from a miniature in its site's own look. |
 | `OriginalLook.swift` | Shows a page or post in its site's own look, and the switch for it. |
 | `FileDrag.swift` | Dragging one picture or video out of an open page or post. |
 | `PageWindow.swift` | Shows a saved page. |
