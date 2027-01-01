@@ -102,9 +102,10 @@ private final class Tag: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(says ?? text)
-        let image = symbol.intrinsicContentSize, words = label.intrinsicContentSize, height = max(image.height, words.height).rounded(.up)
+        label.sizeToFit()
+        let image = symbol.image?.size ?? .zero, words = label.frame.size, height = max(image.height, words.height).rounded(.up)
         symbol.frame = CGRect(x: 0, y: ((height - image.height) / 2).rounded(), width: image.width.rounded(.up), height: image.height)
-        label.frame = CGRect(x: symbol.frame.maxX + 5, y: ((height - words.height) / 2).rounded(), width: words.width.rounded(.up), height: words.height)
+        label.frame = CGRect(x: symbol.frame.maxX + 3, y: ((height - words.height) / 2).rounded(), width: words.width.rounded(.up), height: words.height)
         setFrameSize(CGSize(width: label.frame.maxX, height: height))
         addSubview(symbol)
         addSubview(label)
@@ -177,7 +178,7 @@ private class Opens: NSView {
 /// Who and when.
 private final class Header: NSView, Part {
     private let side: CGFloat, who: Opens, when: Opens?
-    private let face: NSView, name: NSTextField, handle: NSTextField?
+    private let face: NSView, name: NSTextField, handle: NSTextField?, natural: CGFloat
 
     init(_ author: Post.Author, _ picture: SavedPicture?, side: CGFloat, _ date: String?, _ page: URL?) {
         self.side = side
@@ -187,7 +188,7 @@ private final class Header: NSView, Part {
             label.font = font
             label.textColor = color
             label.lineBreakMode = .byTruncatingTail
-            label.frame.size = CGSize(width: label.intrinsicContentSize.width.rounded(.up), height: label.intrinsicContentSize.height)
+            label.sizeToFit()
             return label
         }
         let small = NSFont.preferredFont(forTextStyle: .callout)
@@ -195,11 +196,12 @@ private final class Header: NSView, Part {
         handle = author.handle.isEmpty ? nil : label(author.handle, small, .secondaryLabelColor)
         if let picture { face = picture } else {
             let image = NSImageView()
-            image.image = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: side, weight: .regular))
+            image.image = Self.nobody(side)
             image.contentTintColor = .tertiaryLabelColor
             image.imageScaling = .scaleProportionallyUpOrDown
             face = image
         }
+        natural = max(name.frame.width, handle?.frame.width ?? 0)
         when = date.map { text in
             let opens = Opens(page, says: text), words = label(text, small, .secondaryLabelColor)
             opens.addSubview(words)
@@ -214,17 +216,29 @@ private final class Header: NSView, Part {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
+    /// Without the margins symbols have, so that it's as large as a picture.
+    private static func nobody(_ side: CGFloat) -> NSImage? {
+        guard let symbol = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: side, weight: .regular)) else { return nil }
+        let seen = symbol.alignmentRect, scale = side / max(seen.width, seen.height, 1)
+        let image = NSImage(size: CGSize(width: side, height: side), flipped: false) { _ in
+            symbol.draw(in: CGRect(x: -seen.minX * scale, y: -seen.minY * scale, width: symbol.size.width * scale, height: symbol.size.height * scale))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     private var words: CGFloat { name.frame.height + (handle.map { $0.frame.height + 1 } ?? 0) }
     func height(for width: CGFloat) -> CGFloat { max(side, words) }
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         when?.setFrameOrigin(CGPoint(x: size.width - when!.frame.width, y: 0))
         let room = max(40, size.width - side - 8 - (when.map { $0.frame.width + 12 } ?? 0))
-        let widest = min(room, max(name.intrinsicContentSize.width, handle?.intrinsicContentSize.width ?? 0).rounded(.up))
-        who.frame = CGRect(x: 0, y: 0, width: side + 8 + widest, height: size.height)
+        let widest = min(room, natural)
+        who.frame = CGRect(x: 0, y: 0, width: side + 6 + widest, height: size.height)
         face.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        name.frame = CGRect(x: side + 8, y: 0, width: widest, height: name.frame.height)
-        handle?.frame = CGRect(x: side + 8, y: name.frame.maxY + 1, width: widest, height: handle!.frame.height)
+        name.frame = CGRect(x: side + 6, y: 0, width: widest, height: name.frame.height)
+        handle?.frame = CGRect(x: side + 6, y: name.frame.maxY + 1, width: widest, height: handle!.frame.height)
     }
 }
 
@@ -292,7 +306,7 @@ private final class Missing: NSView, Part {
         bar.frame = CGRect(x: ((size.width - wide) / 2).rounded(), y: again.frame.midY - 8, width: wide, height: 16)
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.quaternarySystemFill.setFill()
+        NSColor.tertiarySystemFill.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
     }
 }

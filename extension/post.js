@@ -315,8 +315,8 @@
     const only = (pageID() === id && article.closest('main, [data-testid="primaryColumn"]')) || article;
     const web = value => { try { const u = new URL(value, document.baseURI); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; } };
     const look = gistLook({ web, only, width: Math.max(680, Math.round(only.getBoundingClientRect().width) + 40), source: img => img.currentSrc || img.src,
-      // The box to answer in has your picture.
-      skip: node => node === handle || node.matches('form, [data-testid="inline_reply_offscreen"]') || node.matches('div') && node.querySelector('textarea, [contenteditable="true"]') && !node.querySelector('article, [lang], time, a[href*="/status/"], [data-engagement-action]') });
+      // The box to answer in has your picture. What stays in place while the page moves would lie over the replies.
+      skip: node => node === handle || getComputedStyle(node).position === 'fixed' && !node.querySelector('article') || node.matches('form, [data-testid="inline_reply_offscreen"]') || node.matches('div') && node.querySelector('textarea, [contenteditable="true"]') && !node.querySelector('article, [lang], time, a[href*="/status/"], [data-engagement-action]') });
     return look && look.html.length < 4_000_000 ? look : null;
   };
 

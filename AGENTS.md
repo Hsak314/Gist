@@ -27,7 +27,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
   The view is AppKit (2026-12-31): large photos and several of them scroll smoothly. With extension 2.7 a post from X also has the two looks below, and its
-  numbers again, which X had renamed. Posts saved before have neither: save them again.
+  numbers again, which X had renamed. Both were tried on four public posts on the real X, signed out (2026-12-31); signed in, never. Replies X hasn't loaded yet are missing in its own look. Posts saved before have neither: save them again.
 - **Folders**: a stack of items in the place of one. Drag an item onto another, ⇧⌘N, or the menu; double-click opens it, esc leads back. Anything can be dropped on one.
   **Hiding** (⌘L): picture and words are heavily blurred. Only for the eye: what is hidden can still be opened, dragged and found.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
@@ -35,7 +35,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
 - **Two looks** for a page saved with extension 2.3 or later: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
-  its toolbar; the last choice stays. On 2026-12-30, of the 84 sites of `tests/sites` that let the server in, 72 were as they should be. The others:
+  its toolbar; the last choice stays. On 2026-12-31, of the 85 sites of `tests/sites` that let the server in, 73 were as they should be. The others:
   videos of another site show as a grey box, fonts that a script fetched are replaced, Stack Overflow kept sending the browser on. 15 sites turn servers away. Original takes at most 400 pictures, the largest first. Pages saved before have only Reader.
   Reader is drawn with AppKit, no web view (Original uses one). Both looks pass on GitHub's Mac (macOS 27).
 - **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.

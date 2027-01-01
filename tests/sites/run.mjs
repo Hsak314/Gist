@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const here = new URL('.', import.meta.url), LEAVES = "if (inTheWay(node)) return '';", asItIs = ['look', 'page'].map(n => readFileSync(new URL(`../../extension/${n}.js`, here), 'utf8')).join('\n');
+const here = new URL('.', import.meta.url), LEAVES = "if (inTheWay(node)) return '';", asItIs = ['ask', 'look', 'page'].map(n => readFileSync(new URL(`../../extension/${n}.js`, here), 'utf8')).join('\n');
 // Notes what it leaves out because it lies over the page: a cookie question missing in the copy is as it should be.
 const script = asItIs.replace(LEAVES, "if (inTheWay(node)) { (globalThis.leftOut ??= []).push(node); return ''; }");
 if (script === asItIs) throw new Error('extension/look.js changed: see LEAVES');

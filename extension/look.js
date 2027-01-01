@@ -115,7 +115,21 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
   // The largest first, for pages with more pictures than are taken: hundreds of tiny ones can come before a comic.
   const room = i => { const r = i.getBoundingClientRect(); return r.width * r.height; };
   for (const [i] of [...(only ?? document).querySelectorAll('img')].map(i => [i, room(i)]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1])) file(source(i));
-  const html = (only ? [...document.body.children].filter(n => n.contains(only)) : [...document.body.childNodes]).map(n => write(n, 0)).join('');
+  let html = (only ? [...document.body.children].filter(n => n.contains(only)) : [...document.body.childNodes]).map(n => write(n, 0)).join('');
+  if (only) {   // icons and their colours that are kept elsewhere in the page
+    const taken = new Set();
+    let drawn = '';
+    for (let more = true; more && taken.size < 500;) {
+      more = false;
+      for (const [, id] of [...(html + drawn).matchAll(/(?:href="|url\((?:&quot;|["'])?)#([\w:.-]+)/g)]) {
+        if (taken.has(id)) continue;
+        taken.add(id);
+        const e = document.getElementById(id);
+        if (e instanceof SVGElement && !only.contains(e)) { drawn += write(e, 0); more = true; }
+      }
+    }
+    if (drawn) html += `<svg width="0" height="0" aria-hidden="true" style="position:absolute">${drawn}</svg>`;
+  }
   if (html.length > 6_000_000) return null;
   const all = performance.getEntriesByType('resource');   // browsers stop at 250: then all of them, so that the app sees the list isn't whole
   const loaded = all.filter(r => all.length >= 240 || /^(css|link|img|other|early-hints)$/.test(r.initiatorType)).map(r => r.name.slice(0, 2000));

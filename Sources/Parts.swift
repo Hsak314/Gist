@@ -34,7 +34,7 @@ class PartsView: NSScrollView {
     func show(_ parts: [Part], gap: CGFloat) {
         whole.gap = gap
         whole.parts = parts
-        width = 0   // tile() has run already, without them
+        (width, fitted) = (0, .zero)   // tile() has run already, without them
         tile()
     }
     func forget() {
@@ -55,15 +55,22 @@ class PartsView: NSScrollView {
 
     // MARK: Placing them
 
-    private var width: CGFloat = 0
+    private var width: CGFloat = 0, fitted = CGSize.zero
+    private func column(in width: CGFloat) -> CGFloat { min(Self.widest, width - 40) }
     override func tile() {
+        // A scroll bar that always shows takes room, so only where there is something to scroll. AppKit's own way of hiding it can go back and forth:
+        // without it pictures are larger, and then it's needed.
+        if fitted != bounds.size, bounds.width > 60 {
+            fitted = bounds.size
+            hasVerticalScroller = whole.height(for: column(in: bounds.width)) + above + 48 > bounds.height
+        }
         super.tile()
         guard contentSize.width != width, contentSize.width > 60 else { return }
         // What is at the top stays there.
         let top = contentView.bounds.minY - whole.frame.minY, at = whole.parts.last { $0.frame.minY <= top }
         let into = at.map { $0.frame.height > 0 ? (top - $0.frame.minY) / $0.frame.height : 0 }
         width = contentSize.width
-        let column = min(Self.widest, width - 40), height = whole.height(for: column)
+        let column = column(in: width), height = whole.height(for: column)
         paper.setFrameSize(CGSize(width: width, height: max(height + above + 48, contentSize.height)))
         whole.frame = CGRect(x: ((width - column) / 2).rounded(), y: above, width: column, height: height)
         places = pictures.map { $0.convert($0.bounds, to: paper) }

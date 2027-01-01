@@ -325,6 +325,8 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
             target = new
             for id in [old, new].compactMap({ $0 }) { (source.indexPath(for: id).flatMap(grid.item(at:)) as? ItemTile)?.isTarget = id == new }
         }
+        // What hovers goes into the folder then, not into its own place. That place stays, or the folder would move away from under the pointer.
+        for one in hovering { (source.indexPath(for: one.item.id).flatMap(grid.item(at:)) as? ItemTile)?.view.alphaValue = target == nil ? 1 : 0 }
         return target != nil
     }
     private func dropOwn() -> Bool {

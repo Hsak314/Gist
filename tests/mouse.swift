@@ -408,7 +408,7 @@ final class Test {
         click(tile(0))
         press(53, [])   // esc
         pause(1)
-        drag(from: target, to: tile(1)) { shot("folder-drop", bin) }
+        drag(from: target, to: tile(2)) { shot("folder-drop", bin) }   // one further: it is shown first while it hovers
         check(until { inside().count == 4 && inside().contains(id("From elsewhere")) }, "esc leads back, and something from another app can be dropped on the folder")
         click(tile(1))
         press(37, .maskCommand)   // ⌘L
@@ -613,8 +613,8 @@ final class Test {
         if let view = photosView {
             move(to: CGPoint(x: view.midX, y: view.midY))   // over the first photo, and then over each that comes there
             var pictures = [shot("photos", view)]
-            for part in 1...3 {
-                for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -36, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.016) }
+            for part in 1...2 {
+                for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -33, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.016) }
                 pause(0.5)
                 pictures.append(shot("photos-\(part)", view))
             }

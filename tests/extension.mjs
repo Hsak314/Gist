@@ -104,7 +104,8 @@ check(p4?.quote?.text === 'The quoted one' && p4.quote.likes === 3, "X's new dat
 check(p4?.replies.map(r => `${r.text} ${r.likes}`).join() === 'First answer 2,Second answer 1', "X's new data: its replies, and no other post");
 const look = p4?.original;
 check(look?.html.includes('Three pictures') && look.html.includes('First answer') && look.html.includes('gist:') && look.sheets.some(s => s.css?.includes('.card')) && look.body.some(([n]) => n === 'class'), "X's own look: the post, its replies and its styles");
-check(look && !/Menu|Trending|Your words|Drag to Gist|<script|onclick/.test(look.html), "X's own look: no menus, suggestions, answer box, or scripts");
+check(look && !/Menu|Trending|Your words|Drag to Gist|Continue to X|<script|onclick/.test(look.html), "X's own look: no menus, suggestions, answer box, bar over it, or scripts");
+check(look && /<symbol id="heart".*<linearGradient id="warm"/s.test(look.html) && !look.html.includes('id="unused"'), "X's own look: its icons and their colours, kept elsewhere in the page");
 await page.evaluate(() => { document.querySelector('[data-engagement-action="like"] button').setAttribute('aria-label', 'Like'); document.querySelector('[data-engagement-action="like"] button').textContent = ''; });
 await page.evaluate(() => history.pushState({}, '', '/eve/status/3009')); await page.waitForTimeout(700);
 const p5 = (await drag(handle())).post;

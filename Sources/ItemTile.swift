@@ -39,6 +39,7 @@ final class ItemTile: NSCollectionViewItem {
         requests = []
         representedObject = nil
         isTarget = false
+        tile.alphaValue = 1
         tile.stopNaming()
     }
 
