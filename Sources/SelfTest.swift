@@ -1028,6 +1028,16 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
                 overlay.model.cancel()
             }
             check(typed.allSatisfy { $0 == "78" }, "the panel: a note can be typed the moment it opens, 12 times (\(Set(typed).sorted()))")
+            overlay.wait()
+            overlay.ask(Capture.Found(things: [.text("For the inbox", rich: nil)]), folders: []) { said = $0 }
+            try? await Task.sleep(for: .milliseconds(300))
+            func field(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(field).first }
+            let low = overlay.window.contentView.flatMap(field)?.frame.height ?? 0
+            overlay.model.words = Array(repeating: "A line of a long note", count: 9).joined(separator: "\n")
+            try? await Task.sleep(for: .milliseconds(300))
+            let high = overlay.window.contentView.flatMap(field)?.frame.height ?? 0
+            check(low > 10 && low < 25 && high > low * 3.5 && high < low * 4.5, "the panel: the note grows to four lines (\(low), \(high))")
+            overlay.model.cancel()
             try? await Task.sleep(for: .milliseconds(700))
             library.delete([inbox])
         } else { check(false, "the panel: a folder to add to") }
