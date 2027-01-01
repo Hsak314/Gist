@@ -180,6 +180,30 @@ final class Test {
     }
 
     /// Prints a picture of part of the screen, for whoever reads the log to look at (base64, between SHOT and ENDSHOT).
+    /// A part of an app's windows, as macOS describes it to those who can't see: its place, once it's there.
+    func part(_ pid: pid_t, _ seconds: Double = 10, _ fits: @escaping (_ role: String, _ words: [String]) -> Bool) -> CGRect? {
+        func value(_ element: AXUIElement, _ name: String) -> AnyObject? {
+            var value: AnyObject?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        func look(_ element: AXUIElement, _ depth: Int) -> AXUIElement? {
+            guard depth < 40 else { return nil }
+            if fits(value(element, kAXRoleAttribute) as? String ?? "", [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { value(element, $0) as? String }) { return element }
+            for one in value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { if let found = look(one, depth + 1) { return found } }
+            return nil
+        }
+        var found: CGRect?
+        _ = until(seconds) {
+            guard let windows = value(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement], let one = windows.lazy.compactMap({ look($0, 0) }).first else { return false }
+            var place = CGPoint.zero, size = CGSize.zero
+            guard let at = value(one, kAXPositionAttribute), let large = value(one, kAXSizeAttribute) else { return false }
+            AXValueGetValue(at as! AXValue, .cgPoint, &place)
+            AXValueGetValue(large as! AXValue, .cgSize, &size)
+            found = CGRect(origin: place, size: size)
+            return true
+        }
+        return found
+    }
     @discardableResult func shot(_ name: String, _ area: CGRect) -> Data? {
         let file = CommandLine.arguments[5] + "/\(name).jpg", capture = Process()
         capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
@@ -481,7 +505,9 @@ final class Test {
             one.waitUntilExit()
         }
         check(front("local.gist.letters"), "an app for mail is in front")
-        pause(2)
+        let letters = DispatchQueue.main.sync { NSRunningApplication.runningApplications(withBundleIdentifier: "local.gist.letters").first?.processIdentifier ?? 0 }
+        check(part(letters, 40) { $1.contains("Ada") } != nil, "its message is there to read")
+        pause(0.5)
         ask("email")
         press(36, [])
         check(until { !records("Plums on Friday").isEmpty }, "the keys in an app for mail, nothing selected: the open message is added")
