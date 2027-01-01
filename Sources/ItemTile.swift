@@ -548,7 +548,7 @@ enum Blur {
                                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         small.interpolationQuality = .medium
         small.translateBy(x: 0, y: CGFloat(height))
-        small.scaleBy(x: scale, y: -scale)
+        small.scaleBy(x: CGFloat(width) / size.width, y: -CGFloat(height) / size.height)   // exactly full: a half-empty edge would spread
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: small, flipped: true)
         if let fill { fill.setFill(); CGRect(origin: .zero, size: size).insetBy(dx: -8, dy: -8).fill(using: .sourceOver) }

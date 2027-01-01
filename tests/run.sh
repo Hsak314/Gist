@@ -7,7 +7,7 @@ setopt err_exit no_unset pipe_fail
 bin=${0:A:h:h}
 # As in the signed build, except for optimizing.
 APP_NAME=Gist EXECUTABLE=Gist IDENTIFIER=local.gist.mac MIN_MACOS=27.0
-flags=( -parse-as-library -swift-version 5 -module-name Gist -Onone )
+flags=( -parse-as-library -swift-version 5 -module-name Gist -Onone -enable-batch-mode -j $(sysctl -n hw.ncpu) )
 for f in AppKit SwiftUI SwiftData ApplicationServices CoreGraphics ImageIO ScreenCaptureKit Carbon ServiceManagement WebKit EventKit; do
   flags+=( -framework $f )
 done

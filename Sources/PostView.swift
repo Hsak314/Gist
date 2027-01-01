@@ -178,7 +178,7 @@ private class Opens: NSView {
 /// Who and when.
 private final class Header: NSView, Part {
     private let side: CGFloat, who: Opens, when: Opens?
-    private let face: NSView, name: NSTextField, handle: NSTextField?, natural: CGFloat
+    private let face: NSView, name: NSTextField, handle: NSTextField?, natural: CGFloat, isNobody: Bool
 
     init(_ author: Post.Author, _ picture: SavedPicture?, side: CGFloat, _ date: String?, _ page: URL?) {
         self.side = side
@@ -196,11 +196,12 @@ private final class Header: NSView, Part {
         handle = author.handle.isEmpty ? nil : label(author.handle, small, .secondaryLabelColor)
         if let picture { face = picture } else {
             let image = NSImageView()
-            image.image = Self.nobody(side)
+            image.image = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: side, weight: .regular))
             image.contentTintColor = .tertiaryLabelColor
             image.imageScaling = .scaleProportionallyUpOrDown
             face = image
         }
+        isNobody = picture == nil
         natural = max(name.frame.width, handle?.frame.width ?? 0)
         when = date.map { text in
             let opens = Opens(page, says: text), words = label(text, small, .secondaryLabelColor)
@@ -216,18 +217,6 @@ private final class Header: NSView, Part {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    /// Without the margins symbols have, so that it's as large as a picture.
-    private static func nobody(_ side: CGFloat) -> NSImage? {
-        guard let symbol = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: side, weight: .regular)) else { return nil }
-        let seen = symbol.alignmentRect, scale = side / max(seen.width, seen.height, 1)
-        let image = NSImage(size: CGSize(width: side, height: side), flipped: false) { _ in
-            symbol.draw(in: CGRect(x: -seen.minX * scale, y: -seen.minY * scale, width: symbol.size.width * scale, height: symbol.size.height * scale))
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
     private var words: CGFloat { name.frame.height + (handle.map { $0.frame.height + 1 } ?? 0) }
     func height(for width: CGFloat) -> CGFloat { max(side, words) }
     override func setFrameSize(_ size: NSSize) {
@@ -236,7 +225,7 @@ private final class Header: NSView, Part {
         let room = max(40, size.width - side - 8 - (when.map { $0.frame.width + 12 } ?? 0))
         let widest = min(room, natural)
         who.frame = CGRect(x: 0, y: 0, width: side + 6 + widest, height: size.height)
-        face.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        face.frame = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: isNobody ? -side * 0.09 : 0, dy: isNobody ? -side * 0.09 : 0)   // symbols have a margin
         name.frame = CGRect(x: side + 6, y: 0, width: widest, height: name.frame.height)
         handle?.frame = CGRect(x: side + 6, y: name.frame.maxY + 1, width: widest, height: handle!.frame.height)
     }

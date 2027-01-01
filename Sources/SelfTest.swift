@@ -660,7 +660,16 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let secret = pictured[3], record = library.content(of: secret).deletingLastPathComponent().appending(path: "item.json")
         func date() -> Date? { (try? fm.attributesOfItem(atPath: record.path))?[.modificationDate] as? Date }
         let old = date()
+        func choose(_ id: UUID) { if let index = items.shown.firstIndex(where: { $0.id == id }) { items.grid.deselectAll(nil); items.grid.selectItems(at: [IndexPath(item: index, section: 0)], scrollPosition: []) } }
+        func chosen() -> [UUID] { items.grid.selectionIndexPaths.map { items.shown[$0.item].id } }
+        choose(secret.id)
         library.hide([secret.id], true)
+        await settle()
+        check(chosen() == [secret.id] && tile(secret.id)?.isSelected == true, "hidden: still selected, to show it again")
+        library.put([pictured[4].id], in: trip)
+        await settle()
+        check(chosen() == [secret.id], "what is selected stays so when other things move")
+        library.put([pictured[4].id], in: nil)
         await settle()
         check(view(secret.id)?.isVeiled == true && view(secret.id)?.name.isHidden == true && view(secret.id)?.detail.isHidden == true, "hidden: its tile is blurred, its words too")
         check(view(secret.id)?.toolTip == nil && view(secret.id)?.accessibilityLabel() == "Hidden item", "hidden: nothing says what it is")

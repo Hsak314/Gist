@@ -34,7 +34,7 @@ class PartsView: NSScrollView {
     func show(_ parts: [Part], gap: CGFloat) {
         whole.gap = gap
         whole.parts = parts
-        (width, fitted) = (0, .zero)   // tile() has run already, without them
+        (width, full) = (0, .zero)   // tile() has run already, without them
         tile()
     }
     func forget() {
@@ -55,14 +55,17 @@ class PartsView: NSScrollView {
 
     // MARK: Placing them
 
-    private var width: CGFloat = 0, fitted = CGSize.zero
+    private var width: CGFloat = 0, full = CGSize.zero   // how high everything is in all of its width
     private func column(in width: CGFloat) -> CGFloat { min(Self.widest, width - 40) }
     override func tile() {
         // A scroll bar that always shows takes room, so only where there is something to scroll. AppKit's own way of hiding it can go back and forth:
         // without it pictures are larger, and then it's needed.
-        if fitted != bounds.size, bounds.width > 60 {
-            fitted = bounds.size
-            hasVerticalScroller = whole.height(for: column(in: bounds.width)) + above + 48 > bounds.height
+        if bounds.width > 60 {
+            if full.width != bounds.width {
+                full = CGSize(width: bounds.width, height: whole.height(for: column(in: bounds.width)) + above + 48)
+                width = 0   // measuring left the texts arranged for that
+            }
+            if hasVerticalScroller != (full.height > bounds.height) { hasVerticalScroller.toggle() }
         }
         super.tile()
         guard contentSize.width != width, contentSize.width > 60 else { return }

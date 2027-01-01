@@ -246,7 +246,14 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
             snapshot.appendItems((library.items.filter { library.places[$0.id] == inside } + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
         }
         let moves = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        source.apply(snapshot, animatingDifferences: moves)
+        let was = source.snapshot()
+        if was.sectionIdentifiers != snapshot.sectionIdentifiers || was.itemIdentifiers != snapshot.itemIdentifiers {
+            let chosen = grid.selectionIndexPaths.compactMap { source.itemIdentifier(for: $0) }
+            source.apply(snapshot, animatingDifferences: moves)
+            // Without animation, AppKit forgets what was selected.
+            let lost = Set(chosen.compactMap { source.indexPath(for: $0) }).subtracting(grid.selectionIndexPaths)
+            if !lost.isEmpty { grid.selectItems(at: lost, scrollPosition: []) }
+        }
         // What has arrived keeps its tile. One that was renamed or hidden, or a folder with other things in it, is shown anew.
         let now = Dictionary(uniqueKeysWithValues: snapshot.itemIdentifiers.compactMap { id in byID[id].map { (id, look(of: $0)) } }), old = looks
         looks = now
