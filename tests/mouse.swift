@@ -397,7 +397,10 @@ final class Test {
         ask("already")
         press(36, [])
         pause(1)
-        check(saved == before && front(Bundle(url: app)?.bundleIdentifier ?? ""), "a file that is already there: shown in Bin, not added again")
+        let isFront = front(Bundle(url: app)?.bundleIdentifier ?? "")
+        check(isFront, "a file that is already there: Bin comes to the front (\(DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none" }))")
+        check(saved == before, "a file that is already there: not added again (\(before), then \(saved))")
+        shot("already-shown", CGRect(x: 0, y: 0, width: 1100, height: 760))
 
         let browser = Process()
         browser.executableURL = URL(filePath: CommandLine.arguments[3])

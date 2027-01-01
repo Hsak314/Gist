@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             calls.start()
             let capture = Capture(library: library) { [weak self] id in
-                NSApp.activate()
+                NSApp.activate(ignoringOtherApps: true)   // the other app is still in front; without this macOS may say no
                 self?.window?.showWindow(nil)
                 self?.window?.items.reveal(id)
             }
