@@ -127,8 +127,9 @@ check(kinds(p, 'a').map(a => a.h.replace('https://www.youtube.com/watch?v=one', 
 check(p.content[0].c[0].t === 'media' && p.media[0].url.endsWith('/one/maxresdefault.jpg') && p.content[1].t === 'h1', 'YouTube: the miniature where the film was');
 check(kinds(p, 'div').filter(d => d.s === 'person').length === 21 && /@p19 1 day ago Nice 😀 19 19K likes$/.test(text(p)), 'YouTube: up to 20 comments');
 await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
+const asked = page.waitForResponse(/watch\?v=two$/);
 await page.evaluate(() => history.pushState({}, '', '/watch?v=two'));
-await page.locator('html > div').last().hover(); await page.waitForTimeout(300);
+await page.locator('html > div').last().hover(); await (await asked).finished(); await page.waitForTimeout(300);
 await page.evaluate(() => { window.got = {}; const set = DataTransfer.prototype.setData; DataTransfer.prototype.setData = function (t, v) { window.got[t] = v; return set.call(this, t, v); }; });
 await page.mouse.down(); await page.mouse.move(600, 300, { steps: 5 }); await page.mouse.up();
 p = JSON.parse(await page.evaluate(() => window.got['application/x-gist-page']));

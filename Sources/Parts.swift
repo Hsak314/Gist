@@ -106,14 +106,17 @@ class PartsView: NSScrollView {
         films.forEach { $0.stop() }
     }
 
-    override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {
         guard event.charactersIgnoringModifiers == " " else { return super.keyDown(with: event) }
         if event.modifierFlags.contains(.shift) { pageUp(nil) } else { pageDown(nil) }
     }
 }
 
-final class Paper: NSView { override var isFlipped: Bool { true } }
+/// A scroll view never takes the keys itself, it gives them to what it shows. From here they come back up to it.
+final class Paper: NSView {
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+}
 
 /// Parts below each other.
 final class Below: NSView, Part {
