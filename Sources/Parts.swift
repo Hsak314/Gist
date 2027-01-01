@@ -64,11 +64,12 @@ class PartsView: NSScrollView {
         layoutSubtreeIfNeeded()
         guard let part else { return }
         // What is below comes up. At the end of the page there isn't enough of it, and what is above comes down.
-        let down = top - contentView.bounds.minY, width = contentView.frame.width, edge = min(max(part.rect.minY + down, 0), bounds.height)
+        // They part where the lower end of it is now: the space between two parts isn't the same everywhere, and nothing may be cut in two.
+        let down = top - contentView.bounds.minY, up = height - whole.frame.height - down, width = contentView.frame.width, edge = min(max(part.rect.maxY - up, 0), bounds.height)
         let above = CGRect(x: 0, y: 0, width: width, height: edge), below = CGRect(x: 0, y: edge, width: width, height: bounds.height - edge)
         let pictures = (down > 1 ? picture(at: above) : nil, picture(at: below))   // both before either lies over the page
         Closing(pictures.0, over: above, by: -down, in: self, above: contentView, backgroundColor)
-        Closing(pictures.1, over: below, by: height - whole.frame.height - down, in: self, above: contentView, backgroundColor)
+        Closing(pictures.1, over: below, by: up, in: self, above: contentView, backgroundColor)
     }
 
     func picture(_ media: Post.Media, _ description: String?, corner: CGFloat, tallest: CGFloat = .infinity) -> SavedPicture {

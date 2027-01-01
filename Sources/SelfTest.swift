@@ -824,10 +824,11 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
     @MainActor private func cutChecks(_ library: Library) async throws {
         func settle(_ ms: Int = 500) async { try? await Task.sleep(for: .milliseconds(ms)) }
         func now(_ id: UUID) -> Item? { library.items.first { $0.id == id } }
-        /// What is undone at once ends with the click or key it began with. Here there are none.
+        /// Before each step: what is undone at once usually ends with the click or key it began with. Here there are none.
         func next(_ window: NSWindow?) {
             guard let manager = window?.undoManager else { return }
             while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+            manager.beginUndoGrouping()   // ended by `undo`, or here
         }
         let calm = Dust.isCalm
         Dust.isCalm = { false }   // on GitHub's Macs nothing moves
@@ -866,6 +867,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         window.removeParts(nil)
         check(window.cutter.isOn && window.window?.subtitle == Cutter.says && window.window?.firstResponder === window.cutter.layer, "parts: the window says what to do")
         let height = window.reader?.whole.frame.height ?? 0
+        next(window.window)
         if let point = place("One"), let layer = window.cutter.layer {
             layer.take(at: point)
             await settle(100)
@@ -897,7 +899,6 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         if deep.count == 2, let layer = window.cutter.layer {
             layer.take(at: CGPoint(x: deep[0] * window.web.pageZoom, y: deep[1] * window.web.pageZoom))
             await settle(1800)
-            next(window.window)
         }
         let short = Double(await ask("document.querySelector('main').getBoundingClientRect().height")) ?? 0
         check(now(saved.id)?.cut?.count == 4 && now(saved.id)?.cut?.last?.contains("6") == true, "own look: a part taken out (\(now(saved.id)?.cut?.last ?? []))")
@@ -911,6 +912,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         window.window?.undoManager?.redo()
         await settle(200)
         check(!words().contains("Deep"), "⇧⌘Z takes it out again")
+        next(window.window)
         window.restoreParts(nil)
         await settle(200)
         check(["Loose words here", "One", "Apples", "Deep"].allSatisfy(words().contains) && now(saved.id)?.cut == nil, "Restore All puts everything back")
@@ -979,6 +981,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             return preview.window?.contentView.flatMap(look)
         }
         preview.removeParts(nil)
+        next(preview.window)
         shown()?.setSelectedRange((rich.string as NSString).range(of: "Apples are red. "))
         if let delete = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: preview.window?.windowNumber ?? 0, context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) { preview.window?.sendEvent(delete) }
         await settle(200)
@@ -990,7 +993,6 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         shown()?.setSelectedRange((plain() as NSString).range(of: " Plums are blue."))
         next(preview.window)
         shown()?.cutSelection()
-        next(preview.window)
         check(plain() == "Pears are green.", "a text: and another one")
         preview.window?.undoManager?.undo()
         check(plain() == "Pears are green. Plums are blue." && shown()?.string == plain(), "a text: ⌘Z puts it back (\(plain()))")
@@ -998,6 +1000,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(plain() == rich.string && now(text.id)?.cut == nil && now(text.id)?.title == text.title && !fm.fileExists(atPath: main.deletingLastPathComponent().appending(path: "Whole").path), "a text: and then it's whole again (\(plain()))")
         preview.window?.undoManager?.redo()
         check(plain() == "Pears are green. Plums are blue.", "a text: ⇧⌘Z")
+        next(preview.window)
         preview.restoreParts(nil)
         check(plain() == rich.string && shown()?.string == rich.string, "a text: Restore All")
         try draw("cut-text", dark: false, in: preview.window, size: nil)
