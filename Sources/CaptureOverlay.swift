@@ -47,12 +47,15 @@ import SwiftUI
     private func animate(_ change: () -> Void) {
         withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .bouncy(duration: 0.45, extraBounce: 0.05), change)
     }
-    private func vanish() {
+    private func vanish(then: @escaping () -> Void = {}) {
         panel.start = .infinity
         panel.isLeaving = true
         animate { model.isShown = false }
         let now = turn
-        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.35)) { [self] in if now == turn { panel.orderOut(nil) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.35)) { [self] in
+            if now == turn { panel.orderOut(nil) }
+            then()
+        }
     }
 
     /// Something is being looked for. The keyboard still belongs to the other app, which is about to copy.
@@ -71,7 +74,7 @@ import SwiftUI
         panel.orderFrontRegardless()
         // Most things are found before a spinner could be seen.
         let now = turn
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [self] in if now == turn, model.isWaiting { animate { model.isShown = true } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in if now == turn, model.isWaiting { animate { model.isShown = true } } }
     }
 
     /// The copy is made: from here on, keys aren't for the other app, where ⏎ would replace what is selected.
@@ -79,8 +82,7 @@ import SwiftUI
 
     func ask(_ found: Capture.Found, folders: [(folder: Item, depth: Int)] = [], then: @escaping (Answer) -> Void) {
         turn += 1
-        // From nothing, or out of the glass with the spinner.
-        if model.isShown { animate { fill(found, folders) } } else { fill(found, folders); animate { model.isShown = true } }
+        animate { fill(found, folders); model.isShown = true }
         guard !found.things.isEmpty else {
             let now = turn
             then(.cancel)
@@ -114,8 +116,8 @@ import SwiftUI
         guard let answer else { return }
         self.answer = nil
         turn += 1
-        vanish()
-        answer(said)
+        // Gist comes to the front only once the panel is gone, or that would give the front back to the other app.
+        if case .show = said { vanish { answer(said) } } else { vanish(); answer(said) }
     }
     /// A click elsewhere, or another app.
     func windowDidResignKey(_ notification: Notification) { finish(.cancel) }
@@ -159,25 +161,23 @@ private final class KeyPanel: NSPanel {
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
     private static let most = 3
-    @Namespace private var space
 
+    /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
+    /// have its words beside it on the way.
     var body: some View {
-        GlassEffectContainer {
-            if model.isShown {
-                content
-                    .glassEffect(.regular, in: .rect(cornerRadius: 26))
-                    .glassEffectID("panel", in: space)
-                    .glassEffectTransition(.materialize)
-            }
+        ZStack {
+            if model.isShown, model.isWaiting { ProgressView().controlSize(.small).padding(18).modifier(Pane()) }
+            if model.isShown, !model.isWaiting { content.modifier(Pane()) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private struct Pane: ViewModifier {
+        func body(content: Content) -> some View { content.glassEffect(.regular, in: .rect(cornerRadius: 26)).glassEffectTransition(.materialize) }
     }
 
     private var content: some View {
         VStack(spacing: 14) {
-            if model.isWaiting {
-                ProgressView().controlSize(.small)
-            } else if model.arrivals.isEmpty {
+            if model.arrivals.isEmpty {
                 Text(model.note).foregroundStyle(.secondary)
             } else {
                 tiles

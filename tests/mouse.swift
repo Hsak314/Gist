@@ -99,12 +99,12 @@ final class Test {
         clicks = 1
         pause(0.7)   // so the next click isn't taken for part of this one
     }
-    func drag(from start: CGPoint, to end: CGPoint, over: () -> Void = {}) {
+    func drag(from start: CGPoint, to end: CGPoint, steps: Int = 20, over: () -> Void = {}) {
         move(to: start)
         send(.leftMouseDown, start)
         pause(0.1)
-        for step in 1...20 {
-            let part = CGFloat(step) / 20
+        for step in 1...steps {
+            let part = CGFloat(step) / CGFloat(steps)
             send(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
         }
         pause(0.5)
@@ -527,8 +527,11 @@ final class Test {
         shot("sidebar-nested", bin)
         if let from = row("deep") { drag(from: from, to: all) { shot("sidebar-aim", bin) } }
         check(until { !inside("trip").contains(deep) }, "drag a folder onto All: out of the other")
-        if let from = row("deep"), let to = row("trip") { drag(from: from, to: to) }
-        check(until { inside("trip").contains(deep) }, "drag a folder onto another: into it")
+        if let from = row("deep"), let to = row("trip") {
+            drag(from: from, to: to, steps: 7) { shot("sidebar-near", bin) }   // as near as it gets
+            check(until(3) { inside("trip").contains(deep) }, "drag a folder onto the next one: into it")
+            if !inside("trip").contains(deep) { for steps in [3, 40] { drag(from: from, to: to, steps: steps); print("      again, \(steps) steps: \(inside("trip").contains(deep))") } }
+        }
         if let to = row("deep") { drag(from: target, to: to) { shot("sidebar-drop", bin) } }
         check(until { inside("deep").count == 1 }, "something from another app can be dropped on a folder in the sidebar")
         click(CGPoint(x: bin.midX, y: bin.minY + 20))
