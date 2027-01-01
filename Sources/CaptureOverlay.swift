@@ -212,6 +212,7 @@ private final class KeyPanel: NSPanel {
     /// For a moment: it isn't there at once.
     func startWriting() {
         held = []
+        note?.stringValue = ""   // opened again at once, it's the same one, with what was written before
         until = ProcessInfo.processInfo.systemUptime + 1.5
         if !isLooking { isLooking = true; look() }
     }
