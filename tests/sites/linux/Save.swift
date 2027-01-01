@@ -18,12 +18,12 @@ import Foundation
             for block in blocks {
                 switch block {
                 case .paragraph(let one): paragraph(one)
-                case .table(let rows): kinds["table", default: 0] += 1; rows.joined().forEach { $0.paragraphs.forEach { words.append($0.text) } }
+                case .table(let rows, _): kinds["table", default: 0] += 1; rows.joined().forEach { $0.paragraphs.forEach { words.append($0.text) } }
                 case .divider: kinds["divider", default: 0] += 1
                 case .miniatures: kinds["miniatures", default: 0] += 1
                 case .media: kinds["media", default: 0] += 1
-                case .person(_, _, let about, _): kinds["person", default: 0] += 1; count(about)
-                case .box(let inner): kinds["box", default: 0] += 1; count(inner)
+                case .person(_, _, let about, _, _): kinds["person", default: 0] += 1; count(about)
+                case .box(let inner, _): kinds["box", default: 0] += 1; count(inner)
                 }
             }
         }
