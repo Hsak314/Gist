@@ -52,7 +52,7 @@ import SwiftUI
         panel.isLeaving = true
         animate { model.isShown = false }
         let now = turn
-        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.35)) { [self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.55)) { [self] in
             if now == turn { panel.orderOut(nil) }
         }
     }
@@ -162,11 +162,11 @@ struct CaptureView: View {
     private static let most = 3
 
     /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
-    /// have its words beside it on the way.
+    /// have its words beside it on the way. Only in a container does glass materialize; elsewhere SwiftUI just fades it.
     var body: some View {
         ZStack {
-            if model.isShown, model.isWaiting { ProgressView().controlSize(.small).padding(18).modifier(Pane()) }
-            if model.isShown, !model.isWaiting { content.modifier(Pane()) }
+            GlassEffectContainer { if model.isShown, model.isWaiting { ProgressView().controlSize(.small).padding(18).modifier(Pane()) } }
+            GlassEffectContainer { if model.isShown, !model.isWaiting { content.modifier(Pane()) } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

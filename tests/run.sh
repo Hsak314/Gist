@@ -59,6 +59,8 @@ defaults write $IDENTIFIER 'NSWindow Frame Items' '0 63 900 674 0 0 1024 738 '  
 # GitHub's Macs skip animations. Here one is to be seen.
 defaults write com.apple.universalaccess reduceMotion -bool false || sudo -n defaults write /Users/$USER/Library/Preferences/com.apple.universalaccess reduceMotion -bool false || true
 defaults write com.apple.Accessibility ReduceMotionEnabled -int 0 || true
+# Nor do they have glass.
+defaults write com.apple.universalaccess reduceTransparency -bool false || sudo -n defaults write /Users/$USER/Library/Preferences/com.apple.universalaccess reduceTransparency -bool false || true
 print "Reduce Motion: $(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion' 2>&1)"
 mouse=( "$tmp/mouse" "$app" "$HOME/Library/Application Support/$IDENTIFIER" "$(<$tmp/browser)" "$bin/extension" "$tmp" )
 if [[ $part == checks ]]; then

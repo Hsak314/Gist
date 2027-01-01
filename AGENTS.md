@@ -67,7 +67,7 @@ Older ones: `DECISIONS.md`.
 - 2026-12-31: what is in a folder is written in the folder's record only: one file changes, and nothing of the items themselves. Deleting one asks
   whether its items go too; without them, they're in the folder around it.
 - 2027-01-01 (the owner): a sidebar with All and folders in folders. Should two Macs put two folders into each other, one of them is shown at the top; the files stay as they are.
-- 2027-01-01 (the owner): the panel's glass materializes and dissolves (SwiftUI's `.glassEffectTransition(.materialize)`). Keys typed while it dissolves go to the other app.
+- 2027-01-01 (the owner): the panel's glass materializes and dissolves (SwiftUI's `.glassEffectTransition(.materialize)`, which only works inside a `GlassEffectContainer`; without one it just fades). Keys typed while it dissolves go to the other app.
 - 2026-12-31: hiding is a blur and no lock; the files stay ordinary files. A tile made of a small blurred picture, not a live filter: nothing can be read through it, and scrolling stays fast.
 - 2026-12-31 (the owner): the view of a post is AppKit, not SwiftUI. Players are made only when scrolling rests: making one takes macOS long.
 - 2026-12-31: X's own look of a post is only the post's column (or the post itself on a timeline), not X's menus.
