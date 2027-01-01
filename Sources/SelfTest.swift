@@ -824,6 +824,14 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
     @MainActor private func cutChecks(_ library: Library) async throws {
         func settle(_ ms: Int = 500) async { try? await Task.sleep(for: .milliseconds(ms)) }
         func now(_ id: UUID) -> Item? { library.items.first { $0.id == id } }
+        /// What is undone at once ends with the click or key it began with. Here there are none.
+        func next(_ window: NSWindow?) {
+            guard let manager = window?.undoManager else { return }
+            while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+        }
+        let calm = Dust.isCalm
+        Dust.isCalm = { false }   // on GitHub's Macs nothing moves
+        defer { Dust.isCalm = calm }
         func add(_ things: [Dropped]) async -> [Item] {
             let before = Set(library.items.map(\.id))
             library.save(things, together: Extras())
@@ -861,6 +869,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         if let point = place("One"), let layer = window.cutter.layer {
             layer.take(at: point)
             await settle(100)
+            next(window.window)
             let dust = Dust.last
             check(dust != nil && dust?.superview === layer, "Reader: the part turns to dust")
             try draw("cut-closing", dark: false, in: window.window, size: nil)
@@ -869,9 +878,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         }
         check(!words().contains("One") && words().contains("Two and more") && (window.reader?.whole.frame.height ?? 0) < height, "Reader: a paragraph taken out, and the page is shorter (\(height), \(window.reader?.whole.frame.height ?? 0))")
         check(now(saved.id)?.cut == [["3"]] && library.page(of: saved)?.plainText.contains("One") == true, "Reader: remembered, and nothing is deleted (\(now(saved.id)?.cut ?? []))")
-        if let point = place("Loose"), let layer = window.cutter.layer { layer.take(at: point); await settle(300) }
+        if let point = place("Loose"), let layer = window.cutter.layer { layer.take(at: point); await settle(300); next(window.window) }
         check(now(saved.id)?.cut?.last == ["words:2:Loose words here"] && !words().contains("Loose") && words().contains("Two and more"), "Reader: words that stand between other parts (\(now(saved.id)?.cut?.last ?? []))")
-        if let point = place("Apples"), let layer = window.cutter.layer { layer.take(at: point); await settle(300) }
+        if let point = place("Apples"), let layer = window.cutter.layer { layer.take(at: point); await settle(300); next(window.window) }
         check(!words().contains("Apples") && words().contains("•\tPears"), "Reader: one line of a list (\(words()))")
 
         // The same in the site's own look, and the other way round
@@ -888,6 +897,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         if deep.count == 2, let layer = window.cutter.layer {
             layer.take(at: CGPoint(x: deep[0] * window.web.pageZoom, y: deep[1] * window.web.pageZoom))
             await settle(1800)
+            next(window.window)
         }
         let short = Double(await ask("document.querySelector('main').getBoundingClientRect().height")) ?? 0
         check(now(saved.id)?.cut?.count == 4 && now(saved.id)?.cut?.last?.contains("6") == true, "own look: a part taken out (\(now(saved.id)?.cut?.last ?? []))")
@@ -978,7 +988,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let board = now(text.id).flatMap(library.pasteboardWriter) as? NSPasteboardItem
         check(board?.types.contains(.rtf) == true && board?.string(forType: .string) == plain(), "a text: dragged out as it is now, still formatted")
         shown()?.setSelectedRange((plain() as NSString).range(of: " Plums are blue."))
+        next(preview.window)
         shown()?.cutSelection()
+        next(preview.window)
         check(plain() == "Pears are green.", "a text: and another one")
         preview.window?.undoManager?.undo()
         check(plain() == "Pears are green. Plums are blue." && shown()?.string == plain(), "a text: ⌘Z puts it back (\(plain()))")

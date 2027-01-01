@@ -15,7 +15,7 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
     /// Once everything is there to see.
     var isShown: Bool { !isOriginal || own.isShown }
     /// The page itself: only for its own look.
-    private lazy var own = OriginalLook(folder, without: cutter.cut)
+    private lazy var own = OriginalLook(folder)
     private(set) var cutter: Cutter!
     var web: WKWebView { own.web }
 
@@ -67,7 +67,7 @@ final class PageWindowController: NSWindowController, NSWindowDelegate, NSToolba
         close(leaves)
         if isOriginal {
             window?.contentView = web
-            own.load()
+            own.load(without: cutter.cut)
         } else {
             let view = PageView(page, without: cutter.cut, folder: folder)
             reader = view

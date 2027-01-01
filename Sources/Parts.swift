@@ -62,9 +62,13 @@ class PartsView: NSScrollView {
         films.forEach { one in open[one.file].map(one.show) }
         if top > 0 { scroll(to: top) }
         layoutSubtreeIfNeeded()
-        guard let part, contentView.bounds.minY == top else { return }   // at the end, what is above comes down instead
-        let rect = CGRect(x: 0, y: max(part.rect.minY, 0), width: contentView.frame.width, height: bounds.height - max(part.rect.minY, 0))
-        Closing(picture(at: rect), over: rect, by: height - whole.frame.height, in: self, above: contentView, backgroundColor)
+        guard let part else { return }
+        // What is below comes up. At the end of the page there isn't enough of it, and what is above comes down.
+        let down = top - contentView.bounds.minY, width = contentView.frame.width, edge = min(max(part.rect.minY + down, 0), bounds.height)
+        let above = CGRect(x: 0, y: 0, width: width, height: edge), below = CGRect(x: 0, y: edge, width: width, height: bounds.height - edge)
+        let pictures = (down > 1 ? picture(at: above) : nil, picture(at: below))   // both before either lies over the page
+        Closing(pictures.0, over: above, by: -down, in: self, above: contentView, backgroundColor)
+        Closing(pictures.1, over: below, by: height - whole.frame.height - down, in: self, above: contentView, backgroundColor)
     }
 
     func picture(_ media: Post.Media, _ description: String?, corner: CGFloat, tallest: CGFloat = .infinity) -> SavedPicture {

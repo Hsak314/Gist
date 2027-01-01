@@ -7,7 +7,7 @@ final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private let complete: (@escaping (Post?) -> Void) -> Progress
     private let onClose: () -> Void
     private(set) var reader: PostView?
-    private(set) lazy var own = OriginalLook(folder, without: cutter.cut)
+    private(set) lazy var own = OriginalLook(folder)
     private(set) var cutter: Cutter!
     private(set) var isOriginal = false
     private var isClosed = false
@@ -55,7 +55,7 @@ final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolba
         if isOriginal {
             if let window, let width = post.originalWidth { OriginalLook.widen(window, to: width) }
             window?.contentView = own.web
-            own.load()
+            own.load(without: cutter.cut)
         } else {
             let view = PostView(post, without: cutter.cut, folder: folder) { [weak self] in self?.tryAgain() }
             reader = view

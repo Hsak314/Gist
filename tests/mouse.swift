@@ -176,8 +176,15 @@ final class Test {
         if let data = NSBitmapImageRep(cgImage: sheet.makeImage()!).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) {
             print("SHOT \(name)\n\(data.base64EncodedString(options: .lineLength76Characters))\nENDSHOT")
         }
+        // How much of its darkest picture is black: the page is light, and what moves over it must not hide it.
+        black = kept.map { one in
+            guard let small = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return 1 }
+            small.draw(one, in: CGRect(x: 0, y: 0, width: 64, height: 48))
+            return Double(Data(bytes: small.data!, count: 64 * 48).filter { $0 < 24 }.count) / (64 * 48)
+        }.max() ?? 1
         return kept.count
     }
+    var black = 0.0
 
     /// Prints a picture of part of the screen, for whoever reads the log to look at (base64, between SHOT and ENDSHOT).
     /// A part of an app's windows, as macOS describes it to those who can't see: its place, once it's there.
@@ -868,6 +875,7 @@ final class Test {
             let frames = film("dust", CGRect(x: view.minX, y: view.minY, width: view.width, height: min(view.height, 700))) { click(words) }
             check(until(5) { cuts() == 1 }, "a page: a click takes a part out (\(cuts()))")
             check(frames > 12, "a page: it turns to dust, and the gap closes (\(frames) frames)")
+            check(black < 0.05, "a page: it shows through the dust (\(black))")
             press(6, .maskCommand)   // ⌘Z
             check(until(5) { records("A walk").first?.item["cut"] == nil }, "a page: ⌘Z puts it back")
             if let original = button("Original") { click(original) } else { check(false, "a page: the site's own look") }
@@ -878,6 +886,7 @@ final class Test {
             let more = film("dust-original", CGRect(x: view.minX, y: view.minY, width: view.width, height: min(view.height, 500))) { click(CGPoint(x: words.x, y: view.minY + 200)) }
             check(until(5) { (records("A walk").first?.item["cut"] as? [[String]])?.first?.first == "7" }, "a page in its site's own look: a click takes a part out (\(records("A walk").first?.item["cut"] ?? "nothing"))")
             check(more > 8, "a page in its site's own look: dust there too (\(more) frames)")
+            check(black < 0.05, "a page in its site's own look: it shows through as well (\(black))")
             shot("cut-original", view)
             if let restore = button("Restore All") { click(restore) } else { check(false, "a page: Restore All") }
             check(until(5) { records("A walk").first?.item["cut"] == nil }, "a page: Restore All puts everything back")

@@ -17,10 +17,15 @@ final class Dust: NSView {
         return (try? device.makeRenderPipelineState(descriptor: pipe)).map { (device, queue, $0) }
     }()
 
+    /// Made ready before it's needed, so that the first click doesn't wait for it.
+    static func prepare() { DispatchQueue.global(qos: .userInitiated).async { _ = shared } }
+    /// Without motion: Reduce Motion. Tests say so themselves.
+    static var isCalm = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     /// `rect`: where the picture was, in `view`. Without motion, or a graphics chip, it only fades.
     static func blow(_ picture: CGImage, from rect: CGRect, in view: NSView) {
         guard rect.width > 1, rect.height > 1 else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || shared == nil { return fade(picture, rect, view) }
+        if isCalm() || shared == nil { return fade(picture, rect, view) }
         guard let dust = Dust(picture, rect) else { return fade(picture, rect, view) }
         view.addSubview(dust)
         dust.start()
@@ -62,7 +67,9 @@ final class Dust: NSView {
         metal.contentsScale = scale
         metal.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
         Self.last = self
+        metal.presentsWithTransaction = true   // the first one, still whole, at the same moment as the part below it goes
         draw(0)
+        metal.presentsWithTransaction = false
         link = displayLink(target: self, selector: #selector(tick))
         link?.add(to: .main, forMode: .common)
     }
@@ -82,6 +89,7 @@ final class Dust: NSView {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)   // black otherwise
         pass.colorAttachments[0].storeAction = .store
         guard let draw = work.makeRenderCommandEncoder(descriptor: pass) else { return }
         facts.time = Float(time / Self.lasts)
@@ -92,8 +100,14 @@ final class Dust: NSView {
         draw.setVertexTexture(texture, index: 0)
         draw.drawPrimitives(type: .point, vertexStart: 0, vertexCount: Int(now.columns * now.rows))
         draw.endEncoding()
-        work.present(drawable)
-        work.commit()
+        if metal.presentsWithTransaction {
+            work.commit()
+            work.waitUntilScheduled()
+            drawable.present()
+        } else {
+            work.present(drawable)
+            work.commit()
+        }
         drawn += 1
     }
 

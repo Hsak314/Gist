@@ -12,11 +12,10 @@ final class OriginalLook: NSObject, WKNavigationDelegate {
     var opensSaved: ((URL) -> Bool)?
 
     /// What was taken out.
-    private var cut: [[String]]
+    private var cut: [[String]] = []
 
-    init(_ folder: URL, without cut: [[String]] = []) {
+    init(_ folder: URL) {
         self.folder = folder
-        self.cut = cut
         let settings = WKWebViewConfiguration()
         settings.defaultWebpagePreferences.allowsContentJavaScript = false
         settings.websiteDataStore = .nonPersistent()
@@ -24,7 +23,8 @@ final class OriginalLook: NSObject, WKNavigationDelegate {
         super.init()
         web.navigationDelegate = self
     }
-    func load() {
+    func load(without cut: [[String]] = []) {
+        self.cut = cut
         isShown = false
         web.configuration.userContentController.removeAllUserScripts()
         if !cut.isEmpty { web.configuration.userContentController.addUserScript(WKWebView.cutting(cut)) }

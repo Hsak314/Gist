@@ -38,6 +38,7 @@ final class Cutter: NSObject {
     }
     func turn(on: Bool) {
         isOn = on && view() != nil
+        if isOn { Dust.prepare() }
         place()
         changed()
     }
@@ -168,22 +169,22 @@ final class CutLayer: NSView {
             below.picture(of: seen) { [weak self] picture in
                 guard let self else { return }
                 isBusy = false
-                onCut(part)
                 if let picture { Dust.blow(picture, from: convert(seen, from: below), in: self) }
+                onCut(part)
             }
         }
     }
 }
 
-/// What was below a part that is gone moves up to where it now is: `by` points, over `rect` of the view.
+/// What was around a part that is gone moves to where it now is: up by so many points, or down if it's less than none, over `rect` of the view.
 final class Closing: NSView {
     @discardableResult init?(_ picture: CGImage?, over rect: CGRect, by distance: CGFloat, in view: NSView, above: NSView, _ ground: NSColor) {
-        guard let picture, distance > 1, rect.height > 1, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+        guard let picture, abs(distance) > 1, rect.height > 1, !Dust.isCalm() else { return nil }
         super.init(frame: rect)
         wantsLayer = true
         layer?.masksToBounds = true
         view.effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = ground.cgColor }
-        let moving = NSImageView(frame: CGRect(x: 0, y: min(distance, rect.height), width: rect.width, height: rect.height))
+        let moving = NSImageView(frame: CGRect(x: 0, y: max(min(distance, rect.height), -rect.height), width: rect.width, height: rect.height))
         moving.imageScaling = .scaleAxesIndependently
         moving.image = NSImage(cgImage: picture, size: rect.size)
         addSubview(moving)
@@ -300,7 +301,7 @@ extension WKWebView: Cuttable {
     }
     /// Closes the gap of a part that was just taken out, or shows it all anew.
     func show(_ cut: [[String]], closing names: [String]? = nil) {
-        run(names == nil ? "gist.show(cut)" : "gist.close(names, cut, calm)", ["cut": cut, "names": names ?? [], "calm": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion])
+        run(names == nil ? "gist.show(cut)" : "gist.close(names, cut, calm)", ["cut": cut, "names": names ?? [], "calm": Dust.isCalm()])
     }
 
     private static let cutSource = #"""

@@ -358,9 +358,9 @@ final class PreviewMain: NSViewController {
         }
     }
     private func original(_ folder: URL, _ width: Double, _ cut: [[String]]?) -> NSView {
-        let look = OriginalLook(folder, without: cut ?? [])
+        let look = OriginalLook(folder)
         (own, cuttable) = (look, look.web)
-        look.load()
+        look.load(without: cut ?? [])
         keys = look.web
         return Fitted(look.web, width)
     }
