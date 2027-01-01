@@ -15,7 +15,7 @@ One "bin" on the Mac where everything worth saving for later gets deposited.
 
 ## 3. Current state: version 0.2 (2026-12-26)
 One window, with the folders in a sidebar: drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
-items to the Trash. Double-click opens an item; dragging a tile copies it into another app, or puts it in a folder. ⌘L hides. ⌘F finds. Both ⌘ and both ⌥ keys add what is in front in any app. Not yet: previewing or pasting.
+items to the Trash. Space or double-click shows an item with its notes (folders, pages, posts and links open); dragging a tile copies it into another app, or puts it in a folder. ⌘L hides. ⌘F finds. Both ⌘ and both ⌥ keys add what is in front in any app. Not yet: pasting.
 Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
 
 | File (`Sources/`) | Responsibility |
@@ -41,7 +41,10 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Library.swift` | Saving, deleting, moving, folders, hiding, failures, noticing changes from outside. |
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
 | `Capture.swift` | Adding from any app: the keys, copying what is selected, the web page or document in front. |
-| `CaptureOverlay.swift` | The panel that shows it and asks. |
+| `CaptureOverlay.swift` | The panel that shows it and asks: note, screenshot, folder. |
+| `Screens.swift` | Pictures of the app in front and of the whole screen. |
+| `Preview.swift` | The preview: one item, or what was added at once, and going through them. |
+| `PreviewSide.swift` | Beside it: notes, where it's from, its screenshot. |
 | `Search.swift` | Reads what is in each item, in the background, and finds it. |
 | `LibraryPanel.swift` | Library Folder…: where it is, moving it. |
 | `Stream.swift` | Joins a video that a site offers only as a stream. |
@@ -63,6 +66,11 @@ Aliases and symbolic links save the real thing.
 
 **Folders:** an item of the kind `folder` without files; its `entries` are the ids of what is in it, other folders too. The entries themselves don't know it. An id that isn't there (yet) is left alone.
 `hidden` in `item.json`: blurred. An older version leaves folders (or those in folders) out and shows everything else beside each other, unblurred.
+
+**Added at once:** a `folder` that also says `together`: one tile in All, no folder in the sidebar, deleted with what is in it.
+**What is kept besides:** in `item.json` `note` and `from` (app, window, address); `Screenshot.heic`; `Raw/` with every type the other app put on the clipboard, a page's source
+(`Page source.txt`, without scripts) and a post's data as the site sent it (`Post data.json`, `Post source.txt`). Nothing reads `Raw/` yet: it's for what may be made of it. Since extension 2.8 every part
+of a page has the same number in both looks: `k` in `page.json`, `data-gist` in `Original.html`.
 
 **Search:** `Search/<id>.json` beside `Staging/`, always on this Mac: the words of an item and what its first pictures show. Read again when the item's main
 file changed or `Search.version` went up; can be deleted at any time.

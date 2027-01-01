@@ -30,6 +30,23 @@ struct Item: Codable, Hashable, Identifiable {
     /// Shown blurred. Only so that nobody reads along: everything can still be opened.
     var hidden: Bool?
     var isHidden: Bool { hidden == true }
+    /// What the owner wrote about it.
+    var note: String?
+    /// Where it was when it was added with the keys.
+    var from: From?
+    /// A picture of the screen at that moment, beside Content/.
+    var screenshot: String?
+    /// Several things added at once. They're `entries`, as in a folder, but shown and opened as one; note, `from` and screenshot are of them all.
+    var together: Bool?
+    var isGroup: Bool { kind == .folder && together == true }
+    /// One that the owner made.
+    var isFolder: Bool { kind == .folder && together != true }
+
+    struct From: Codable, Hashable {
+        var app: String?, bundle: String?
+        /// The title of its window, and what was open there: a web page or a document.
+        var window: String?, address: String?
+    }
     /// For menus, which can't be blurred.
     var shownTitle: String { isHidden ? "Hidden Folder" : title }
 
@@ -43,6 +60,14 @@ struct Item: Codable, Hashable, Identifiable {
         let c = (color ?? [0, 0, 0, 1]).map { CGFloat($0) }
         return NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: c[3])
     }
+}
+
+/// What is saved beside a thing.
+struct Extras {
+    var note: String?, from: Item.From?
+    var screenshot: CGImage?
+    /// Everything else the other app or the page gave along, for what may be made of it one day: names and contents of files.
+    var raw: [(name: String, data: Data)] = []
 }
 
 /// A dropped thing, read off the pasteboard and ready to be written to disk.

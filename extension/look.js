@@ -1,6 +1,16 @@
 // The page as the site draws it: its parts without anything that runs, and which style sheets it uses. The app downloads those.
 // `gist:3` stands for the fourth of `files`. Used by page.js, and by post.js for a post on X. Read by Sources/Original.swift.
 // `source`: a picture's address. `skip`: what isn't part of the page. `only`: nothing but this, in the boxes it's in. `width`: of the window to show it in.
+// Every part of a page has a number here, the same in both looks, so that Gist knows which belong together.
+var gistNumber = (() => { const all = new WeakMap(); let last = 0; return e => all.get(e) ?? (all.set(e, ++last), last); })();
+// The page as it is, for what may be read from it one day: nothing that runs, and nothing typed in or secret. Null if it's larger than `most`.
+var gistSource = (root, most) => {
+  const copy = document.implementation.createHTMLDocument('').importNode(root, true);   // there, nothing in it starts or loads
+  for (const e of copy.querySelectorAll('script:not([type*="json"]), input[type="password"], meta[name*="csrf" i], meta[name*="token" i], [title^="Drag this into Gist to save"]')) e.remove();
+  for (const e of copy.querySelectorAll('input[type="hidden"], [nonce]')) { e.removeAttribute('nonce'); if (e.localName === 'input') e.removeAttribute('value'); }
+  const html = copy.outerHTML;
+  return html.length > most ? null : `<!-- ${location.href.replaceAll('--', '%2D%2D')} ${new Date().toISOString()} -->\n${html}`;
+};
 var gistLook = ({ web, source, skip, film = null, players = null, only = null, width = innerWidth }) => {
   const files = [], places = new Map(), sprites = [], MOST = 400;
   const file = url => {
@@ -94,7 +104,7 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
     }
     if (only && node !== only && node.contains(only)) return `<${name}${attributes(node).map(([n, v]) => ` ${n}="${escape(v)}"`).join('')}>${write([...node.children].find(n => n.contains(only)), depth + 1)}</${name}>`;
     if (inTheWay(node)) return '';
-    const own = attributes(node);
+    const own = [...attributes(node), ['data-gist', gistNumber(node)]];
     if (name === 'img') { const src = file(source(node)); if (src) own.push(['src', src]);
       // A sharper file than the one shown would take more room.
       const { width, height } = node.getBoundingClientRect();

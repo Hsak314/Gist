@@ -18,6 +18,9 @@ final class Library {
     private(set) var items: [Item] = [] { didSet { findPlaces() } }   // newest first
     /// The folder an item is in.
     private(set) var places: [UUID: UUID] = [:]
+    private var folderIDs: Set<UUID> = [], groups: Set<UUID> = []
+    /// The things added at once that this is one of.
+    func group(of id: UUID) -> UUID? { places[id].flatMap { groups.contains($0) ? $0 : nil } }
     private(set) var saving = 0
     private(set) var arriving: [Arrival] = []   // being saved, already to be shown
     var onChange: () -> Void = {}
@@ -129,6 +132,12 @@ final class Library {
         return originals[item.id]
     }
     private var originals: [UUID: URL] = [:]
+    /// What Finder shows of it: the original of a link to a file, its own file, or else its folder in the library.
+    func place(of item: Item) -> URL? {
+        if item.linked != nil || [.file, .text].contains(item.kind) { return fileURL(of: item).flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil } }
+        return folder(of: item)
+    }
+    func screenshot(of item: Item) -> URL? { item.screenshot.map { folder(of: item).appending(path: $0) } }
     func content(of item: Item) -> URL { folder(of: item).appending(path: "Content", directoryHint: .isDirectory) }
     func post(of item: Item) -> Post? {
         guard item.post != nil, let data = try? Data(contentsOf: content(of: item).appending(path: Post.fileName)) else { return nil }
@@ -186,16 +195,20 @@ final class Library {
     func save(from pasteboard: NSPasteboard, as ids: [UUID] = [], into folder: UUID? = nil) -> Bool {
         let drop = DropReader(pasteboard)
         guard !drop.ready.isEmpty || !drop.promises.isEmpty else { return false }
-        save(drop.ready, as: ids, into: folder)
+        save(drop.ready, as: ids, into: folder, with: drop.extras(of: pasteboard))
         receive(drop.promises, into: folder)
         onChange()
         return true
     }
 
-    /// `source`: where texts and pictures among them come from.
-    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, into folder: UUID? = nil) {
+    /// `source`: where texts and pictures among them come from. `extras`: of each. `together`: of them all, which are then saved as one.
+    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, into folder: UUID? = nil, with extras: [Extras] = [], together: Extras? = nil) {
         let ids = things.indices.map { given.indices.contains($0) ? given[$0] : UUID() }
-        if let folder, !ids.isEmpty { put(ids, in: folder) }   // it knows them before they're there
+        if let together, ids.count > 1 {
+            // A folder knows what is in it before that's there.
+            let group = Item(id: UUID(), created: nextStamp(), kind: .folder, title: "\(things[0].name.prefix(60)) and \(ids.count - 1) more", entries: ids, together: true)
+            if add(group, together), let folder { put([group.id], in: folder) }
+        } else if let folder, !ids.isEmpty { put(ids, in: folder) }
         for (index, dropped) in things.enumerated() {
             let stamp = nextStamp(), id = ids[index], progress = Progress(totalUnitCount: -1)   // how long only posts can tell
             var arrival = dropped.arrival(id, stamp)
@@ -203,13 +216,26 @@ final class Library {
             arriving.append(arrival)
             saving += 1
             work.addOperation { [self] in
-                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: source) }
+                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: source, extras.indices.contains(index) ? extras[index] : ids.count == 1 ? together : nil) }
                 DispatchQueue.main.async {
                     self.arriving.removeAll { $0.item.id == id }
                     self.finish(result, dropped.name)
+                    if case .failure = result { self.forget(id) }
                 }
             }
         }
+        onChange()
+    }
+
+    /// It didn't work out. A group that nothing came into goes too, unless it says something itself.
+    private func forget(_ id: UUID) {
+        guard let group = group(of: id), let item = items.first(where: { $0.id == group }) else { return }
+        change(group) { $0.entries?.removeAll { $0 == id } }
+        guard item.entries?.allSatisfy({ $0 == id }) != false, item.note == nil, item.screenshot == nil else { return onChange() }
+        try? fm.removeItem(at: folder(of: item))
+        items.removeAll { $0.id == group }
+        folders[group] = nil
+        changes += 1
         onChange()
     }
 
@@ -283,7 +309,7 @@ final class Library {
 
     /// Runs off the main thread.
     private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress(), _ allowance: Allowance = Allowance(),
-                       from place: String? = nil) throws -> Item {
+                       from place: String? = nil, _ extras: Extras? = nil) throws -> Item {
         let draft = staging.appending(path: id.uuidString, directoryHint: .isDirectory)
         let content = draft.appending(path: "Content", directoryHint: .isDirectory)
         try fm.createDirectory(at: content, withIntermediateDirectories: true)
@@ -344,6 +370,7 @@ final class Library {
                values.isRegularFile == true {
                 item.bytes = values.fileSize.map(Int64.init)
             }
+            if let extras { try add(extras, to: &item, in: draft) }
             try JSONEncoder().encode(item).write(to: draft.appending(path: "item.json"))
             try LibraryFolder.arrive(draft, at: itemsFolder.appending(path: LibraryFolder.name(of: item), directoryHint: .isDirectory))
             return item
@@ -351,6 +378,23 @@ final class Library {
             try? fm.removeItem(at: draft)
             throw error
         }
+    }
+
+    /// Writes them beside the thing itself. What is the same as one of its files isn't kept twice.
+    private func add(_ extras: Extras, to item: inout Item, in draft: URL) throws {
+        item.note = extras.note
+        item.from = extras.from
+        if let picture = extras.screenshot {
+            try Screens.data(picture, .heic).write(to: draft.appending(path: "Screenshot.heic"))
+            item.screenshot = "Screenshot.heic"
+        }
+        let content = draft.appending(path: "Content", directoryHint: .isDirectory)
+        let kept = ((try? fm.contentsOfDirectory(at: content, includingPropertiesForKeys: [.fileSizeKey])) ?? []).map { (file: $0, size: (try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) }
+        let rest = extras.raw.filter { raw in !kept.contains { $0.size == raw.data.count && (try? Data(contentsOf: $0.file)) == raw.data } }
+        guard !rest.isEmpty else { return }
+        let folder = draft.appending(path: "Raw", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        for raw in rest { try raw.data.write(to: folder.appending(path: raw.name)) }
     }
 
     /// The link as a file that opens in any browser.
@@ -385,6 +429,8 @@ final class Library {
 
     private func findPlaces() {
         let folders = items.filter { $0.kind == .folder }
+        folderIDs = Set(folders.map(\.id))
+        groups = Set(folders.filter(\.isGroup).map(\.id))
         var found = Dictionary(folders.flatMap { folder in (folder.entries ?? []).filter { $0 != folder.id }.map { ($0, folder.id) } }, uniquingKeysWith: { first, _ in first })
         // Two Macs can each have put one folder into the other. Then one of them is at the top again, or neither could be reached.
         for folder in folders {
@@ -400,36 +446,42 @@ final class Library {
     func above(_ id: UUID) -> [UUID] { Array(sequence(first: id) { self.places[$0] }.dropFirst()) }
     /// Every folder, each followed by those in it, by name; and how deep it is.
     var folderTree: [(folder: Item, depth: Int)] {
-        let all = Dictionary(grouping: items.filter { $0.kind == .folder }) { places[$0.id] }
+        let all = Dictionary(grouping: items.filter(\.isFolder)) { places[$0.id] }
         func below(_ parent: UUID?, _ depth: Int) -> [(folder: Item, depth: Int)] {
             (all[parent] ?? []).sorted { let order = $0.title.localizedStandardCompare($1.title); return order == .orderedSame ? $0.created < $1.created : order == .orderedAscending }
                 .flatMap { [($0, depth)] + below($0.id, depth + 1) }
         }
         return below(nil, 0)
     }
-    /// Not into itself, nor into a folder in it.
-    func canPut(_ id: UUID, in folder: UUID?) -> Bool { folder.map { $0 != id && !above($0).contains(id) } ?? true }
+    /// Not into itself, nor into a folder in it. Among things added at once, there are no folders.
+    func canPut(_ id: UUID, in folder: UUID?) -> Bool { folder.map { $0 != id && !above($0).contains(id) && !(groups.contains($0) && folderIDs.contains(id)) } ?? true }
 
     /// Makes a folder, in the place of the newest of what goes into it. Nil if it couldn't be written. `parent`: the folder it will be in.
     @discardableResult func makeFolder(of ids: [UUID], named name: String = "New Folder", in parent: UUID? = nil) -> UUID? {
         let inside = items.filter { ids.contains($0.id) && canPut($0.id, in: parent) }
         let folder = Item(id: UUID(), created: inside.first.map { $0.created.addingTimeInterval(0.0005) } ?? nextStamp(), kind: .folder, title: name, entries: inside.map(\.id))
+        guard add(folder) else { return nil }
+        take(inside.map(\.id), outOfAllBut: folder.id)
+        if let parent { put([folder.id], in: parent) } else { onChange() }
+        return folder.id
+    }
+    private func add(_ folder: Item, _ extras: Extras? = nil) -> Bool {
+        var folder = folder
         let draft = staging.appending(path: folder.id.uuidString, directoryHint: .isDirectory), place = itemsFolder.appending(path: LibraryFolder.name(of: folder), directoryHint: .isDirectory)
         do {
             try fm.createDirectory(at: draft, withIntermediateDirectories: true)
+            if let extras { try add(extras, to: &folder, in: draft) }
             try JSONEncoder().encode(folder).write(to: draft.appending(path: "item.json"))
             try LibraryFolder.arrive(draft, at: place)
         } catch {
             try? fm.removeItem(at: draft)
-            onFailures([(name, error)])
-            return nil
+            onFailures([(folder.title, error)])
+            return false
         }
         folders[folder.id] = LibraryFolder.Found(item: folder, folder: place, changed: nil)
-        take(inside.map(\.id), outOfAllBut: folder.id)
         items.insert(folder, at: items.firstIndex { $0.created < folder.created } ?? items.endIndex)
         changes += 1
-        if let parent { put([folder.id], in: parent) } else { onChange() }
-        return folder.id
+        return true
     }
 
     /// Puts entries in a folder, or with nil out of the one they're in.
@@ -461,6 +513,12 @@ final class Library {
         onChange()
     }
 
+    func note(_ text: String, on id: UUID) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        change(id) { $0.note = text.isEmpty ? nil : text }
+        onChange()
+    }
+
     /// Writes an item's record anew, in one step.
     @discardableResult private func change(_ id: UUID, _ edit: (inout Item) -> Void) -> Bool {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
@@ -483,8 +541,9 @@ final class Library {
 
     // MARK: Deleting
 
-    /// Moves items to the Trash, each as a folder with the item's name.
+    /// Moves items to the Trash, each as a folder with the item's name. Things added at once go together.
     func delete(_ ids: Set<UUID>) {
+        let ids = ids.union(items.map(\.id).filter { group(of: $0).map(ids.contains) == true })
         var failed: [(name: String, error: Error)] = []
         // What stays of a folder that goes, and the nearest folder around it that stays.
         let left = items.filter { item in !ids.contains(item.id) && places[item.id].map(ids.contains) == true }.map { ($0.id, above($0.id).first { !ids.contains($0) }) }

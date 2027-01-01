@@ -11,6 +11,13 @@ import UniformTypeIdentifiers
         var things: [Dropped] = []
         /// Where a text or picture was selected.
         var source: String?
+        var from: Item.From?
+        /// What else the other app gave along, for each of its things.
+        var extras: [Extras] = []
+        /// What was on the screen, once it's there.
+        var screens: Task<Screens.Taken, Never>?
+        /// There was nothing else to add.
+        var isScreen = false
         /// Already saved: a link to this file.
         var already: UUID?
         /// It's a web page, but only its address could be had: what the panel says about it.
@@ -95,18 +102,44 @@ import UniformTypeIdentifiers
         guard AXIsProcessTrusted() else { return explain(isBlocked: true) }   // it would find nothing, whatever is in front
         overlay.wait()
         work = Task { [self] in
-            let found = await look(in: app)
-            work = nil
-            overlay.ask(found, folders: library.folderTree) { [self] answer in
-                switch answer {
-                case .add(let ids, let folder): library.save(found.things, as: ids, from: found.source, into: folder)
-                case .show: if let id = found.already { show(id) }
-                case .cancel: break
+            let id = app.processIdentifier, screens = Task { await Screens.take(of: id) }   // now, before the panel is there
+            var found = await look(in: app)
+            if found.refusal == nil, Screens.isAllowed {
+                found.screens = screens
+                if found.things.isEmpty {
+                    let taken = await screens.value
+                    if let picture = taken.app ?? taken.screen {
+                        found.isScreen = true
+                        found.things = [.data([], title: "Screenshot of \(found.from?.app ?? "the screen")", source: found.source)]
+                        overlay.picture = NSImage(cgImage: picture, size: .zero)
+                    }
                 }
-                guard let folder = found.temporary else { return }
-                library.whenWritten { try? FileManager.default.removeItem(at: folder) }   // saving moves the pictures out of it
+            }
+            work = nil
+            overlay.ask(found, folders: library.folderTree) { [self, found] answer in
+                Task {
+                    switch answer {
+                    case .add(let added): await save(found, added)
+                    case .show: if let id = found.already { show(id) }
+                    case .cancel: break
+                    }
+                    guard let folder = found.temporary else { return }
+                    library.whenWritten { try? FileManager.default.removeItem(at: folder) }   // saving moves the pictures out of it
+                }
             }
         }
+    }
+
+    /// The screenshot is taken and written while the panel is gone already.
+    func save(_ found: Found, _ added: CaptureOverlay.Added) async {
+        let taken = await found.screens?.value, picture = added.screen == .app ? taken?.app ?? taken?.screen : added.screen == .screen ? taken?.screen ?? taken?.app : nil
+        var things = found.things, all = Extras(note: added.note, from: found.from, screenshot: found.isScreen ? nil : picture)
+        if found.isScreen {
+            guard let picture, let data = await Task.detached(operation: { try? Screens.data(picture, .png) }).value else { return }
+            things = [.data([(UTType.png.identifier, data)], title: things[0].name, source: found.source)]
+        }
+        if things.count == 1 { all.raw = found.extras.first?.raw ?? [] }
+        library.save(things, as: added.ids, from: found.source, into: added.folder, with: things.count > 1 ? found.extras : [], together: all)
     }
 
     private func look(in app: NSRunningApplication) async -> Found {
@@ -117,9 +150,10 @@ import UniformTypeIdentifiers
             else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = "Only the link: the Gist extension didn’t answer. Reload the extension, then the page" }
         }
         if found.source == nil { found.source = place.web?.absoluteString }
+        found.from = Item.From(app: app.localizedName, bundle: app.bundleIdentifier, window: place.title, address: (place.web ?? place.document)?.absoluteString ?? found.source)
         if let document = place.document {
             found.source = document.absoluteString
-            if case .data(let copies, _, _)? = found.things.first, found.things.count == 1, copies.contains(where: { Self.isWhole($0.data, of: document) }) { found.things = [.file(document)] }
+            if case .data(let copies, _, _)? = found.things.first, found.things.count == 1, copies.contains(where: { Self.isWhole($0.data, of: document) }) { (found.things, found.extras) = ([.file(document)], []) }
         }
         found.things = found.things.map { if case .file(let file) = $0, Self.stays(file) { .linked(file) } else { $0 } }
         if found.things.count == 1, case .linked(let file)? = found.things.first {
@@ -183,6 +217,7 @@ import UniformTypeIdentifiers
         let first = board.pasteboardItems?.first, drop = DropReader(board)
         found.source = first?.string(forType: .init("org.chromium.source-url"))
         found.things = drop.ready + drop.promises.compactMap(\.fallback)   // only a drag makes the other app write its files
+        found.extras = drop.extras(of: board)
         if case .link(let url, nil)? = found.things.first, page[Self.title] != nil {   // the extension's, without the page
             found.things = [.link(url, title: page[Self.title].flatMap(Dropped.firstLine))]
             found.onlyLink = "Only the link"   // as on a timeline, with the pointer on no post

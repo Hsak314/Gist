@@ -22,12 +22,14 @@ Code is written and tested in the cloud, here. The owner's Mac only does the fin
 Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift`: the dev build adds a menu item there.
 
 ## State
-- 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open (a color opens the Colors panel),
+- 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open,
   dragging one or several items into other apps, ⇧-click for a range, ⌘⌫ to delete. What hovers is shown first in the library; what is being saved shows its progress.
 - **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
   The view is AppKit (2026-12-31): large photos and several of them scroll smoothly. With extension 2.7 a post from X also has the two looks below, and its
   numbers again, which X had renamed. Both were tried on four public posts on the real X, signed out (2026-12-31); signed in, never. Replies X hasn't loaded yet are missing in its own look. Posts saved before have neither: save them again.
+- **Preview** (space, ⌘Y, or double-click on all but folders, pages, posts and links): the thing itself as macOS shows it, beside it notes that can be written there, where it's from and its screenshot.
+  ←/→ go on, ⌘O opens it in its app, ⌘R or right-click shows it in Finder. What was added at once with the keys is one tile and is shown together, with one note for all, then one by one.
 - **Folders**: in the sidebar (⌃⌘S), in each other as deep as the owner likes, by name. At the top is All: every item, whatever folder it's in, and the outermost folders as
   stacks. Drag an item onto another, ⇧⌘N, or the menu makes one; double-click opens it, esc leads out. Anything can be dropped on one, there and in the sidebar; the panel of the keys offers them too.
   **Hiding** (⌘L): of the picture only a soft mix of its colours is left, and all words look the same. Only for the eye: what is hidden can still be opened, dragged and found.
@@ -49,7 +51,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   Pictures can only be tested on a real Mac (`tests/signed.sh`): macOS reads none on GitHub's virtual ones.
 - **Adding from any app**: both ⌘ and both ⌥ keys at once. A panel shows what would be added: what is selected (text, files, pictures), or else the
   open web page or document. ⏎ or the same keys add it, esc doesn't. Files are saved as links to the original, unless they are only there for a while.
-  A text remembers its document or web page (right-click). A web page comes whole with extension 2.6, else only its link. Needs Accessibility, which an administrator
+  The panel takes a note, and keeps a screenshot of the app, of the full screen, or none; if nothing else can be added, the screenshot is the item. That needs Screen Recording, asked for only by its button; macOS asks again about monthly.
+  A text remembers its document or web page (right-click). A web page comes whole with extension 2.6 (2.8 for its source), else only its link. Needs Accessibility, which an administrator
   turns on (without it, the keys say so); works while the app is open. Tested on GitHub's Mac with TextEdit, Finder and Chromium; Helium 0.17 with hidden toolbars tells its address too. Never tested: other apps, other apps' full screens,
   downloading pictures selected in a real page, the keys on a real keyboard. Known limits: in a page's embedded frame, only the link.
   What 17 apps put on the clipboard was recorded on GitHub's Mac (2026-12-31); `kindChecks` in `SelfTest.swift` repeats it, about 60 kinds. When an app's copies come out wrong, record
@@ -64,6 +67,10 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2027-01-01 (the owner): everything that came along is kept, in `Raw/`, so that old items can be shown in new ways. What macOS only converted, or is there already, isn't.
+  Of a page's source, scripts and what was typed or is secret are left out.
+- 2027-01-01 (the owner): files stay linked; the alias finds them after they were moved. Screenshots not chosen are never written.
+- 2027-01-01: things added at once are a folder inside, so older versions and other Macs can read them; double-clicking them shows them, and never leads to Finder (the owner).
 - 2026-12-31: what is in a folder is written in the folder's record only: one file changes, and nothing of the items themselves. Deleting one asks
   whether its items go too; without them, they're in the folder around it.
 - 2027-01-01 (the owner): a sidebar with All and folders in folders. Should two Macs put two folders into each other, one of them is shown at the top; the files stay as they are.

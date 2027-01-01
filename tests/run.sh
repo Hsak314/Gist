@@ -72,6 +72,14 @@ fi
 
 # As the owner does in System Settings: the app may read what is selected in others. These Macs let their own list be changed.
 sudo -n sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier) values ('kTCCServiceAccessibility', '$IDENTIFIER', 0, 2, 4, 1, 'UNUSED')" || print 'Accessibility could not be turned on'
+# And see the screen. macOS asks again every month; here it was asked just now.
+sudo -n sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier) values ('kTCCServiceScreenCapture', '$IDENTIFIER', 0, 2, 4, 1, 'UNUSED')" || print 'Screen Recording could not be turned on'
+approvals="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+mkdir -p "${approvals:h}"; [[ -f $approvals ]] || plutil -create xml1 "$approvals"
+for name in "$IDENTIFIER" "$app/Contents/MacOS/$EXECUTABLE"; do
+  /usr/libexec/PlistBuddy -c "Add ':$name' dict" -c "Add ':$name:kScreenCaptureApprovalLastAlerted' date 'Fri Jan 01 00:00:00 UTC 2038'" -c "Add ':$name:kScreenCaptureApprovalLastUsed' date 'Fri Jan 01 00:00:00 UTC 2038'" "$approvals" > /dev/null || true
+done
+killall -9 replayd 2> /dev/null || true
 print "== Mouse, $part"
 if [[ $part == checks ]]; then $mouse panel || good=; else $mouse window || good=; fi
 [[ -n $good ]]

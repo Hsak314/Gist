@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreAudio
+import Quartz
 import UniformTypeIdentifiers
 
 /// `--selftest <folder>`: saves one of each kind of thing through the real drop path into a throwaway library
@@ -555,7 +556,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         library.delete([gone.id])
         let afterDelete = try Library(root: folder.appending(path: "After"), folder: library.itemsFolder)
         check(!library.items.contains(gone) && afterDelete.items == library.items, "delete: gone, the rest intact")
-        if let items = controller?.items { try await folderChecks(library, items) }
+        if let items = controller?.items { try await folderChecks(library, items); try await previewChecks(library, items) }
     }
 
     // MARK: A post's window
@@ -817,6 +818,130 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(items.shown.filter { $0.id != straight?.id }.map(\.id) == before && library.items.contains { $0.id == straight?.id }, "folder deleted: what was in it is where it was")
     }
 
+    // MARK: Notes, what is added at once, and the preview
+
+    @MainActor private func previewChecks(_ library: Library, _ items: ItemsViewController) async throws {
+        func settle(_ ms: Int = 400) async { try? await Task.sleep(for: .milliseconds(ms)) }
+        func again(_ name: String) throws -> Library { try Library(root: folder.appending(path: name), folder: library.itemsFolder) }
+        func add(_ things: [Dropped], into place: UUID? = nil, _ extras: Extras) async -> [Item] {
+            let before = Set(library.items.map(\.id))
+            library.save(things, into: place, together: extras)
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            return library.items.filter { !before.contains($0.id) }
+        }
+        func home(_ item: Item) -> URL { library.content(of: item).deletingLastPathComponent() }
+        guard let screen = NSBitmapImageRep(data: Self.photo(saying: "Screen"))?.cgImage else { return check(false, "a picture of the screen") }
+        let from = Item.From(app: "Mail", bundle: "com.apple.mail", window: "Inbox", address: nil)
+
+        // Nothing that came along is lost
+        let words = await add([.text("Persimmons are ripe", rich: nil)], Extras(note: "For the cake", from: from, screenshot: screen, raw: [("public.utf8-plain-text.txt", Data("Persimmons are ripe".utf8)), ("com.example.odd", Data([1, 2, 3]))])).first
+        check(words?.note == "For the cake" && words?.from == from, "saved with a note, and where it was")
+        check(words.flatMap(library.screenshot).flatMap { NSImage(contentsOf: $0) } != nil, "saved with a picture of the screen")
+        check(words.map { (try? fm.contentsOfDirectory(atPath: home($0).appending(path: "Raw").path)) ?? [] } == ["com.example.odd"], "what else was on the clipboard is kept, but nothing twice")
+        let odd = await { () async -> Item? in
+            let board = NSPasteboard.withUniqueName(), item = NSPasteboardItem(), before = Set(library.items.map(\.id))
+            defer { board.releaseGlobally() }
+            item.setString("https://site.example/raw", forType: .URL)
+            item.setData(Data("odd".utf8), forType: .init("com.example.clip"))
+            item.setData(Self.customData(["application/x-gist-raw": #"{"Page source.txt":"<html>all of it"}"#, "application/x-gist-page": "{}", "text/site-own": "its own"]), forType: Post.pasteboardType)
+            board.clearContents()
+            board.writeObjects([item])
+            library.save(from: board)
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            return library.items.first { !before.contains($0.id) }
+        }()
+        let raw = odd.map { home($0).appending(path: "Raw") }, kept = raw.map { Set((try? fm.contentsOfDirectory(atPath: $0.path)) ?? []) } ?? []
+        check(kept.isSuperset(of: ["com.example.clip", "Page source.txt", "text-site-own"]) && !kept.contains { $0.contains("gist") } && sameContent(raw?.appending(path: "Page source.txt"), Data("<html>all of it".utf8)), "a drag's own types and the page's source are kept (\(kept.sorted()))")
+
+        // Several at once
+        let shown = items.shown.count
+        let three = await add([.text("First of three", rich: nil), .color(.systemTeal), .linked(samples.appending(path: "Invoice.pdf"))], Extras(note: "A cluster", from: from, screenshot: screen))
+        guard let group = three.first(where: \.isGroup) else { return check(false, "several at once: one entry") }
+        await settle()
+        check(three.count == 4 && library.entries(of: group.id).count == 3 && group.title == "First of three and 2 more" && group.note == "A cluster", "several at once: one entry, with the note of them all (\(group.title))")
+        check(items.shown.count == shown + 1 && items.shown.first?.id == group.id && !library.folderTree.contains { $0.folder.id == group.id }, "several at once: one tile, and no folder in the sidebar")
+        check(try again("Group").items.first { $0.id == group.id }?.entries?.count == 3, "several at once: the same after reopening")
+        if let box = library.makeFolder(of: [group.id], named: "Box") {
+            check(library.entries(of: box).map(\.id) == [group.id] && library.entries(of: group.id).count == 3 && !library.canPut(box, in: group.id), "several at once: they go into a folder together, and no folder into them")
+            library.delete([box])
+            check(library.items.contains { $0.id == group.id } && library.entries(of: group.id).count == 3, "several at once: still together when that folder is gone")
+        } else { check(false, "several at once: into a folder") }
+
+        // The preview
+        guard let first = items.shown.firstIndex(where: { $0.id == group.id }) else { return check(false, "several at once: a tile to open") }
+        items.grid.onOpen(IndexPath(item: first, section: 0))
+        await settle(800)
+        guard let window = items.previewing, let side = window.contentViewController.map({ ($0 as? NSSplitViewController)?.splitViewItems.last?.viewController as? PreviewSide }) ?? nil else { return check(false, "double-click: the preview") }
+        func sees<V: NSView>(_ kind: V.Type, in view: NSView? = nil) -> V? {
+            let view = view ?? window.window?.contentView
+            return view as? V ?? view?.subviews.lazy.compactMap { sees(kind, in: $0) }.first
+        }
+        func key(_ code: UInt16, _ sign: String) {
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window?.windowNumber ?? 0, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: false, keyCode: code) { window.window?.sendEvent(event) }
+        }
+        check(window.item?.id == group.id && sees(ItemsGrid.self)?.numberOfItems(inSection: 0) == 3 && side.notes.map(\.stringValue) == ["A cluster"], "several at once: shown together, with their note")
+        check(side.facts.contains { $0.value == "Mail" } && side.facts.contains { $0.value == "Inbox" }, "the preview: where it was")
+        try draw("preview-group", dark: false, in: window.window, size: nil)
+        try draw("preview-group-dark", dark: true, in: window.window, size: nil)
+        sees(ItemsGrid.self)?.onOpen(IndexPath(item: 0, section: 0))
+        await settle()
+        check(window.item?.title == "First of three" && sees(NSTextView.self)?.string == "First of three" && side.notes.map(\.stringValue) == ["A cluster", ""], "one of them: by itself, with the note of them all and its own")
+        try draw("preview-one", dark: false, in: window.window, size: nil)
+        key(124, "\u{f703}")
+        check(window.item?.kind == .color && sees(PreviewColor.self) != nil, "→: the next of them")
+        key(124, "\u{f703}")
+        await settle(1500)
+        check(window.item?.title == "Invoice.pdf" && sees(QLPreviewView.self) != nil, "→: and the next, as macOS shows it")
+        try draw("preview-file", dark: false, in: window.window, size: nil)
+        key(124, "\u{f703}")
+        check(window.item?.title == "Invoice.pdf", "→: none after the last")
+        side.notes.last?.stringValue = "Pay by Friday"
+        key(53, "\u{1b}")
+        check(window.item?.id == group.id && library.items.first { $0.title == "Invoice.pdf" && $0.linked != nil && library.group(of: $0.id) == group.id }?.note == "Pay by Friday", "esc: back to all of them, and the note is saved")
+        side.onScreen(true)
+        check(window.isScreen && sees(QLPreviewView.self) != nil, "the screenshot, large")
+        side.onScreen(false)
+        key(49, " ")
+        await settle()
+        check(window.window?.isVisible == false && window.item == nil, "space closes it")
+
+        // Every kind has something to show
+        for item in library.items where !item.isFolder {
+            items.grid.deselectAll(nil)
+            window.show(item.id, among: [item.id])
+            let isThere = switch item.kind {
+            case .folder: sees(ItemsGrid.self) != nil
+            case .text: sees(NSTextView.self) != nil || library.existingFile(of: item) == nil
+            case .color: sees(PreviewColor.self) != nil
+            case .file: sees(QLPreviewView.self) != nil || library.existingFile(of: item) == nil && sees(PreviewWords.self) != nil
+            case .link: item.post != nil || item.page != nil ? sees(PartsView.self) != nil || sees(Fitted.self) != nil : sees(PreviewWords.self) != nil
+            }
+            if !isThere { check(false, "the preview of “\(item.title)” (\(item.kind))") }
+        }
+        check(true, "the preview shows all \(library.items.count { !$0.isFolder }) items")
+        if let page = library.items.first(where: { $0.page != nil && library.page(of: $0)?.content.isEmpty == false }) {
+            window.show(page.id, among: [page.id])
+            await settle(1000)
+            try draw("preview-page", dark: false, in: window.window, size: nil)
+        }
+        window.window?.close()
+        check(words.flatMap(library.place).map { fm.fileExists(atPath: $0.path) } == true && odd.flatMap(library.place).map { fm.fileExists(atPath: $0.path) } == true, "Show in Finder: a file to show for a text, and a folder for a link")
+
+        // Found by its note, and gone together
+        for _ in 0..<1200 where items.isReading { try await Task.sleep(for: .milliseconds(50)) }
+        for (query, id) in [("cake", words?.id), ("cluster", group.id), ("friday", nil)] {
+            items.query = query
+            await settle()
+            check(id == nil ? items.shown.first?.title == "Invoice.pdf" : items.shown.contains { $0.id == id }, "search: found by its note, “\(query)”")
+        }
+        items.query = ""
+        await settle()
+        let all = library.items.count
+        library.delete([group.id])
+        check(library.items.count == all - 4, "several at once: deleted together")
+        library.delete(Set([words?.id, odd?.id].compactMap { $0 }))
+    }
+
     // MARK: Adding from other apps (the keys, the copying and the panel itself: tests/mouse.swift)
 
     @MainActor private func captureChecks(_ library: Library) async {
@@ -877,8 +1002,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(delete.map(overlay.window.performKeyEquivalent) == true && overlay.isAsking, "the panel: ⌘⌫ doesn't reach the library behind it")
             overlay.model.folder = inbox
             overlay.accept()
-            if case .add(let ids, let folder)? = said {
-                library.save([.text("For the inbox", rich: nil)], as: ids, into: folder)
+            if case .add(let added)? = said {
+                let ids = added.ids
+                library.save([.text("For the inbox", rich: nil)], as: ids, into: added.folder)
                 for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
                 check(library.entries(of: inbox).map(\.title) == ["For the inbox"], "the panel: adds to the chosen folder")
                 library.delete(Set(ids))

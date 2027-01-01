@@ -269,7 +269,7 @@
       if (!url) { unread++; return []; }
       const full = parent && isPicture(parent.href) ? parent.href : null;   // a click shows it larger
       const m = add('photo', full ?? url, { still: full ? url : null, width: Math.round(w) || null, height: Math.round(h) || null });
-      return m === null ? [] : [{ t: 'media', m, ...(tidy(img.alt) ? { a: tidy(img.alt).slice(0, 500) } : {}) }];
+      return m === null ? [] : [{ t: 'media', m, k: gistNumber(img), ...(tidy(img.alt) ? { a: tidy(img.alt).slice(0, 500) } : {}) }];
     };
     const clip = e => {
       const kind = e.localName === 'audio' ? 'audio' : 'video';
@@ -278,7 +278,7 @@
         url = performance.getEntriesByType('resource').map(r => r.name).find(n => /\.m3u8(\?|$)/.test(n)) ?? null;
       }
       const m = add(kind, url, { still: web(e.getAttribute('poster') ?? '') });
-      return m === null || m === undefined ? [{ t: 'p', c: [{ t: 'a', h: location.href, c: [kind === 'audio' ? 'Listen on the site' : 'Watch the video on the site'] }] }] : [{ t: 'media', m }];
+      return m === null || m === undefined ? [{ t: 'p', c: [{ t: 'a', h: location.href, c: [kind === 'audio' ? 'Listen on the site' : 'Watch the video on the site'] }] }] : [{ t: 'media', m, k: gistNumber(e) }];
     };
     const gallery = () => {
       if (galleryPlaced) return [];
@@ -322,19 +322,19 @@
       if (skips(node)) return [];
       if (name === 'pre' && !node.querySelector('img')) {   // the browser knows best how lines and words come out; its copy button isn't one of them
         const code = node.innerText.split('\n').filter(line => !/^\s*(copy|copied!?|copy code)\s*$/i.test(line)).join('\n');
-        return code.trim() ? [{ t: 'pre', c: [code] }] : [];
+        return code.trim() ? [{ t: 'pre', c: [code], k: gistNumber(node) }] : [];
       }
       const c = list(kids(node), depth + 1, pre || name === 'pre');
       if (!c.some(one => typeof one !== 'string' || one.trim())) return c.length && !pre ? [' '] : c;
       if (depth > 80) return c;
       if (name === 'a') {
         const h = web(node.getAttribute('href') ?? '');
-        return h && !(c.every(one => one.t === 'media')) ? [{ t: 'a', h, c }] : c;
+        return h && !(c.every(one => one.t === 'media')) ? [{ t: 'a', h, c, k: gistNumber(node) }] : c;
       }
       const t = SAME[name] ?? (KEEP.has(name) ? name : null);
-      if (t) return [{ t, c }];
+      if (t) return [{ t, c, k: gistNumber(node) }];
       if (/^(inline|contents|ruby)/.test(getComputedStyle(node).display)) return c;
-      return c.length === 1 && typeof c[0] === 'object' && !['a', 'em', 'strong', 'code'].includes(c[0].t) ? c : [{ t: 'div', c }];
+      return c.length === 1 && typeof c[0] === 'object' && !['a', 'em', 'strong', 'code'].includes(c[0].t) ? c : [{ t: 'div', c, k: gistNumber(node) }];
     };
     const film = filmID();
     const facts = film ? filmFacts(film) : null;
@@ -393,11 +393,13 @@
     if (!films.has(id)) try { readFilm(await (await fetch(`/watch?v=${id}`)).text(), id); } catch { /* what the page shows will do */ }
   };
   handle.addEventListener('pointerenter', getFacts);
-  const give = set => {
+  const give = (set, most) => {   // `most`: of its source. A drag is slow with much in it
     try {
       const page = describe();
       try { page.original = original(); } catch (error) { console.warn('Gist: without its own look.', error); }
       let json = JSON.stringify(page);
+      const source = gistSource(document.documentElement, most);
+      if (source) set('application/x-gist-raw', JSON.stringify({ 'Page source.txt': source }));
       if (json.length > 12_000_000) { delete page.original; json = JSON.stringify(page); }
       if (!page.content.length && !page.original || json.length > 12_000_000) tell('Only the link');
       else {
@@ -412,10 +414,10 @@
   };
   handle.addEventListener('dragstart', event => {
     event.stopImmediatePropagation();
-    give((type, value) => event.dataTransfer.setData(type, value));
+    give((type, value) => event.dataTransfer.setData(type, value), 2_000_000);
     event.dataTransfer.effectAllowed = 'copyLink';
   }, true);
-  gistAsk(() => { const pairs = [['application/x-gist-title', document.title]]; give((...pair) => pairs.push(pair)); return pairs; }, async () => {
+  gistAsk(() => { const pairs = [['application/x-gist-title', document.title]]; give((...pair) => pairs.push(pair), 20_000_000); return pairs; }, async () => {
     if (!filmID()) return;
     getComments();
     await getFacts();

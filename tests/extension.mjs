@@ -47,6 +47,8 @@ check(!copied['application/x-gist-post'] && copied['text/plain'] === 'https://x.
 await page.locator('#own').hover(); await press(page);
 copied = (await copies(page)).at(-1);
 check(JSON.parse(copied['application/x-gist-post'] ?? '{}').replies?.length === 20 && copied['text/plain'] === 'https://x.com/ada/status/1000', 'X, the keys: on a timeline, the post under the pointer');
+{ const kept = JSON.parse(JSON.parse(copied['application/x-gist-raw'] ?? '{}')['Post data.json'] ?? '{}');
+  check(kept.data?.[0]?.rest_id === '1000' && kept.data.length > 20, `X: all its data is kept, with every answer the page had (${kept.data?.length})`); }
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor();
 const unknown = await drag(handle());
 check(!unknown.post && unknown['text/uri-list'] === 'https://x.com/bob/status/7', 'X: a post the page never loaded is just its link');
@@ -117,6 +119,7 @@ await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 await press(page);
 copied = (await copies(page)).at(-1);
 check(JSON.parse(copied['application/x-gist-post'] ?? '{}').title === 'A cat' && copied['text/plain'] === 'https://www.reddit.com/r/aww/comments/abc12/a_cat/', 'Reddit, the keys: the open post');
+check(JSON.parse(copied['application/x-gist-raw'] ?? '{}')['Post source.txt']?.includes('shreddit-comment'), 'Reddit: the source of the post and its comments is kept');
 for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
   const p = (await drag(target)).post;
   check(p?.title === 'A cat' && p.place === 'r/aww' && p.main.text === 'Look at it.' && p.main.author.name === 'u/ada', `Reddit, ${how}: title, place, text, author`);

@@ -33,14 +33,17 @@ final class Search {
     /// An entry, ready to be searched.
     private struct Known {
         let changed: Date?
-        let title: [UInt8], words: [UInt8], shows: [UInt8]
-        init(_ entry: Entry, title: String) {
+        let title: [UInt8], words: [UInt8], shows: [UInt8], said: String
+        init(_ entry: Entry, _ item: Item) {
             changed = entry.changed
-            self.title = Search.plain(title)
-            words = Search.plain(entry.words)
+            said = Search.said(item)
+            title = Search.plain(item.title)
+            words = Search.plain(said + "\n" + entry.words)
             shows = Search.plain(entry.shows.joined(separator: "\n"))
         }
     }
+    /// What its record says. This may change while its file doesn't.
+    private static func said(_ item: Item) -> String { [item.title, item.note, item.from?.app, item.from?.window].compactMap { $0 }.joined(separator: "\n") }
     /// All that reading one needs, so that the library isn't asked from elsewhere.
     struct Source { let item: Item, content: URL }
 
@@ -61,10 +64,10 @@ final class Search {
     private func readAll(_ sources: [Source]) {
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let had = DispatchQueue.main.sync { known.mapValues(\.changed) }
+        let had = DispatchQueue.main.sync { known.mapValues { ($0.changed, $0.said) } }
         var told = Date(), withPictures: [(Source, Date?)] = []
         func tell(_ source: Source, _ entry: Entry) {
-            let ready = Known(entry, title: source.item.title)
+            let ready = Known(entry, source.item)
             DispatchQueue.main.async { [self] in
                 if waiting[source.item.id] != nil { known[source.item.id] = ready }
                 if told.timeIntervalSinceNow < -0.5 { told = Date(); onChange() }
@@ -78,7 +81,7 @@ final class Search {
         for source in sources {
             autoreleasepool {
                 let id = source.item.id, changed = Self.changed(source)
-                if let before = had[id], before == changed { return }
+                if let before = had[id], before == (changed, Self.said(source.item)) { return }
                 if let entry = (try? Data(contentsOf: folder.appending(path: "\(id.uuidString).json"))).flatMap({ try? JSONDecoder().decode(Entry.self, from: $0) }),
                    entry.version == Self.version, entry.changed == changed && entry.problem == nil || Self.isGone(source) { return tell(source, entry) }
                 guard let read = Self.read(source, changed, pictures: false) else { return }   // still only in iCloud: another time
@@ -186,7 +189,7 @@ final class Search {
         finding.async {
             let words = Self.plain(query).split { !Self.isLetter($0) }.map(Array.init)
             let found = items.enumerated().compactMap { place, item -> (id: UUID, score: Int, place: Int)? in
-                let entry = known[item.id] ?? Known(Entry(changed: nil, words: item.snippet ?? ""), title: item.title)
+                let entry = known[item.id] ?? Known(Entry(changed: nil, words: item.snippet ?? ""), item)
                 var score = 0
                 for word in words {
                     if Self.has(entry.title, word) { score += 4 } else if Self.has(entry.words, word) { score += 2 } else if Self.has(entry.shows, word) { score += 1 } else { return nil }

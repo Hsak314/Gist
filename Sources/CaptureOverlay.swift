@@ -3,10 +3,9 @@ import SwiftUI
 /// Floats over whatever is in front, shows what would be added, and asks. The other app stays in front, and gets the keyboard back.
 /// The window is there before and after; what is seen is the glass, which materializes in it and dissolves again.
 @MainActor final class CaptureOverlay: NSObject, NSWindowDelegate {
-    enum Answer {
-        /// Under these ids, into this folder.
-        case add([UUID], UUID?), show, cancel
-    }
+    enum Answer { case add(Added), show, cancel }
+    /// Under these ids, into this folder, with this note and this picture of the screen.
+    struct Added { var ids: [UUID], folder: UUID?, note: String?, screen: Screens.Choice }
 
     @Observable final class Model {
         var arrivals: [Arrival] = []
@@ -17,14 +16,27 @@ import SwiftUI
         /// Where it can go, and where it will.
         var folders: [(folder: Item, depth: Int)] = []
         var folder: UUID?
+        /// What the owner writes about it.
+        var words = ""
+        /// What was on the screen. Nil until it's there, or if macOS doesn't let Gist see it.
+        var screens: Screens.Taken?
+        var screen = Screens.Choice.app
+        var app = "App"
+        /// The picture itself is what would be added.
+        var isScreen = false
+        /// A button that asks macOS for it.
+        var canAllow = false
+        var allow: () -> Void = {}
         var accept: () -> Void = {}
         var cancel: () -> Void = {}
     }
 
     let model = Model()
-    private var answer: ((Answer) -> Void)?, isAlready = false, turn = 0
+    private var answer: ((Answer) -> Void)?, isAlready = false, turn = 0, staysOpen = false
+    /// Of the screen, when there is nothing else to add.
+    var picture: NSImage?
     private lazy var panel: KeyPanel = {
-        let panel = KeyPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = KeyPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Add"
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -35,6 +47,7 @@ import SwiftUI
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.delegate = self
+        panel.onReturn = { [weak self] in self?.accept() }
         let host = NSHostingView(rootView: CaptureView(model: model))
         host.sizingOptions = []
         panel.contentView = host
@@ -66,6 +79,7 @@ import SwiftUI
         model.arrivals = []
         model.note = ""
         model.isWaiting = true
+        picture = nil
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let area = screen?.visibleFrame {
             panel.setFrameOrigin(CGPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: (area.midY - panel.frame.height / 2 + area.height * 0.06).rounded()))
@@ -81,16 +95,35 @@ import SwiftUI
 
     func ask(_ found: Capture.Found, folders: [(folder: Item, depth: Int)] = [], then: @escaping (Answer) -> Void) {
         turn += 1
+        fillScreens(found)
         animate { fill(found, folders); model.isShown = true }
         guard !found.things.isEmpty else {
             let now = turn
             then(.cancel)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in if now == turn { vanish() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (model.canAllow ? 6 : 2.5)) { [self] in if now == turn { vanish() } }
             return
         }
         answer = then
         panel.start = ProcessInfo.processInfo.systemUptime
         panel.makeKeyAndOrderFront(nil)
+    }
+    private func fillScreens(_ found: Capture.Found) {
+        model.words = ""
+        model.screen = .app
+        model.screens = nil
+        model.app = found.from?.app ?? "App"
+        model.isScreen = found.isScreen
+        model.canAllow = found.refusal == nil && found.already == nil && !Screens.isAllowed
+        model.allow = { [weak self] in
+            self?.staysOpen = true   // macOS's question takes the keyboard
+            CGRequestScreenCaptureAccess()
+        }
+        guard found.already == nil, let screens = found.screens else { return }
+        let now = turn
+        Task {
+            let taken = await screens.value
+            if now == turn { model.screens = taken }
+        }
     }
     private func fill(_ found: Capture.Found, _ folders: [(folder: Item, depth: Int)]) {
         model.isWaiting = false
@@ -99,6 +132,7 @@ import SwiftUI
         model.arrivals = found.things.enumerated().map { index, thing in
             var arrival = thing.arrival(UUID(), now.addingTimeInterval(Double(index) / 1000))
             if arrival.item.url == nil, arrival.item.linked == nil { arrival.item.url = found.source }   // as it will be saved
+            if found.isScreen { arrival.image = picture }
             return arrival
         }
         isAlready = found.already != nil
@@ -109,21 +143,28 @@ import SwiftUI
         model.cancel = { [weak self] in self?.finish(.cancel) }
     }
 
-    func accept() { finish(isAlready ? .show : .add(model.arrivals.map(\.item.id), model.folder)) }
+    func accept() { finish(isAlready ? .show : .add(added)) }
+    private var added: Added {
+        let words = model.words.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Added(ids: model.arrivals.map(\.item.id), folder: model.folder, note: words.isEmpty ? nil : words, screen: model.screen)
+    }
 
     private func finish(_ said: Answer) {
         guard let answer else { return }
         self.answer = nil
+        staysOpen = false
         turn += 1
         vanish()
         answer(said)
     }
     /// A click elsewhere, or another app.
-    func windowDidResignKey(_ notification: Notification) { finish(.cancel) }
+    func windowDidResignKey(_ notification: Notification) { if !staysOpen { finish(.cancel) } }
+    func windowDidBecomeKey(_ notification: Notification) { staysOpen = false }
 
     /// What the tiles don't say.
     static func note(for found: Capture.Found) -> String {
         guard let first = found.things.first else { return "Nothing to add here. Select something, or open a page or a document." }
+        if found.isScreen { return "Nothing was selected, and there is no page or document: this is what was on the screen" }
         if found.already != nil { return "Already in \(AppDelegate.appName)." }
         let links = found.things.count { if case .linked = $0 { true } else { false } }
         if found.things.count > 1 { return "\(found.things.count) items" + (links == found.things.count ? ", as links to the originals" : links > 0 ? ", \(links) as links to the originals" : "") }
@@ -153,18 +194,39 @@ private final class KeyPanel: NSPanel {
         key.post(tap: .cgSessionEventTap)
         return true
     }
+    var onReturn: () -> Void = {}
     override func sendEvent(_ event: NSEvent) {
         if isForOther(event) || event.type == .keyDown && event.timestamp < start { return }
+        // ⏎ adds, also while a note is being written; with ⇧ or ⌥ it's a new line there.
+        if event.type == .keyDown, [36, 76].contains(event.keyCode), let text = firstResponder as? NSTextView, text.isEditable, !text.hasMarkedText() {
+            if event.modifierFlags.isDisjoint(with: [.shift, .option]) { onReturn() } else { text.insertNewlineIgnoringFieldEditor(nil) }
+            return
+        }
         super.sendEvent(event)
     }
     /// Keys with ⌘ come here first, and then to the menu bar, which would change what is selected in the library behind: ⌘⌫ would delete it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        isForOther(event) || event.timestamp < start || super.performKeyEquivalent(with: event) || event.modifierFlags.contains(.command)
+        isForOther(event) || event.timestamp < start || edits(event) || super.performKeyEquivalent(with: event) || event.modifierFlags.contains(.command)
+    }
+    /// The menu bar would do this for the note.
+    private func edits(_ event: NSEvent) -> Bool {
+        guard let text = firstResponder as? NSTextView, text.isEditable, event.type == .keyDown else { return false }
+        switch (event.charactersIgnoringModifiers, event.modifierFlags.intersection([.command, .shift, .option, .control])) {
+        case ("x", .command): text.cut(nil)
+        case ("c", .command): text.copy(nil)
+        case ("v", .command): text.pasteAsPlainText(nil)
+        case ("a", .command): text.selectAll(nil)
+        case ("z", .command): text.undoManager?.undo()
+        case ("Z", [.command, .shift]), ("z", [.command, .shift]): text.undoManager?.redo()
+        default: return false
+        }
+        return true
     }
 }
 
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
+    @FocusState private var isWriting: Bool
     private static let most = 3
 
     /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
@@ -184,8 +246,17 @@ struct CaptureView: View {
         VStack(spacing: 14) {
             if model.arrivals.isEmpty {
                 Text(model.note).foregroundStyle(.secondary)
+                if model.canAllow { allowing }
             } else {
                 tiles
+                if model.action == "Add" {
+                    TextField("Note", text: $model.words, prompt: Text("Add a note"), axis: .vertical)
+                        .textFieldStyle(.plain).lineLimit(1...4).focused($isWriting)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9))
+                        .onAppear { isWriting = true }
+                    if model.canAllow { HStack { allowing; Spacer() } } else if let screens = model.screens { screen(screens) }
+                }
                 HStack(spacing: 8) {
                     Text(note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 12)
@@ -197,6 +268,34 @@ struct CaptureView: View {
         }
         .padding(18)
         .frame(width: model.arrivals.isEmpty ? nil : 460)
+    }
+
+    private var allowing: some View {
+        Button("Keep a Screenshot Too…", systemImage: "camera.viewfinder", action: model.allow)
+            .help("macOS asks first: \(AppDelegate.appName) needs Screen Recording to see what is on the screen. It never records.")
+    }
+
+    /// What was on the screen: the app, all of it, or not kept.
+    @ViewBuilder private func screen(_ screens: Screens.Taken) -> some View {
+        let picture = model.screen == .app ? screens.app ?? screens.screen : model.screen == .screen ? screens.screen ?? screens.app : nil
+        if screens.app != nil || screens.screen != nil {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                    if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).scaledToFit().clipShape(.rect(cornerRadius: 4)).padding(2) }
+                    else { Image(systemName: "camera.metering.none").foregroundStyle(.secondary) }
+                }
+                .frame(width: 76, height: 48)
+                Text("Screenshot").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Picker("Screenshot", selection: $model.screen) {
+                    if screens.app != nil { Text(model.app).tag(Screens.Choice.app) }
+                    if screens.screen != nil { Text("Full Screen").tag(Screens.Choice.screen) }
+                    if !model.isScreen { Text("None").tag(Screens.Choice.none) }
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
+        }
     }
 
     private var place: some View {
@@ -217,12 +316,19 @@ struct CaptureView: View {
     }
 
     private var tiles: some View {
-        let shown = model.arrivals.prefix(Self.most), width: CGFloat = shown.count == 1 ? 300 : 132
+        let shown = model.arrivals.prefix(Self.most), width: CGFloat = shown.count == 1 ? 280 : 132
         return HStack(alignment: .top, spacing: 14) {
             ForEach(shown, id: \.item.id) { arrival in
-                Tile(arrival: arrival).frame(width: width, height: ItemTile.height(for: width))
+                Tile(arrival: seen(arrival)).frame(width: width, height: ItemTile.height(for: width)).id(model.isScreen ? model.screen : .none)
             }
         }
+    }
+
+    /// A screenshot changes with the choice.
+    private func seen(_ arrival: Arrival) -> Arrival {
+        var arrival = arrival
+        if model.isScreen, let picture = model.screen == .screen ? model.screens?.screen : model.screens?.app { arrival.image = NSImage(cgImage: picture, size: .zero) }
+        return arrival
     }
 
     /// The library's own tile: what you see is what will be there.

@@ -154,7 +154,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         let move = NSMenuItem(title: "Move to Folder", action: nil, keyEquivalent: "")
         move.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         move.submenu = NSMenu()
-        menu.insertItem(move, at: 1)
+        menu.insertItem(move, at: 4)   // after New Folder
         menu.addItem(Self.deleting)
         menu.delegate = self
         menu.addItem(withTitle: "Show Original", action: #selector(showOriginal(_:)), keyEquivalent: "").image =
@@ -165,6 +165,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         grid.setDraggingSourceOperationMask(.every, forLocal: true)    // onto another tile
         grid.setDraggingSourceOperationMask(.copy, forLocal: false)   // never a move: the saved item stays
         grid.onOpen = { [unowned self] in open($0) }
+        grid.onSpace = { [unowned self] in preview(nil) }
         grid.onEscape = { [unowned self] in leave() }   // also when a result was clicked, not only in the field
 
         source = NSCollectionViewDiffableDataSource(collectionView: grid) { [unowned self] grid, path, id in
@@ -218,12 +219,13 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     private func changed() {
         reload(animated: true)
         read()
+        previewing?.refresh()
     }
     /// Lets Search read what is new.
     private func read() {
         guard library.items != lastRead || library.itemsFolder != lastFolder else { return }   // progress of a save, not a new item
         (lastRead, lastFolder) = (library.items, library.itemsFolder)
-        search.update(lastRead.filter { $0.kind != .folder }.map { Search.Source(item: $0, content: library.content(of: $0)) })
+        search.update(lastRead.filter { !$0.isFolder }.map { Search.Source(item: $0, content: library.content(of: $0)) })
         if found != nil { look() }
     }
     private func look() {
@@ -246,7 +248,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         view.window?.makeFirstResponder(grid)
     }
 
-    private static func layout() -> NSCollectionViewLayout {
+    static func layout() -> NSCollectionViewLayout {
         NSCollectionViewCompositionalLayout { _, environment in
             let margin: CGFloat = 20, gap: CGFloat = 18, smallest: CGFloat = 160
             let width = max(smallest, environment.container.effectiveContentSize.width - margin * 2)
@@ -267,17 +269,18 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     private func reload(animated: Bool) {
         byID = Dictionary(uniqueKeysWithValues: library.items.map { ($0.id, $0) })
         let before = arriving
-        if let inside, byID[inside]?.kind != .folder { self.inside = nil }   // it was deleted
+        if let inside, byID[inside]?.isFolder != true { self.inside = nil }   // it was deleted
         let folder = inside.flatMap { byID[$0] }
         if shownFolder != folder { shownFolder = folder; onMove(folder) }
-        let coming = hovering + library.arriving.filter { found != nil || inside == nil || library.places[$0.item.id] == inside }
+        let coming = hovering + library.arriving.filter { library.group(of: $0.item.id) == nil }.filter { found != nil || inside == nil || library.places[$0.item.id] == inside }
         arriving = Dictionary(uniqueKeysWithValues: coming.map { ($0.item.id, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([0])
         if let found {
             snapshot.appendItems(hovering.map(\.item.id) + found.filter { byID[$0] != nil })
         } else {
-            let here = library.items.filter { library.places[$0.id] == inside || inside == nil && $0.kind != .folder }
+            // All has everything, but of folders only the outermost; what was added at once is one tile.
+            let here = library.items.filter { library.places[$0.id] == inside || inside == nil && !$0.isFolder && library.group(of: $0.id) == nil }
             snapshot.appendItems((here + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
         }
         let moves = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -420,7 +423,9 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 
     /// For the menu of a tile and the menu bar.
     static var actions: [NSMenuItem] {
-        [("New Folder", #selector(newFolder(_:)), "n", [.command, .shift], "folder.badge.plus"), ("Rename Folder", #selector(renameFolder(_:)), "", [], "pencil"),
+        [("Quick Look", #selector(preview(_:)), "y", [.command], "eye"), ("Open", #selector(openSelected(_:)), "o", [.command], "arrow.up.forward.square"),
+         ("Show in Finder", #selector(showInFinder(_:)), "r", [.command], "finder"),
+         ("New Folder", #selector(newFolder(_:)), "n", [.command, .shift], "folder.badge.plus"), ("Rename", #selector(renameFolder(_:)), "", [], "pencil"),
          ("Move Out of Folder", #selector(moveOut(_:)), "", [], "arrow.up.folder"), ("Hide", #selector(hideOrShow(_:)), "l", [.command], "eye.slash")]
             .map { (title: String, action: Selector, key: String, with: NSEvent.ModifierFlags, symbol: String) in
                 let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -454,9 +459,35 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 
     private func item(at path: IndexPath) -> Item? { source.itemIdentifier(for: path).flatMap { byID[$0] } }
 
-    /// Opens the saved copy itself, so edits made in the other app are kept here.
+    /// A double-click: a folder opens, pages and posts have their own window, a link leads to the browser, and everything else is shown.
     private func open(_ path: IndexPath) {
         guard let item = item(at: path) else { return }
+        if item.isGroup || [.file, .text, .color].contains(item.kind) { look(at: item.id) } else { open(item) }
+    }
+
+    private(set) var previewing: PreviewWindowController?
+    private func look(at id: UUID, among some: [UUID]? = nil) {
+        let window = previewing ?? PreviewWindowController(library: library)
+        previewing = window
+        window.onOpen = { [weak self] in self?.open($0) }
+        window.onFinder = { [weak self] in self?.reveal(inFinder: [$0]) }
+        window.show(id, among: some ?? shown.filter { !$0.isFolder }.map(\.id))
+    }
+    /// Of several selected things, the arrows go through those.
+    @objc func preview(_ sender: Any?) {
+        let all = selected.filter { !$0.isFolder }.map(\.id)
+        if let first = all.first { look(at: first, among: all.count > 1 ? all : nil) }
+    }
+    @objc func openSelected(_ sender: Any?) { selected.forEach(open) }
+    @objc func showInFinder(_ sender: Any?) { reveal(inFinder: selected.filter { $0.kind != .folder }) }
+    private func reveal(inFinder items: [Item]) {
+        let files = items.compactMap(library.place)
+        if let lost = items.first(where: { library.place(of: $0) == nil }), files.isEmpty { return explain([(lost.title, lost.linked == nil ? CocoaError(.fileNoSuchFile) : Library.Failure.originalGone)]) }
+        NSWorkspace.shared.activateFileViewerSelecting(files)
+    }
+
+    /// Opens the saved copy itself, so edits made in the other app are kept here.
+    private func open(_ item: Item) {
         switch item.kind {
         case .file, .text:
             guard let file = library.existingFile(of: item) else {
@@ -471,7 +502,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
             NSColorPanel.shared.color = item.nsColor
             NSColorPanel.shared.orderFront(nil)
         case .folder:
-            go(to: item.id)
+            if item.isGroup { look(at: item.id) } else { go(to: item.id) }
         }
     }
 
@@ -499,22 +530,22 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         dragged = indexPaths.compactMap { item(at: $0)?.id }
     }
 
-    /// Where an item came from: the linked file or the document in Finder, or the web page.
+    /// Where an item came from: the document in Finder, or the web page.
     private var original: (item: Item, place: URL)? {
-        guard grid.selectionIndexPaths.count == 1, let item = grid.selectionIndexPaths.first.flatMap(item(at:)), item.kind != .link else { return nil }
-        guard let place = item.linked.map({ URL(filePath: $0) }) ?? item.url.flatMap(URL.init(string:)), place.isFileURL || ["http", "https"].contains(place.scheme) else { return nil }
+        guard grid.selectionIndexPaths.count == 1, let item = grid.selectionIndexPaths.first.flatMap(item(at:)), item.kind != .link, item.linked == nil else { return nil }
+        guard let place = item.url.flatMap(URL.init(string:)), place.isFileURL || ["http", "https"].contains(place.scheme) else { return nil }
         return (item, place)
     }
     @objc private func showOriginal(_ sender: Any?) {
         guard let (item, place) = original else { return }
         guard place.isFileURL else { NSWorkspace.shared.open(place); return }
-        let file = item.linked == nil ? place : library.fileURL(of: item) ?? place
-        guard FileManager.default.fileExists(atPath: file.path) else { return explain([(item.title, Library.Failure.originalGone)]) }
-        NSWorkspace.shared.activateFileViewerSelecting([file])
+        guard FileManager.default.fileExists(atPath: place.path) else { return explain([(item.title, CocoaError(.fileNoSuchFile))]) }
+        NSWorkspace.shared.activateFileViewerSelecting([place])
     }
 
     /// Selects one that is saved, for Capture.
     func reveal(_ id: UUID) {
+        let id = library.group(of: id) ?? id
         if found != nil { onSearchEnd() }
         if let inside, library.places[id] != inside { go(to: nil) }
         guard let path = source.indexPath(for: id) else { return }
@@ -527,7 +558,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 
     @objc func delete(_ sender: Any?) { askToDelete(Set(grid.selectionIndexPaths.compactMap { source.itemIdentifier(for: $0) })) }
     func askToDelete(_ ids: Set<UUID>) {
-        let folders = ids.filter { byID[$0]?.kind == .folder }, left = library.items.filter { !ids.contains($0.id) && !folders.isDisjoint(with: library.above($0.id)) }.map(\.id)
+        let folders = ids.filter { byID[$0]?.isFolder == true }, left = library.items.filter { !ids.contains($0.id) && library.group(of: $0.id) == nil && !folders.isDisjoint(with: library.above($0.id)) }.map(\.id)
         guard !left.isEmpty, let window = view.window else { return remove(ids) }
         let alert = NSAlert(), count = left.count == 1 ? "1 item" : "\(left.count) items"
         alert.messageText = folders.count == 1 ? "This folder has \(count) in it." : "These folders have \(count) in them."
@@ -559,6 +590,9 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         case #selector(moveIn(_:)):
             guard let folder = menuItem.representedObject as? UUID else { return false }
             return all.contains { library.canPut($0.id, in: folder) && library.places[$0.id] != folder }
+        case #selector(preview(_:)): return all.contains { !$0.isFolder }
+        case #selector(openSelected(_:)): return !all.isEmpty && !all.contains(where: \.isGroup) && (all.count == 1 || !all.contains { $0.kind == .folder })
+        case #selector(showInFinder(_:)): return all.contains { $0.kind != .folder }
         case #selector(renameFolder(_:)): return all.count == 1 && all[0].kind == .folder && !all[0].isHidden
         case #selector(moveOut(_:)): return all.contains { library.places[$0.id] != nil }
         case #selector(hideOrShow(_:)):
@@ -569,7 +603,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         }
         if menuItem.action == #selector(showOriginal(_:)) {
             menuItem.isHidden = original == nil
-            menuItem.title = original?.place.isFileURL == false ? "Open Web Page" : "Show Original in Finder"
+            menuItem.title = original?.place.isFileURL == false ? "Open Web Page" : "Show Its Document in Finder"
         }
         return menuItem.action != #selector(delete(_:)) || !grid.selectionIndexPaths.isEmpty
     }
@@ -626,7 +660,8 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 /// clicked tile to this one.
 final class ItemsGrid: NSCollectionView {
     var onOpen: (IndexPath) -> Void = { _ in }
-    var onEscape: () -> Void = {}
+    var onEscape: () -> Void = {}, onSpace: () -> Void = {}
+    var onReturn: (() -> Void)?
     /// Which item is at a place, and where an item is: things arrive while others are selected.
     var identify: (IndexPath) -> UUID? = { _ in nil }, find: (UUID) -> IndexPath? = { _ in nil }
     var dragBegan = false
@@ -663,6 +698,8 @@ final class ItemsGrid: NSCollectionView {
         if event.charactersIgnoringModifiers == "\u{7f}", event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]), !selectionIndexPaths.isEmpty {
             NSApp.sendAction(#selector(ItemsViewController.delete(_:)), to: nil, from: self)
         } else if event.charactersIgnoringModifiers == "\u{1b}" { onEscape()
+        } else if event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]), !selectionIndexPaths.isEmpty { onSpace()
+        } else if event.keyCode == 36, let onReturn { onReturn()
         } else { super.keyDown(with: event) }
     }
 

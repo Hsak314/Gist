@@ -323,11 +323,28 @@
   // ---- Dragging ----
   const linkID = path => (onX ? path.match(/^\/(?:i\/web|[^/]+)\/status\/(\d+)\/?$/) : path.match(/^\/(?:r|user)\/[^/]+\/comments\/([a-z0-9]+)(?:\/[^/]*)?\/?$/))?.[1];
   const pageID = () => location.pathname.match(onX ? /\/status\/(\d+)/ : /\/comments\/([a-z0-9]+)/)?.[1];
-  const add = (transfer, id) => {
+  // All that the page knows of it, also the answers that Gist doesn't show.
+  const source = (id, most) => {
+    if (!onX) {
+      const parts = [document.getElementById(`t3_${id}`) ?? document.querySelector(`shreddit-post[permalink*="/comments/${id}/"]`), ...(pageID() === id ? document.querySelectorAll('shreddit-comment[depth="0"]') : [])].filter(Boolean);
+      let all = '';
+      for (const part of parts) { const html = gistSource(part, most - all.length); if (html) all += `${html}\n`; }
+      return all && { 'Post source.txt': all };
+    }
+    const data = [...seen.values()].filter(p => p.rest_id === id || p.legacy.in_reply_to_status_id_str === id || p.legacy.conversation_id_str === id);
+    const page = [...shown].filter(([other, p]) => other === id || p.on === id && p.below).map(([other, p]) => ({ id: other, ...p }));
+    for (let n = data.length; n >= 0; n = n > 1 ? Math.floor(n / 2) : n - 1) {   // the post itself comes first
+      const text = JSON.stringify({ data: data.sort((a, b) => (b.rest_id === id) - (a.rest_id === id)).slice(0, n), page });
+      if (text.length <= most) return { 'Post data.json': text };
+    }
+    return null;
+  };
+  const add = (transfer, id, most = 1_500_000) => {
     try {
       const post = onX ? xPost(id) : redditPost(id);
       if (post && onX) try { post.original = own(id); } catch (error) { console.warn('Gist: without its own look.', error); }
       if (post) transfer.setData(TYPE, JSON.stringify(post));
+      if (post) try { const raw = source(id, most); if (raw) transfer.setData('application/x-gist-raw', JSON.stringify(raw)); } catch (error) { console.warn('Gist: without its data.', error); }
       return post;
     } catch (error) { console.warn('Gist: only the link comes along.', error); return null; }
   };
@@ -382,7 +399,7 @@
   };
   let picked;
   gistAsk(() => {
-    const pairs = [['application/x-gist-title', document.title]], post = picked && add({ setData: (...pair) => pairs.push(pair) }, picked);
+    const pairs = [['application/x-gist-title', document.title]], post = picked && add({ setData: (...pair) => pairs.push(pair) }, picked, 15_000_000);
     return [...pairs, ['text/plain', post?.url ?? location.href]];
   }, () => { picked = wanted(); return picked && wake(picked); });
   const place = () => { if (pageID()) document.documentElement.append(handle); else handle.remove(); };

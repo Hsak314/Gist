@@ -81,7 +81,7 @@ final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolba
 }
 
 /// The parts of a video player keep the scrolling over them for themselves, so a post would be stuck at its first video.
-final class PostWindow: NSWindow {
+class PostWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
             var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))

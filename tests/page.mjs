@@ -86,6 +86,11 @@ let copied = await copies(page), pages = copied.at(-1)?.['application/x-gist-pag
 check(copied[0]?.['application/x-gist-wait'] && copied[0]['text/plain'] === `${at}/article` && copied[0]['application/x-gist-title'] === 'A walk | Site', 'the keys: at once the link, and to wait');
 check(pages && JSON.stringify({ ...JSON.parse(pages), original: 0 }) === JSON.stringify({ ...p, original: 0 }), 'the keys: then the page, the same as dragged');
 check((await copies(page))[0] === null, 'the keys: once');
+{ // What is kept for later: the page's source, and which parts of the two looks belong together
+  const source = JSON.parse(copied.at(-1)['application/x-gist-raw'] ?? '{}')['Page source.txt'] ?? '', numbers = flat(p.content).map(n => n.k).filter(Boolean);
+  check(source.includes('<h1') && !/<script(?![^>]*json)|type="password"|Drag to Gist/i.test(source), `the page's source comes along, without scripts (${source.length})`);
+  check(numbers.length > 3 && new Set(numbers).size === numbers.length && numbers.every(n => p.original.html.includes(`data-gist="${n}"`)), `every part has the same number in both looks (${numbers.length})`);
+}
 await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('h1'))); await press(page);
 check((await copies(page))[0] === null, 'the keys: selected words are copied as always');
 await page.evaluate(() => { getSelection().removeAllRanges(); const box = document.createElement('input'); box.value = 'words'; document.body.append(box); box.focus(); }); await press(page);

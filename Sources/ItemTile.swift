@@ -73,10 +73,11 @@ final class ItemTile: NSCollectionViewItem {
         isArriving = false
         let type = Self.type(of: file)
         tile.name.stringValue = item.title
-        tile.detail.stringValue = item.kind == .folder ? (count == 0 ? "Folder · Empty" : "Folder · \(count) \(count == 1 ? "item" : "items")")
+        tile.detail.stringValue = item.isGroup ? "\(count) items" : item.kind == .folder ? (count == 0 ? "Folder · Empty" : "Folder · \(count) \(count == 1 ? "item" : "items")")
             : item.linked != nil && file == nil ? "Original not found" : Self.detail(item, type)
+        if item.note != nil { tile.detail.stringValue += " · Note" }
         // Nothing that says what it is where it can be read or heard by accident.
-        tile.toolTip = isVeiled ? nil : item.url ?? item.title
+        tile.toolTip = isVeiled ? nil : item.note ?? item.url ?? item.title
         tile.setAccessibilityLabel(isVeiled ? "Hidden \(item.kind == .folder ? "folder" : "item")" : "\(item.title), \(tile.detail.stringValue)")
         tile.isVeiled = isVeiled
         tile.behind = item.kind == .folder ? 2 : 0   // also with fewer in it: that's how a folder is recognised

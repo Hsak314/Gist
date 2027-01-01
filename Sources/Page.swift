@@ -20,8 +20,10 @@ struct Page: Codable {
         var direct: Bool?, items: [Leaf]?
         /// Pages with the rest of them, until they have been read.
         var more: [String]?
+        /// The number of this part of the page, the same as `data-gist` in its own look.
+        var k: Int?
 
-        private enum Key: CodingKey { case t, c, h, m, a, s, direct, items, more }
+        private enum Key: CodingKey { case t, c, h, m, a, s, direct, items, more, k }
         init(from decoder: Decoder) throws {
             if let text = try? decoder.singleValueContainer().decode(String.self) { self.text = text; return }
             let box = try decoder.container(keyedBy: Key.self)
@@ -34,6 +36,7 @@ struct Page: Codable {
             direct = try box.decodeIfPresent(Bool.self, forKey: .direct)
             items = try box.decodeIfPresent([Leaf].self, forKey: .items)
             more = try box.decodeIfPresent([String].self, forKey: .more)
+            k = try box.decodeIfPresent(Int.self, forKey: .k)
         }
         func encode(to encoder: Encoder) throws {
             if let text {
@@ -50,6 +53,7 @@ struct Page: Codable {
             try box.encodeIfPresent(direct, forKey: .direct)
             try box.encodeIfPresent(items, forKey: .items)
             try box.encodeIfPresent(more, forKey: .more)
+            try box.encodeIfPresent(k, forKey: .k)
         }
     }
     /// One page of a comic: its miniature, and the address behind it, which is the picture itself (`direct`) or a page with it.

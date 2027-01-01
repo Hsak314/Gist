@@ -13,6 +13,8 @@ struct DropReader {
 
     private(set) var ready: [Dropped] = []
     private(set) var promises: [Promise] = []
+    /// Of each of `ready`: which item of the pasteboard it's from, for the first one of an item.
+    private var owners: [Int?] = []
 
     /// Everything a drag can carry. The abstract types cover whatever conforms to them; the rest are
     /// types that don't declare a conformance.
@@ -34,7 +36,9 @@ struct DropReader {
         // Receivers and colours come back in order, one per item that carries one.
         var receivers = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? [])[...]
         var colors = (pasteboard.readObjects(forClasses: [NSColor.self]) as? [NSColor] ?? [])[...]
-        for item in pasteboard.pasteboardItems ?? [] {
+        for (index, item) in (pasteboard.pasteboardItems ?? []).enumerated() {
+            var isFile = false   // that is all there is to it
+            defer { if owners.count < ready.count { owners += [isFile ? nil : index] + [Int?](repeating: nil, count: ready.count - owners.count - 1) } }
             let color = item.types.contains(.color) ? colors.popFirst() : nil
             let receiver = item.types.contains { Self.promiseTypes.contains($0.rawValue) } ? receivers.popFirst() : nil
             if let post = Post(item) {
@@ -43,6 +47,7 @@ struct DropReader {
                 ready.append(.page(page))
             } else if let file = Self.existingFile(item) {
                 ready.append(.file(file))
+                isFile = true
             } else if let receiver, !Self.promisesOnlyABookmark(item) {
                 promises.append(Promise(receiver: receiver, source: Self.webURL(item)?.absoluteString, fallback: Self.contents(of: item, color: color, orAnything: false)))
             } else {
@@ -51,6 +56,37 @@ struct DropReader {
                 ready += pictures
             }
         }
+    }
+
+    // MARK: Everything else it says
+
+    /// For each of `ready`. Read only for saving: some apps take their time with each type.
+    func extras(of pasteboard: NSPasteboard) -> [Extras] {
+        let items = pasteboard.pasteboardItems ?? []
+        return owners.map { owner in Extras(raw: owner.flatMap { items.indices.contains($0) ? Self.raw(items[$0]) : nil } ?? []) }
+    }
+    private static let mostRaw = 60 << 20
+    /// Every type as the other app gave it, as a file each. Not those that make an app write files, nor what macOS only converted.
+    static func raw(_ item: NSPasteboardItem) -> [(name: String, data: Data)] {
+        guard !item.types.contains(where: { promiseTypes.contains($0.rawValue) }) else { return [] }
+        let hasPicture = item.types.contains { isImage($0) && $0 != .tiff }
+        var all: [(name: String, data: Data)] = [], size = 0
+        func add(_ name: String, _ type: String, _ data: Data) {
+            guard !data.isEmpty, size + data.count <= mostRaw else { return }
+            size += data.count
+            let plain = String(name.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 }.prefix(120)), ending = UTType(type)?.preferredFilenameExtension.map { ".\($0)" } ?? ""
+            all.append((all.contains { $0.name == plain + ending } ? "\(plain) \(all.count + 1)\(ending)" : plain + ending, data))
+        }
+        for type in item.types where !(type == .tiff && hasPicture) && type != .fileURL {
+            guard let data = item.data(forType: type) else { continue }
+            guard type == Post.pasteboardType else { add(type.rawValue, type.rawValue, data); continue }
+            for (name, value) in Post.customData(data).sorted(by: { $0.key < $1.key }) {   // what the page itself added
+                if name == "application/x-gist-raw" {   // the extension's: names and contents
+                    for (file, text) in ((try? JSONDecoder().decode([String: String].self, from: Data(value.utf8))) ?? [:]).sorted(by: { $0.key < $1.key }) { add(file, "", Data(text.utf8)) }
+                } else if !name.hasPrefix("application/x-gist-") { add(name, name, Data(value.utf8)) }
+            }
+        }
+        return all
     }
 
     private static func existingFile(_ item: NSPasteboardItem) -> URL? {

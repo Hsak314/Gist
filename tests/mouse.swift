@@ -316,7 +316,7 @@ final class Test {
     }
 
     func capture(_ pid: pid_t) {
-        func panel() -> CGRect? { windows(of: pid).first { $0.width == 640 && $0.height == 520 } }
+        func panel() -> CGRect? { windows(of: pid).first { $0.width == 640 && $0.height == 600 } }
         func front(_ id: String) -> Bool { until { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id } } }
         func open(_ file: URL) { DispatchQueue.main.sync { NSWorkspace.shared.open([file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) }; pause(2) }
         /// Presses the keys and waits for the panel and what it found.
@@ -336,6 +336,14 @@ final class Test {
         board.clearContents()
         board.setString("Mine", forType: .string)
 
+        DispatchQueue.main.sync { _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate() }
+        check(front("com.apple.finder"), "Finder is in front, without a window")
+        ask("screen")
+        press(36, [])
+        check(until { !records("Screenshot of Finder").isEmpty }, "the keys, and nothing to add: what is on the screen")
+        let screen = records("Screenshot of Finder").first, drawn = screen.flatMap { one in (one.item["file"] as? String).flatMap { NSImage(contentsOf: one.folder.appending(path: "Content/\($0)")) } }
+        check(screen?.item["kind"] as? String == "file" && (drawn?.size.width ?? 0) >= 800, "a screenshot by itself is a picture like any other (\(drawn?.size ?? .zero))")
+
         open(report)
         check(front("com.apple.TextEdit"), "TextEdit is in front")
         press(0, .maskCommand)   // ⌘A
@@ -353,16 +361,25 @@ final class Test {
         check(until(3) { panel() == nil } && records("Pears are in season").isEmpty, "the keys, then esc: nothing is added")
         check(front("com.apple.TextEdit"), "the keys, then esc: the other app is still in front")
         ask("text-again")
+        for key: CGKeyCode in [26, 28] { press(key, [], rest: 0.1) }   // 78: digits aren't corrected
+        shot("capture-note", CGRect(x: 0, y: 0, width: 1100, height: 760))
         press(36, [])   // ⏎
         check(until { !records("Pears are in season").isEmpty }, "the keys, then ⏎: the selected text is added")
         let text = records("Pears are in season").first?.item
         check(text?["kind"] as? String == "text" && (text?["url"] as? String)?.hasSuffix("/Report.txt") == true, "the keys: a text remembers its document (\(text?["url"] ?? "nothing"))")
 
+        let whence = text?["from"] as? [String: Any]
+        check(text?["note"] as? String == "78", "the panel: a note can be typed at once (\(text?["note"] ?? "none"))")
+        check(whence?["app"] as? String == "TextEdit" && (whence?["window"] as? String)?.hasPrefix("Report") == true, "the keys: the app and its window are remembered (\(whence ?? [:]))")
+        let picture = records("Pears are in season").first.flatMap { one in (one.item["screenshot"] as? String).flatMap { NSImage(contentsOf: one.folder.appending(path: $0)) } }
+        check((picture?.size.width ?? 0) > 200, "the keys: a picture of the app is kept beside it (\(picture?.size ?? .zero))")
+        check((try? FileManager.default.contentsOfDirectory(atPath: records("Pears are in season")[0].folder.appending(path: "Raw").path))?.isEmpty == false, "the keys: what else TextEdit gave along is kept")
+
         open(notes)
         ask("document")
         pressKeys()   // the same keys again
         check(until { !records("Notes.txt").isEmpty }, "the keys twice, nothing selected: the open document is added")
-        let link = records("Notes.txt").first
+        let link = records("Notes.txt").first { $0.item["linked"] != nil }
         check(link?.item["linked"] as? String == notes.path, "the keys: a document is a link to the original (\(link?.item["linked"] ?? "no link"))")
 
         let mixed = folder.appending(path: "Mixed.rtfd"), words = NSMutableAttributedString(string: "Plums with a picture. ")
@@ -387,7 +404,8 @@ final class Test {
         pause(2)
         ask("files")
         press(36, [])
-        check(until { records("\(report.path)").contains { $0.item["linked"] != nil } && records("Notes.txt").count == 2 }, "the keys, then ⏎: two files selected in Finder are added, as links")
+        check(until { records("\(report.path)").contains { $0.item["linked"] != nil } && records("Notes.txt").count { $0.item["linked"] != nil } == 2 }, "the keys, then ⏎: two files selected in Finder are added, as links")
+        check(records("\"together\":true").contains { ($0.item["entries"] as? [Any])?.count == 2 && ($0.item["from"] as? [String: Any])?["app"] as? String == "Finder" }, "two files at once are one entry with both in it")
         let one = records(report.path).first { $0.item["linked"] != nil }
         let kept = one.flatMap { try? URL(resolvingAliasFileAt: $0.folder.appending(path: "Content/Report.txt")) }
         check(kept?.resolvingSymlinksInPath().path == report.path, "a link to a file: the alias in the library leads to it (\(kept?.path ?? "nowhere"))")
@@ -571,7 +589,7 @@ final class Test {
         let before = shown().count
         pressKeys()
         check(until(5) { shown().count == before + 1 && front() == Bundle(url: app)?.bundleIdentifier }, "the keys without Accessibility: Bin comes to the front and says something")
-        check(!shown().contains { $0.width == 640 && $0.height == 520 }, "the keys without Accessibility: not that there is nothing to add")
+        check(!shown().contains { $0.width == 640 && $0.height == 600 }, "the keys without Accessibility: not that there is nothing to add")
         pause(1)
         shot("blocked", CGRect(x: 0, y: 0, width: 1100, height: 760))
         press(53, [])   // esc
@@ -651,6 +669,24 @@ final class Test {
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
 
         shot("window", bin)
+        func others() -> [CGRect] { pid().map { windows(of: $0).filter { $0.width > 500 && $0 != self.bin } } ?? [] }
+        click(tile(0))
+        press(49, [])   // space
+        check(until { others().count == 1 }, "space: the preview opens")
+        pause(1.5)
+        if let view = others().first {
+            shot("preview", view)
+            click(CGPoint(x: view.maxX - 130, y: view.minY + 110))
+            for key: CGKeyCode in [26, 49, 28] { press(key, [], rest: 0.1) }
+            press(53, [])   // esc: done writing
+            check(until { records("Letter.txt").first?.item["note"] as? String == "7 8" }, "a note can be written beside it, with a space (\(records("Letter.txt").first?.item["note"] ?? "none"))")
+            press(124, [])   // →
+            pause(0.5)
+            shot("preview-next", view)
+            press(49, [])
+        }
+        check(until { others().isEmpty }, "space closes it")
+        check(!running("com.apple.TextEdit"), "looking at a file opens no other app")
         press(3, .maskCommand)   // ⌘F
         for key: CGKeyCode in [12, 32, 31, 17, 14] { press(key, []) }   // quote
         pause(1)
@@ -790,7 +826,9 @@ final class Test {
         // The new post is first now, so the others moved on by one. Colour first: the others bring another app to the front.
         let before = pid().map { windows(of: $0).count } ?? 0
         click(tile(4), times: 2)
-        check(until { (pid().map { windows(of: $0).count } ?? 0) > before }, "double-click a color: the Colors panel opens")
+        check(until { (pid().map { windows(of: $0).count } ?? 0) > before }, "double-click a color: it is shown")
+        press(49, [])
+        check(until { (pid().map { windows(of: $0).count } ?? 0) == before }, "space closes that too")
         func savedFolders() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: items.path))?.filter { FileManager.default.fileExists(atPath: items.appending(path: $0 + "/item.json").path) } ?? []) }
         let all = savedFolders()
         click(tile(4)); click(tile(2), .maskShift); shot("range", bin)
@@ -798,7 +836,9 @@ final class Test {
         check(until { savedFolders().count == all.count - 3 }, "⇧-click, then ⌘⌫: the three from one to the other are deleted (\(all.count), then \(savedFolders().count))")
         folders()
         click(tile(3), times: 2)
-        check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
+        check(until { others().count == 1 } && !running("com.apple.TextEdit"), "double-click a file: it is shown in Bin")
+        press(31, .maskCommand)   // ⌘O
+        check(until(30) { running("com.apple.TextEdit") }, "⌘O: TextEdit opens it")
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")
         finish()
     }
