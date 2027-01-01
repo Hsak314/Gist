@@ -338,6 +338,13 @@ final class Test {
 
         DispatchQueue.main.sync { _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate() }
         check(front("com.apple.finder"), "Finder is in front, without a window")
+        pressKeys()   // the first time, macOS asks by itself whether Bin may see the screen
+        pause(3)
+        shot("capture-macos-asks", CGRect(x: 0, y: 0, width: 1100, height: 760))
+        press(36, [])   // Allow
+        pause(2)
+        press(53, [])
+        check(front("com.apple.finder") && until(3) { panel() == nil }, "after macOS's own question, Finder is in front again")
         ask("screen")
         press(36, [])
         check(until { !records("Screenshot of Finder").isEmpty }, "the keys, and nothing to add: what is on the screen")
@@ -373,7 +380,6 @@ final class Test {
         check(whence?["app"] as? String == "TextEdit" && (whence?["window"] as? String)?.hasPrefix("Report") == true, "the keys: the app and its window are remembered (\(whence ?? [:]))")
         let picture = records("Pears are in season").first.flatMap { one in (one.item["screenshot"] as? String).flatMap { NSImage(contentsOf: one.folder.appending(path: $0)) } }
         check((picture?.size.width ?? 0) > 200, "the keys: a picture of the app is kept beside it (\(picture?.size ?? .zero))")
-        check((try? FileManager.default.contentsOfDirectory(atPath: records("Pears are in season")[0].folder.appending(path: "Raw").path))?.isEmpty == false, "the keys: what else TextEdit gave along is kept")
 
         open(notes)
         ask("document")
@@ -442,6 +448,10 @@ final class Test {
             press(0, .maskCommand)
             ask("selection")
             check(add { records("Dec 28").contains { $0.item["kind"] as? String == "text" && ($0.item["url"] as? String)?.hasPrefix("https://x.com/") == true } }, "the keys in a browser: selected words, and the page they are from")
+            let raw = (try? FileManager.default.contentsOfDirectory(atPath: records("Dec 28").first { $0.item["kind"] as? String == "text" }?.folder.appending(path: "Raw").path ?? "")) ?? []
+            check(!raw.isEmpty, "the keys in a browser: what else it gave along is kept (\(raw))")
+            let data = newest.flatMap { try? Data(contentsOf: $0.folder.appending(path: "Raw/Post data.json")) }
+            check((data?.count ?? 0) > 1000, "the keys in a browser: the post's data as the site sent it is kept (\(data?.count ?? 0) bytes)")
             check(board.string(forType: .string) == "Mine", "the keys: after all this, the clipboard is as it was")
         }
         browser.terminate()

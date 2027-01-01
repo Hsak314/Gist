@@ -206,7 +206,7 @@ final class Library {
         let ids = things.indices.map { given.indices.contains($0) ? given[$0] : UUID() }
         if let together, ids.count > 1 {
             // A folder knows what is in it before that's there.
-            let group = Item(id: UUID(), created: nextStamp(), kind: .folder, title: "\(things[0].name.prefix(60)) and \(ids.count - 1) more", entries: ids, together: true)
+            let group = Item(id: UUID(), created: nextStamp(), kind: .folder, title: "\(things[0].name.prefix(60).trimmingCharacters(in: CharacterSet(charactersIn: " .,;:"))) and \(ids.count - 1) more", entries: ids, together: true)
             if add(group, together), let folder { put([group.id], in: folder) }
         } else if let folder, !ids.isEmpty { put(ids, in: folder) }
         for (index, dropped) in things.enumerated() {

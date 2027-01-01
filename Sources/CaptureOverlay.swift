@@ -120,9 +120,14 @@ import SwiftUI
         }
         guard found.already == nil, let screens = found.screens else { return }
         let now = turn
+        staysOpen = true   // the first time, and then monthly, macOS asks the owner about the screen, and takes the keyboard for that
         Task {
             let taken = await screens.value
-            if now == turn { model.screens = taken }
+            guard now == turn else { return }
+            model.screens = taken
+            guard staysOpen else { return }
+            staysOpen = false   // macOS has its answer
+            if isAsking { panel.makeKeyAndOrderFront(nil) }
         }
     }
     private func fill(_ found: Capture.Found, _ folders: [(folder: Item, depth: Int)]) {
@@ -159,7 +164,7 @@ import SwiftUI
     }
     /// A click elsewhere, or another app.
     func windowDidResignKey(_ notification: Notification) { if !staysOpen { finish(.cancel) } }
-    func windowDidBecomeKey(_ notification: Notification) { staysOpen = false }
+    func windowDidBecomeKey(_ notification: Notification) { if model.canAllow { staysOpen = false } }
 
     /// What the tiles don't say.
     static func note(for found: Capture.Found) -> String {
@@ -286,7 +291,7 @@ struct CaptureView: View {
                     else { Image(systemName: "camera.metering.none").foregroundStyle(.secondary) }
                 }
                 .frame(width: 76, height: 48)
-                Text("Screenshot").font(.callout).foregroundStyle(.secondary)
+                Text("Screenshot").font(.callout).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 8)
                 Picker("Screenshot", selection: $model.screen) {
                     if screens.app != nil { Text(model.app).tag(Screens.Choice.app) }

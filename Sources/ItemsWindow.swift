@@ -330,7 +330,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         // Something in a hidden folder is as hidden as the folder, unless that one is open.
         let isVeiled = item.isHidden || library.above(item.id).prefix { $0 != inside || found != nil }.contains { byID[$0]?.isHidden == true }
         guard item.kind == .folder else { return Look(item: item, isVeiled: isVeiled) }
-        let all = library.entries(of: item.id)
+        let all = item.isGroup ? library.entries(of: item.id).reversed() : library.entries(of: item.id)   // what was added at once in its order
         return Look(item: item, first: Array(all.prefix(3)), count: all.count, isVeiled: isVeiled)
     }
 

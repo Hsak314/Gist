@@ -77,12 +77,12 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
   const write = (node, depth) => {
     if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
     if (node.nodeType !== Node.ELEMENT_NODE || skip(node) || depth > 200) return '';
-    const name = node.localName;
+    const name = node.localName, number = `data-gist="${gistNumber(node)}"`;
     if (GONE.has(name) || node.hidden === true && getComputedStyle(node).display === 'none' || !/^[a-z][\w.-]*$/i.test(name)) return '';
-    if (node.id === 'movie_player' && film) return `<img src="${file(`https://i.ytimg.com/vi/${film}/maxresdefault.jpg`)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
+    if (node.id === 'movie_player' && film) return `<img ${number} src="${file(`https://i.ytimg.com/vi/${film}/maxresdefault.jpg`)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
     if (name === 'iframe') {
       const url = web(node.getAttribute('src') ?? '');
-      return url && players?.test(new URL(url).hostname) ? `<a href="${escape(url)}" style="${box(node, 'background:#222;color:#fff;text-align:center;padding-top:20px;box-sizing:border-box')}">Watch on ${escape(new URL(url).hostname.replace(/^www\./, ''))}</a>` : '';
+      return url && players?.test(new URL(url).hostname) ? `<a ${number} href="${escape(url)}" style="${box(node, 'background:#222;color:#fff;text-align:center;padding-top:20px;box-sizing:border-box')}">Watch on ${escape(new URL(url).hostname.replace(/^www\./, ''))}</a>` : '';
     }
     if (name === 'video' || name === 'canvas') {
       let still = name === 'video' ? file(node.getAttribute('poster')) : null;
@@ -93,7 +93,7 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
         still = c.toDataURL('image/jpeg', 0.8);
       } catch { /* another site's */ }
       if (name === 'canvas') try { const data = node.width * node.height < 4e6 ? node.toDataURL('image/webp', 0.8) : ''; still = data.length < 400_000 ? data : null; } catch { /* another site's */ }
-      return `<${still ? 'img' : 'span'} class="${escape(node.getAttribute('class') ?? '')}" style="${box(node, `object-fit:cover;${name === 'video' ? 'background:#222' : ''}`)}"${still ? ` src="${still}" alt=""` : ''}>${still ? '' : '</span>'}`;
+      return `<${still ? 'img' : 'span'} ${number} class="${escape(node.getAttribute('class') ?? '')}" style="${box(node, `object-fit:cover;${name === 'video' ? 'background:#222' : ''}`)}"${still ? ` src="${still}" alt=""` : ''}>${still ? '' : '</span>'}`;
     }
     if (name === 'use') {   // an icon out of a file with many
       const [url, id] = (node.getAttribute('href') ?? node.getAttribute('xlink:href') ?? '').split('#');
@@ -102,9 +102,9 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
         return `<g class="${escape(node.getAttribute('class') ?? '')}">gist-use:${sprites.indexOf(web(url))}#${escape(encodeURIComponent(id))};</g>`;
       }
     }
-    if (only && node !== only && node.contains(only)) return `<${name}${attributes(node).map(([n, v]) => ` ${n}="${escape(v)}"`).join('')}>${write([...node.children].find(n => n.contains(only)), depth + 1)}</${name}>`;
+    if (only && node !== only && node.contains(only)) return `<${name}${attributes(node).map(([n, v]) => ` ${n}="${escape(v)}"`).join('')} ${number}>${write([...node.children].find(n => n.contains(only)), depth + 1)}</${name}>`;
     if (inTheWay(node)) return '';
-    const own = [...attributes(node), ['data-gist', gistNumber(node)]];
+    const own = attributes(node);
     if (name === 'img') { const src = file(source(node)); if (src) own.push(['src', src]);
       // A sharper file than the one shown would take more room.
       const { width, height } = node.getBoundingClientRect();
@@ -112,7 +112,7 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
     if (name === 'input') { if (node.type === 'password' || node.type === 'hidden') return ''; own.push(['value', node.value], ['disabled', '']); if (node.checked) own.push(['checked', '']); }
     if (name === 'option' && node.selected) own.push(['selected', '']);
     if (name === 'details' && node.open && !node.hasAttribute('open')) own.push(['open', '']);
-    const start = `<${name}${own.map(([n, v]) => ` ${n}="${escape(v)}"`).join('')}>`;
+    const start = `<${name}${own.map(([n, v]) => ` ${n}="${escape(v)}"`).join('')} ${number}>`;
     if (EMPTY.has(name)) return start;
     let inside = '';
     const shadow = shadowOf(node);

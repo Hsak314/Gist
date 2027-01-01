@@ -89,7 +89,7 @@ check((await copies(page))[0] === null, 'the keys: once');
 { // What is kept for later: the page's source, and which parts of the two looks belong together
   const source = JSON.parse(copied.at(-1)['application/x-gist-raw'] ?? '{}')['Page source.txt'] ?? '', numbers = flat(p.content).map(n => n.k).filter(Boolean);
   check(source.includes('<h1') && !/<script(?![^>]*json)|type="password"|Drag to Gist/i.test(source), `the page's source comes along, without scripts (${source.length})`);
-  check(numbers.length > 3 && new Set(numbers).size === numbers.length && numbers.every(n => p.original.html.includes(`data-gist="${n}"`)), `every part has the same number in both looks (${numbers.length})`);
+  check(numbers.length > 3 && new Set(numbers).size === numbers.length && numbers.every(n => p.original.html.includes(`data-gist="${n}"`)), `every part has the same number in both looks (${numbers.length}; not ${flat(p.content).filter(n => n.k && !p.original.html.includes(`data-gist="${n.k}"`)).map(n => n.t)})`);
 }
 await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('h1'))); await press(page);
 check((await copies(page))[0] === null, 'the keys: selected words are copied as always');
@@ -151,7 +151,7 @@ await context.route('https://look.example/**', route => { const at = new URL(rou
     <svg><use href="/icons.svg#cat"></use></svg><x-box></x-box><input type=password value=secret><input value=typed><div class=ask style="position:fixed;inset:0;z-index:99">Subscribe!</div>
     <p>${words}</p></body><script>mine.sheet.insertRule('h3 { color: blue }'); const r = document.querySelector('x-box').attachShadow({ mode: 'open' }); r.innerHTML = '<style>b { color: green }</style><b>Inside</b>';</script>` }); });
 await page.goto('https://look.example/'); p = (await drag(page)).page;
-const look = p.original;
+const look = { ...p.original, html: p.original.html.replace(/ data-gist="\d+"/g, '') };   // the numbers have a check of their own
 check(look.sheets[0].url === 'https://look.example/style.css' && /h2[^]*h3|h3[^]*h2/.test(look.sheets[1].css), 'own look: its style sheets, also what scripts added');
 check(!/script|alert|Hidden|Subscribe|secret|gist-handle/i.test(look.html + JSON.stringify([look.root, look.body])), `own look: nothing that runs, is hidden, lies over it, or is a password`);
 check(look.html.includes('Look &amp; feel') && look.html.includes('value="typed"') && look.html.includes('<a href="https://look.example/on">') && look.html.includes('gist-use:0#cat;') && look.sprites[0] === 'https://look.example/icons.svg', 'own look: words, links, icons');

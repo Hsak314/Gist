@@ -20,8 +20,6 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.isReleasedWhenClosed = false
         let toolbar = NSToolbar(identifier: "Preview")
         toolbar.displayMode = .iconOnly
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
         let left = NSSplitViewItem(viewController: main), right = NSSplitViewItem(inspectorWithViewController: side)
         left.minimumThickness = 320
         right.minimumThickness = 220
@@ -35,7 +33,9 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.center()
         super.init(window: window)
         window.delegate = self
-        toolbar.delegate = self
+        toolbar.delegate = self   // before the window has it, or it stays empty
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         window.setFrameUsingName("Preview")
         window.setFrameAutosaveName("Preview")
         window.onKey = { [weak self] in self?.press($0) ?? false }
