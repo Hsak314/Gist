@@ -872,6 +872,9 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(overlay.window.isVisible && !overlay.model.isShown, "the panel: nothing to see until something is found")
             overlay.ask(Capture.Found(things: [.text("For the inbox", rich: nil)]), folders: library.folderTree) { said = $0 }
             check(overlay.model.isShown && overlay.model.folders.map(\.folder.id) == [inbox] && overlay.model.folder == nil, "the panel: materializes, and offers the folders")
+            let delete = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber, context: nil,
+                                          characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)
+            check(delete.map(overlay.window.performKeyEquivalent) == true && overlay.isAsking, "the panel: ⌘⌫ doesn't reach the library behind it")
             overlay.model.folder = inbox
             overlay.accept()
             if case .add(let ids, let folder)? = said {

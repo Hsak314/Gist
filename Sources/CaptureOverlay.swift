@@ -147,13 +147,19 @@ private final class KeyPanel: NSPanel {
     var start: TimeInterval = .infinity
     /// Answered, and dissolving. What is typed now is for the other app.
     var isLeaving = false
+    private func isForOther(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isLeaving, !event.isARepeat, let key = event.cgEvent else { return false }
+        orderOut(nil)
+        key.post(tap: .cgSessionEventTap)
+        return true
+    }
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, isLeaving, !event.isARepeat, let key = event.cgEvent {
-            orderOut(nil)
-            return key.post(tap: .cgSessionEventTap)
-        }
-        if event.type == .keyDown, event.timestamp < start { return }
+        if isForOther(event) || event.type == .keyDown && event.timestamp < start { return }
         super.sendEvent(event)
+    }
+    /// Keys with ⌘ come here first, and then to the menu bar, which would change what is selected in the library behind: ⌘⌫ would delete it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        isForOther(event) || event.timestamp < start || super.performKeyEquivalent(with: event) || event.modifierFlags.contains(.command)
     }
 }
 

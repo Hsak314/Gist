@@ -415,15 +415,15 @@ final class Test {
         if let web {
             click(CGPoint(x: web.midX, y: web.maxY - 60))
             let post = "https://x.com/ada/status/1000", had = records(post).count
+            /// ⏎ counts only once the panel shows something, which takes a slow browser seconds.
+            func add(_ isThere: () -> Bool) -> Bool { until(20) { if isThere() { return true }; press(36, []); return isThere() } }
             ask("page")
-            press(36, [])
-            check(until(40) { records(post).count == had + 1 }, "the keys in a browser: the page is added")
+            check(add { records(post).count == had + 1 }, "the keys in a browser: the page is added")
             let newest = records(post).max { ($0.item["created"] as? Double ?? 0) < ($1.item["created"] as? Double ?? 0) }
             check(newest?.item["post"] as? String == "x", "the keys in a browser: the post itself, not only its link")
             press(0, .maskCommand)
             ask("selection")
-            press(36, [])
-            check(until { records("Dec 28").contains { $0.item["kind"] as? String == "text" && ($0.item["url"] as? String)?.hasPrefix("https://x.com/") == true } }, "the keys in a browser: selected words, and the page they are from")
+            check(add { records("Dec 28").contains { $0.item["kind"] as? String == "text" && ($0.item["url"] as? String)?.hasPrefix("https://x.com/") == true } }, "the keys in a browser: selected words, and the page they are from")
             check(board.string(forType: .string) == "Mine", "the keys: after all this, the clipboard is as it was")
         }
         browser.terminate()
@@ -444,6 +444,12 @@ final class Test {
             return value as? String ?? "nothing"
         }
         check(isLeaving && until(3) { typed().lowercased() == "x" }, "typing right after ⏎, while it dissolves: the other app gets it (\(isLeaving), \(typed()))")
+        pause(1)
+        press(0, .maskCommand)
+        ask("leaving-again")
+        press(36, [], rest: 0.05)
+        press(7, .maskCommand)   // ⌘X
+        check(until(3) { typed().isEmpty }, "⌘X right after ⏎: the other app gets that too (\(typed()))")
     }
 
     /// There are now: the post from the browser, the letter, the post, the film, the page, the three photos.
