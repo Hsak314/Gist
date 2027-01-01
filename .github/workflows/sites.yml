@@ -9,7 +9,7 @@ concurrency: { group: 'sites-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   extension:
     name: Extension
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # the newest this Playwright knows
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
