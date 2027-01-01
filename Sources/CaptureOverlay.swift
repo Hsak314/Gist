@@ -63,6 +63,7 @@ import SwiftUI
     private func vanish() {
         panel.start = .infinity
         panel.isLeaving = true
+        panel.stopWriting()
         animate { model.isShown = false }
         let now = turn
         DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.55)) { [self] in
@@ -106,6 +107,7 @@ import SwiftUI
         answer = then
         panel.start = ProcessInfo.processInfo.systemUptime
         panel.makeKeyAndOrderFront(nil)
+        if !isAlready { panel.startWriting() }
     }
     private func fillScreens(_ found: Capture.Found) {
         model.words = ""
@@ -200,8 +202,43 @@ private final class KeyPanel: NSPanel {
         return true
     }
     var onReturn: () -> Void = {}
+
+    // The cursor goes into the note as soon as there is one. SwiftUI's own way (`focused`) sometimes didn't, and what was typed was lost.
+    private var until: TimeInterval = 0, held: [NSEvent] = [], isPassing = false, isLooking = false
+    private var isStarting: Bool { ProcessInfo.processInfo.systemUptime < until }
+    private var isWriting: Bool { (firstResponder as? NSTextView)?.isEditable == true }
+    /// For a moment, also because the note of the time before may still be dissolving.
+    func startWriting() {
+        held = []
+        until = ProcessInfo.processInfo.systemUptime + 1.5
+        if !isLooking { isLooking = true; look() }
+    }
+    func stopWriting() { (until, held) = (0, []) }
+    private func look() {
+        guard isStarting else { (held, isLooking) = ([], false); return }
+        func note(_ view: NSView) -> NSView? {
+            if !view.isHidden, (view as? NSTextField)?.isEditable == true || (view as? NSTextView)?.isEditable == true { return view }
+            return view.subviews.lazy.compactMap(note).first
+        }
+        if !isWriting, let found = contentView.flatMap(note) { makeFirstResponder(found) }
+        if isWriting {
+            isPassing = true
+            while !held.isEmpty, isStarting { sendEvent(held.removeFirst()) }
+            isPassing = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.look() }
+    }
+    /// Typed before the cursor is there: it waits. Not esc, and not ⏎ by itself. Who goes elsewhere isn't called back.
+    private func waits(_ event: NSEvent) -> Bool {
+        guard isStarting, !isPassing else { return false }
+        if event.type == .leftMouseDown || event.type == .keyDown && event.keyCode == 48 { stopWriting(); return false }
+        guard event.type == .keyDown, event.keyCode != 53, !held.isEmpty || !isWriting && ![36, 76].contains(event.keyCode) else { return false }
+        held.append(event)
+        return true
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        if isForOther(event) || event.type == .keyDown && event.timestamp < start { return }
+        if isForOther(event) || event.type == .keyDown && event.timestamp < start || waits(event) { return }
         // ⏎ adds, also while a note is being written; with ⇧ or ⌥ it's a new line there.
         if event.type == .keyDown, [36, 76].contains(event.keyCode), let text = firstResponder as? NSTextView, text.isEditable, !text.hasMarkedText() {
             if event.modifierFlags.isDisjoint(with: [.shift, .option]) { onReturn() } else { text.insertNewlineIgnoringFieldEditor(nil) }
@@ -231,7 +268,6 @@ private final class KeyPanel: NSPanel {
 
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
-    @FocusState private var isWriting: Bool
     private static let most = 3
 
     /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
@@ -256,10 +292,9 @@ struct CaptureView: View {
                 tiles
                 if model.action == "Add" {
                     TextField("Note", text: $model.words, prompt: Text("Add a note"), axis: .vertical)
-                        .textFieldStyle(.plain).lineLimit(1...4).focused($isWriting)
+                        .textFieldStyle(.plain).lineLimit(1...4)   // KeyPanel puts the cursor here
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9))
-                        .onAppear { isWriting = true }
                     if model.canAllow { HStack { allowing; Spacer() } } else if let screens = model.screens { screen(screens) }
                 }
                 HStack(spacing: 8) {

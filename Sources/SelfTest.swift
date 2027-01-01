@@ -1214,6 +1214,23 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(!overlay.model.isShown, "the panel: dissolves")
             try? await Task.sleep(for: .milliseconds(700))
             check(!overlay.window.isVisible, "the panel: gone")
+            // Typed the moment it opens, again and again, also while the one before still dissolves
+            var typed: [String] = []
+            for round in 0..<12 {
+                overlay.wait()
+                if round % 3 == 0 { try? await Task.sleep(for: .milliseconds(200)) }
+                overlay.ask(Capture.Found(things: [.text("For the inbox", rich: nil)]), folders: []) { said = $0 }
+                for (key, code) in [("7", UInt16(26)), ("8", 28)] {
+                    if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber, context: nil,
+                                                    characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) { overlay.window.sendEvent(event) }
+                }
+                for _ in 0..<80 where overlay.model.words != "78" { try? await Task.sleep(for: .milliseconds(10)) }
+                if round % 4 == 1 { try? await Task.sleep(for: .milliseconds(600)) }
+                typed.append((overlay.window.firstResponder as? NSTextView)?.string == "78" ? overlay.model.words : "no cursor, " + overlay.model.words)
+                overlay.model.cancel()
+            }
+            check(typed.allSatisfy { $0 == "78" }, "the panel: a note can be typed the moment it opens, 12 times (\(Set(typed).sorted()))")
+            try? await Task.sleep(for: .milliseconds(700))
             library.delete([inbox])
         } else { check(false, "the panel: a folder to add to") }
         check(CaptureOverlay.note(for: Capture.Found(things: [.text("Three short words", rich: nil)])) == "3 words"
