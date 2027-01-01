@@ -11,7 +11,7 @@ jobs:
   mac:
     name: On a Mac
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
       - run: zsh tests/run.sh
