@@ -204,10 +204,12 @@ private final class KeyPanel: NSPanel {
     var onReturn: () -> Void = {}
 
     // The cursor goes into the note as soon as there is one. SwiftUI's own way (`focused`) sometimes didn't, and what was typed was lost.
+    /// The newest one: that of the time before may still be dissolving.
+    weak var note: NSTextField?
     private var until: TimeInterval = 0, held: [NSEvent] = [], isPassing = false, isLooking = false
     private var isStarting: Bool { ProcessInfo.processInfo.systemUptime < until }
-    private var isWriting: Bool { (firstResponder as? NSTextView)?.isEditable == true }
-    /// For a moment, also because the note of the time before may still be dissolving.
+    private var isWriting: Bool { note?.currentEditor().map { $0 === firstResponder } ?? false }
+    /// For a moment: it isn't there at once.
     func startWriting() {
         held = []
         until = ProcessInfo.processInfo.systemUptime + 1.5
@@ -216,11 +218,7 @@ private final class KeyPanel: NSPanel {
     func stopWriting() { (until, held) = (0, []) }
     private func look() {
         guard isStarting else { (held, isLooking) = ([], false); return }
-        func note(_ view: NSView) -> NSView? {
-            if !view.isHidden, (view as? NSTextField)?.isEditable == true || (view as? NSTextView)?.isEditable == true { return view }
-            return view.subviews.lazy.compactMap(note).first
-        }
-        if !isWriting, let found = contentView.flatMap(note) { makeFirstResponder(found) }
+        if !isWriting, let note, note.window === self { makeFirstResponder(note) }
         if isWriting {
             isPassing = true
             while !held.isEmpty, isStarting { sendEvent(held.removeFirst()) }
@@ -266,6 +264,50 @@ private final class KeyPanel: NSPanel {
     }
 }
 
+/// What the owner writes about it: one line, and up to four as it grows.
+private struct NewNote: NSViewRepresentable {
+    @Binding var words: String
+
+    final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            (window as? KeyPanel)?.note = self
+        }
+    }
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var words: Binding<String>
+        init(_ words: Binding<String>) { self.words = words }
+        func controlTextDidChange(_ notification: Notification) { (notification.object as? NSTextField).map { words.wrappedValue = $0.stringValue } }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator($words) }
+    func makeNSView(context: Context) -> Field {
+        let field = Field(string: words)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .preferredFont(forTextStyle: .body)
+        field.placeholderString = "Add a note"
+        field.setAccessibilityLabel("Note")
+        field.lineBreakMode = .byWordWrapping
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
+        field.cell?.usesSingleLineMode = false
+        field.delegate = context.coordinator
+        return field
+    }
+    func updateNSView(_ field: Field, context: Context) {
+        context.coordinator.words = $words
+        if field.stringValue != words { field.stringValue = words }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: Field, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 20, let font = field.font else { return nil }
+        func height(_ text: String) -> CGFloat {   // the field keeps two points at either side
+            (text as NSString).boundingRect(with: CGSize(width: width - 4, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height.rounded(.up)
+        }
+        return CGSize(width: width, height: min(height(words.hasSuffix("\n") || words.isEmpty ? words + "A" : words), height("A\nA\nA\nA")))
+    }
+}
+
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
     private static let most = 3
@@ -291,8 +333,7 @@ struct CaptureView: View {
             } else {
                 tiles
                 if model.action == "Add" {
-                    TextField("Note", text: $model.words, prompt: Text("Add a note"), axis: .vertical)
-                        .textFieldStyle(.plain).lineLimit(1...4)   // KeyPanel puts the cursor here
+                    NewNote(words: $model.words)
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9))
                     if model.canAllow { HStack { allowing; Spacer() } } else if let screens = model.screens { screen(screens) }
