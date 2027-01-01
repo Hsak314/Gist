@@ -1,19 +1,27 @@
 import SwiftUI
 
 /// Floats over whatever is in front, shows what would be added, and asks. The other app stays in front, and gets the keyboard back.
+/// The window is there before and after; what is seen is the glass, which materializes in it and dissolves again.
 @MainActor final class CaptureOverlay: NSObject, NSWindowDelegate {
-    enum Answer { case add([UUID]), show, cancel }
+    enum Answer {
+        /// Under these ids, into this folder.
+        case add([UUID], UUID?), show, cancel
+    }
 
     @Observable final class Model {
         var arrivals: [Arrival] = []
         var note = ""
         var action = "Add"
         var isWaiting = true
+        var isShown = false
+        /// Where it can go, and where it will.
+        var folders: [(folder: Item, depth: Int)] = []
+        var folder: UUID?
         var accept: () -> Void = {}
         var cancel: () -> Void = {}
     }
 
-    private let model = Model()
+    let model = Model()
     private var answer: ((Answer) -> Void)?, isAlready = false, turn = 0
     private lazy var panel: KeyPanel = {
         let panel = KeyPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -25,7 +33,7 @@ import SwiftUI
         panel.hasShadow = false   // the glass has its own
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .utilityWindow
+        panel.animationBehavior = .none
         panel.delegate = self
         let host = NSHostingView(rootView: CaptureView(model: model))
         host.sizingOptions = []
@@ -36,10 +44,23 @@ import SwiftUI
 
     var isAsking: Bool { answer != nil }
 
+    private func animate(_ change: () -> Void) {
+        withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .bouncy(duration: 0.45, extraBounce: 0.05), change)
+    }
+    private func vanish() {
+        panel.start = .infinity
+        panel.isLeaving = true
+        animate { model.isShown = false }
+        let now = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.35)) { [self] in if now == turn { panel.orderOut(nil) } }
+    }
+
     /// Something is being looked for. The keyboard still belongs to the other app, which is about to copy.
     func wait() {
         turn += 1
         panel.start = .infinity
+        panel.isLeaving = false
+        model.isShown = false
         model.arrivals = []
         model.note = ""
         model.isWaiting = true
@@ -48,21 +69,31 @@ import SwiftUI
             panel.setFrameOrigin(CGPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: (area.midY - panel.frame.height / 2 + area.height * 0.06).rounded()))
         }
         panel.orderFrontRegardless()
+        // Most things are found before a spinner could be seen.
+        let now = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [self] in if now == turn, model.isWaiting { animate { model.isShown = true } } }
     }
 
     /// The copy is made: from here on, keys aren't for the other app, where ⏎ would replace what is selected.
     func hold() { panel.makeKeyAndOrderFront(nil) }
 
-    func ask(_ found: Capture.Found, then: @escaping (Answer) -> Void) {
+    func ask(_ found: Capture.Found, folders: [(folder: Item, depth: Int)] = [], then: @escaping (Answer) -> Void) {
         turn += 1
-        model.isWaiting = false
-        model.note = found.refusal ?? Self.note(for: found)
+        // From nothing, or out of the glass with the spinner.
+        if model.isShown { animate { fill(found, folders) } } else { fill(found, folders); animate { model.isShown = true } }
         guard !found.things.isEmpty else {
             let now = turn
             then(.cancel)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in if now == turn { panel.orderOut(nil) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in if now == turn { vanish() } }
             return
         }
+        answer = then
+        panel.start = ProcessInfo.processInfo.systemUptime
+        panel.makeKeyAndOrderFront(nil)
+    }
+    private func fill(_ found: Capture.Found, _ folders: [(folder: Item, depth: Int)]) {
+        model.isWaiting = false
+        model.note = found.refusal ?? Self.note(for: found)
         let now = Date()
         model.arrivals = found.things.enumerated().map { index, thing in
             var arrival = thing.arrival(UUID(), now.addingTimeInterval(Double(index) / 1000))
@@ -70,21 +101,20 @@ import SwiftUI
             return arrival
         }
         isAlready = found.already != nil
+        model.folders = isAlready ? [] : folders
+        model.folder = nil
         model.action = isAlready ? "Show" : "Add"
         model.accept = { [weak self] in self?.accept() }
         model.cancel = { [weak self] in self?.finish(.cancel) }
-        answer = then
-        panel.start = ProcessInfo.processInfo.systemUptime
-        panel.makeKeyAndOrderFront(nil)
     }
 
-    func accept() { finish(isAlready ? .show : .add(model.arrivals.map(\.item.id))) }
+    func accept() { finish(isAlready ? .show : .add(model.arrivals.map(\.item.id), model.folder)) }
 
     private func finish(_ said: Answer) {
         guard let answer else { return }
         self.answer = nil
         turn += 1
-        panel.orderOut(nil)
+        vanish()
         answer(said)
     }
     /// A click elsewhere, or another app.
@@ -114,17 +144,36 @@ private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     /// When there was something to see. Keys pressed before that say yes to nothing.
     var start: TimeInterval = .infinity
+    /// Answered, and dissolving. What is typed now is for the other app.
+    var isLeaving = false
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, isLeaving, !event.isARepeat, let key = event.cgEvent {
+            orderOut(nil)
+            return key.post(tap: .cgSessionEventTap)
+        }
         if event.type == .keyDown, event.timestamp < start { return }
         super.sendEvent(event)
     }
 }
 
 struct CaptureView: View {
-    let model: CaptureOverlay.Model
+    @Bindable var model: CaptureOverlay.Model
     private static let most = 3
+    @Namespace private var space
 
     var body: some View {
+        GlassEffectContainer {
+            if model.isShown {
+                content
+                    .glassEffect(.regular, in: .rect(cornerRadius: 26))
+                    .glassEffectID("panel", in: space)
+                    .glassEffectTransition(.materialize)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var content: some View {
         VStack(spacing: 14) {
             if model.isWaiting {
                 ProgressView().controlSize(.small)
@@ -135,6 +184,7 @@ struct CaptureView: View {
                 HStack(spacing: 8) {
                     Text(note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 12)
+                    if !model.folders.isEmpty { place }
                     Button("Cancel", action: model.cancel).keyboardShortcut(.cancelAction)
                     Button(model.action, action: model.accept).keyboardShortcut(.defaultAction)
                 }
@@ -142,8 +192,18 @@ struct CaptureView: View {
         }
         .padding(18)
         .frame(width: model.arrivals.isEmpty ? nil : 460)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var place: some View {
+        Picker("Folder", selection: $model.folder) {
+            Text("All").tag(UUID?.none)
+            Divider()
+            ForEach(model.folders, id: \.folder.id) { one in
+                Text(String(repeating: "    ", count: one.depth) + one.folder.shownTitle).tag(Optional(one.folder.id))
+            }
+        }
+        .labelsHidden().pickerStyle(.menu).frame(maxWidth: 150).fixedSize(horizontal: true, vertical: false)
+        .help("The folder it goes into")
     }
 
     private var note: String {

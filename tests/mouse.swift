@@ -51,6 +51,7 @@ final class Test {
     var failed = 0, count = 0
     var bin = CGRect.zero      // Bin's window; the origin is the top left of the screen
     var target = CGPoint.zero  // the middle of the receiver
+    var process: pid_t = 0     // Bin's
     let receiver = Receiver(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
     var window: NSWindow!
 
@@ -291,6 +292,7 @@ final class Test {
         func ask(_ name: String) {
             pressKeys()
             check(until(5) { panel() != nil }, "the keys, \(name): the panel opens")
+            if name == "text" { for n in 1...4 { shot("arriving-\(n)", CGRect(x: 0, y: 0, width: 1100, height: 760)) } }
             pause(2)
             shot("capture-\(name)", CGRect(x: 0, y: 0, width: 1100, height: 760))
         }
@@ -314,7 +316,11 @@ final class Test {
         check(front("com.apple.TextEdit"), "the keys, then esc: the other app is still in front")
         ask("text-again")
         press(36, [])   // ⏎
+        press(7, [])    // and at once an x, while the panel dissolves
+        for name in ["leaving-1", "leaving-2"] { shot(name, CGRect(x: 0, y: 0, width: 1100, height: 760)) }
         check(until { !records("Pears are in season").isEmpty }, "the keys, then ⏎: the selected text is added")
+        press(0, .maskCommand); press(8, .maskCommand)
+        check(until(3) { board.string(forType: .string) == "x" }, "typing right after ⏎: the other app gets it (\(board.string(forType: .string) ?? "nothing"))")
         let text = records("Pears are in season").first?.item
         check(text?["kind"] as? String == "text" && (text?["url"] as? String)?.hasSuffix("/Report.txt") == true, "the keys: a text remembers its document (\(text?["url"] ?? "nothing"))")
 
@@ -397,8 +403,8 @@ final class Test {
         for key: CGKeyCode in [17, 15, 34, 35] { press(key, []) }   // trip
         press(36, [])
         check(until { folder()?["title"] as? String == "trip" }, "its name can be typed at once (\(folder()?["title"] ?? "no title"))")
-        drag(from: tile(2), to: tile(1))
-        check(until { inside().count == 3 && inside().contains(id("A film")) }, "drag an item onto a folder: it goes in")
+        drag(from: tile(5), to: tile(1))   // All still has the two as well; the Colors panel covers the next one
+        check(until { inside().count == 3 && inside().contains(id("A walk")) }, "drag an item onto a folder: it goes in")
         pause(1)
         shot("folder", bin)
         click(tile(1), times: 2)
@@ -410,15 +416,16 @@ final class Test {
         pause(1)
         drag(from: target, to: tile(2)) { shot("folder-drop", bin) }   // one further: it is shown first while it hovers
         check(until { inside().count == 4 && inside().contains(id("From elsewhere")) }, "esc leads back, and something from another app can be dropped on the folder")
-        click(tile(1))
+        sidebar()
+        click(tile(3))
         press(37, .maskCommand)   // ⌘L
         check(until { folder()?["hidden"] as? Bool == true }, "⌘L hides it")
-        click(tile(3))
+        click(tile(0))
         press(37, .maskCommand)
         pause(1)
         shot("hidden", bin)
         press(37, .maskCommand)
-        click(tile(1))
+        click(tile(3))
         press(37, .maskCommand)
         check(until { folder()?["hidden"] == nil && records("\"hidden\"").isEmpty }, "⌘L again shows it")
         let all = saved
@@ -428,6 +435,59 @@ final class Test {
         press(36, [])
         check(until { folder() == nil } && saved == all - 1, "⌘⌫ and ⏎: only the folder is deleted (\(all), then \(saved))")
         pause(1)
+    }
+
+    /// The middle of a row of the sidebar, as macOS's own screen reader finds it.
+    func row(_ name: String) -> CGPoint? {
+        func get<T>(_ element: AXUIElement, _ what: String) -> T? { var found: CFTypeRef?; return AXUIElementCopyAttributeValue(element, what as CFString, &found) == .success ? found as? T : nil }
+        func kids(_ element: AXUIElement) -> [AXUIElement] { get(element, kAXChildrenAttribute) ?? [] }
+        func find(_ element: AXUIElement, _ depth: Int, _ fits: (AXUIElement) -> Bool) -> AXUIElement? {
+            if fits(element) { return element }
+            guard depth > 0 else { return nil }
+            for kid in kids(element) { if let found = find(kid, depth - 1, fits) { return found } }
+            return nil
+        }
+        let all: [AXUIElement] = get(AXUIElementCreateApplication(process), kAXWindowsAttribute) ?? []
+        guard let list = all.lazy.compactMap({ find($0, 7) { get($0, kAXRoleAttribute) == kAXOutlineRole } }).first else { print("      no sidebar; trusted: \(AXIsProcessTrusted()), windows: \(all.count)"); return nil }
+        let rows: [AXUIElement] = get(list, kAXRowsAttribute) ?? []
+        guard let row = rows.first(where: { find($0, 4) { get($0, kAXValueAttribute) == name || get($0, kAXDescriptionAttribute) == name } != nil }) else { print("      no row \(name) among \(rows.count)"); return nil }
+        var place = CGPoint.zero, size = CGSize.zero
+        if let value: AXValue = get(row, kAXPositionAttribute) { AXValueGetValue(value, .cgPoint, &place) }
+        if let value: AXValue = get(row, kAXSizeAttribute) { AXValueGetValue(value, .cgSize, &size) }
+        return CGPoint(x: place.x + size.width / 2, y: place.y + size.height / 2)
+    }
+
+    func sidebar() {
+        func folder(_ name: String) -> [String: Any]? { records("\"kind\":\"folder\"").first { $0.item["title"] as? String == name }?.item }
+        func inside(_ name: String) -> [String] { folder(name)?["entries"] as? [String] ?? [] }
+        func type(_ keys: [CGKeyCode]) { for key in keys { press(key, []) }; press(36, []); pause(0.5) }
+        press(1, [.maskCommand, .maskControl])   // ⌃⌘S
+        pause(1.5)
+        shot("sidebar", bin)
+        guard let trip = row("trip"), let all = row("All") else { check(false, "⌃⌘S: the sidebar shows All and the folder"); press(1, [.maskCommand, .maskControl]); pause(1); return }
+        check(all.y < trip.y && trip.x < bin.minX + 260, "⌃⌘S: the sidebar shows All and the folder (\(all), \(trip))")
+        click(trip)
+        press(45, [.maskCommand, .maskShift])   // ⇧⌘N
+        pause(0.7)
+        type([2, 14, 14, 35])   // deep
+        let deep = folder("deep")?["id"] as? String ?? "none"
+        check(until { inside("trip").contains(deep) }, "⇧⌘N in the sidebar: a folder in the folder, and its name can be typed")
+        shot("sidebar-nested", bin)
+        if let from = row("deep") { drag(from: from, to: all) { shot("sidebar-aim", bin) } }
+        check(until { !inside("trip").contains(deep) }, "drag a folder onto All: out of the other")
+        if let from = row("deep"), let to = row("trip") { drag(from: from, to: to) }
+        check(until { inside("trip").contains(deep) }, "drag a folder onto another: into it")
+        if let to = row("deep") { drag(from: target, to: to) { shot("sidebar-drop", bin) } }
+        check(until { inside("deep").count == 1 }, "something from another app can be dropped on a folder in the sidebar")
+        if let to = row("All") { click(to) }
+        let first = CGPoint(x: bin.minX + 320, y: bin.minY + 130)
+        if let to = row("trip") { drag(from: first, to: to) }   // the one just dropped
+        check(until { inside("deep").isEmpty && inside("trip").count == 6 }, "drag an item from All onto a folder in the sidebar: into it (\(inside("trip").count))")
+        if let to = row("deep") { click(to); press(51, .maskCommand) }   // ⌘⌫, without a question: it's empty
+        check(until { folder("deep") == nil } && inside("trip").count >= 5, "⌘⌫ in the sidebar: the folder is deleted")
+        if let to = row("All") { click(to) }
+        press(1, [.maskCommand, .maskControl])
+        pause(1.5)
     }
 
     /// Without Accessibility, Bin says that that is what's missing, and not that there is nothing to add.
@@ -476,6 +536,10 @@ final class Test {
         pause(2)   // opening animation and previews
         bin = big()!
         check(true, "Bin opens (\(bin))")
+        self.process = pid() ?? 0
+        shot("opened", bin)
+        press(1, [.maskCommand, .maskControl])   // ⌃⌘S: without the sidebar there are four tiles beside each other
+        pause(1.5)
 
         DispatchQueue.main.sync {
             let top = NSScreen.screens[0].frame.height
@@ -657,8 +721,12 @@ final class Test {
         press(51, .maskCommand)   // ⌘⌫
         check(until { savedFolders().count == all.count - 3 }, "⇧-click, then ⌘⌫: the three from one to the other are deleted (\(all.count), then \(savedFolders().count))")
         folders()
-        click(tile(2), times: 2)
+        click(tile(3), times: 2)
         check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))
+        press(45, [.maskCommand, .maskShift])   // ⇧⌘N, for the panel to offer
+        pause(1)
+        press(36, [])
         capture(pid() ?? 0)
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")
         finish()

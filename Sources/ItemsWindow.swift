@@ -1,16 +1,17 @@
 import AppKit
 
-/// The one window: everything saved, newest first. The whole window accepts drops.
+/// The one window: the folders in the sidebar, beside them what is in the open one, newest first. All of it accepts drops.
 final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate {
-    let items: ItemsViewController
+    let items: ItemsViewController, sidebar: SidebarViewController
+    private let split = NSSplitViewController()
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .init("Search"))
     private let backItem = NSToolbarItem(itemIdentifier: .init("Back"))
 
     init(library: Library) {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 880, height: 600),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1060, height: 600),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "Items"
+        window.title = "All"
         let toolbar = NSToolbar(identifier: "Items")
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
@@ -19,18 +20,28 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
         window.animationBehavior = .documentWindow
         window.isReleasedWhenClosed = false
         items = ItemsViewController(library: library)
-        window.contentViewController = items
-        window.setContentSize(CGSize(width: 880, height: 600))
-        window.contentMinSize = CGSize(width: 400, height: 320)
+        sidebar = SidebarViewController(library: library, items: items)
+        let side = NSSplitViewItem(sidebarWithViewController: sidebar), main = NSSplitViewItem(viewController: items)
+        side.minimumThickness = 160
+        side.maximumThickness = 400
+        main.minimumThickness = 380
+        side.collapseBehavior = .preferResizingSiblingsWithFixedSplitView   // the window stays as large as it is
+        split.addSplitViewItem(side)
+        split.addSplitViewItem(main)
+        window.contentViewController = split
+        window.setContentSize(CGSize(width: 1060, height: 600))
+        window.contentMinSize = CGSize(width: 560, height: 320)
         window.center()
         super.init(window: window)
         window.delegate = self
         window.setFrameAutosaveName("Items")
+        split.splitView.setPosition(200, ofDividerAt: 0)
+        split.splitView.autosaveName = "Folders"   // from now on as the owner leaves it
         toolbar.delegate = self
         searchItem.searchField.delegate = self
         searchItem.searchField.placeholderString = "Search"
         backItem.label = "Back"
-        backItem.toolTip = "Back to all items"
+        backItem.toolTip = "Out of this folder"
         backItem.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")
         backItem.isBordered = true
         backItem.isNavigational = true
@@ -39,20 +50,37 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
         backItem.isHidden = true
         items.onMove = { [weak self] folder in
             self?.backItem.isHidden = folder == nil
-            self?.window?.title = folder?.title ?? "Items"
+            self?.window?.title = folder?.title ?? "All"
         }
+        items.onReload = { [weak self] in self?.sidebar.reload() }
+        items.onName = { [weak self] id in
+            self?.split.splitViewItems.first?.isCollapsed = false
+            self?.sidebar.startNaming(id)
+        }
+        sidebar.reload()
         items.onSearchEnd = { [weak self] in self?.endSearch() }
         for (index, id) in Self.toolbarItems.enumerated() { toolbar.insertItem(withItemIdentifier: id, at: index) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     private static let callsItem = NSToolbarItem.Identifier("Calls")
-    private static let toolbarItems = [NSToolbarItem.Identifier("Back"), .flexibleSpace, callsItem, .init("Search")]
+    private static let folderItem = NSToolbarItem.Identifier("NewFolder")
+    private static let toolbarItems = [.toggleSidebar, .flexibleSpace, folderItem, .sidebarTrackingSeparator, NSToolbarItem.Identifier("Back"), .flexibleSpace, callsItem, .init("Search")]
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         if id == searchItem.itemIdentifier { return searchItem }
         if id == backItem.itemIdentifier { return backItem }
+        if id == Self.folderItem {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "New Folder"
+            item.toolTip = "Make a folder, in the open one"
+            item.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "New Folder")
+            item.isBordered = true
+            item.target = items
+            item.action = #selector(ItemsViewController.addFolder(_:))
+            return item
+        }
         guard id == Self.callsItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = "Calls"
@@ -99,9 +127,11 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     private let search: Search
     private var found: [UUID]?   // while something is looked for: the best first
     var onSearchEnd: () -> Void = {}
-    /// The open folder. Nil: everything that isn't in one.
+    /// The open folder. Nil: everything, whatever folder it's in, and the folders that aren't in another.
     private(set) var inside: UUID?
     var onMove: (Item?) -> Void = { _ in }
+    /// Something may be different; a folder without a tile here is to be named.
+    var onReload: () -> Void = {}, onName: (UUID) -> Void = { _ in }
     /// What is looked for. Only spaces: nothing.
     var query = "" { didSet { if query != oldValue { look() } } }
 
@@ -125,17 +155,17 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         move.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         move.submenu = NSMenu()
         menu.insertItem(move, at: 1)
-        menu.addItem(withTitle: "Delete", action: #selector(delete(_:)), keyEquivalent: "").image =
-            NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        menu.addItem(Self.deleting)
         menu.delegate = self
         menu.addItem(withTitle: "Show Original", action: #selector(showOriginal(_:)), keyEquivalent: "").image =
             NSImage(systemSymbolName: "arrow.up.forward.app", accessibilityDescription: nil)
+        menu.items.forEach { $0.target = self }   // also while the keys go to the sidebar
         grid.menu = menu
         grid.delegate = self
         grid.setDraggingSourceOperationMask(.every, forLocal: true)    // onto another tile
         grid.setDraggingSourceOperationMask(.copy, forLocal: false)   // never a move: the saved item stays
         grid.onOpen = { [unowned self] in open($0) }
-        grid.onEscape = { [unowned self] in if found != nil { onSearchEnd() } else { goBack(nil) } }   // also when a result was clicked, not only in the field
+        grid.onEscape = { [unowned self] in leave() }   // also when a result was clicked, not only in the field
 
         source = NSCollectionViewDiffableDataSource(collectionView: grid) { [unowned self] grid, path, id in
             let tile = grid.makeItem(withIdentifier: ItemTile.id, for: path) as! ItemTile
@@ -151,18 +181,22 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         let drop = DropView(content: scroll, empty: empty, onHover: { [unowned self] in hover($0) }) { [unowned self] pasteboard in
-            let ids = hovering.map(\.item.id), folder = target ?? (found == nil ? inside : nil)
-            hovering = []
-            aim(nil)
-            let saved = library.save(from: pasteboard, as: ids, into: folder)
-            if saved, found != nil { onSearchEnd() }   // or what was just saved would vanish
-            if !saved { reload(animated: true); explainEmptyDrop() }
-            return saved
+            save(from: pasteboard, into: target ?? (found == nil ? inside : nil))
         }
         drop.isOwn = { [unowned self] in $0 as AnyObject? === grid }
         drop.onAim = { [unowned self] in aim($0, own: $1) }
         drop.onOwnDrop = { [unowned self] in dropOwn() }
         view = drop
+    }
+
+    func save(from pasteboard: NSPasteboard, into folder: UUID?) -> Bool {
+        let ids = hovering.map(\.item.id)
+        hovering = []
+        aim(nil)
+        let saved = library.save(from: pasteboard, as: ids, into: folder)
+        if saved, found != nil { onSearchEnd() }   // or what was just saved would vanish
+        if !saved { reload(animated: true); explainEmptyDrop() }
+        return saved
     }
 
     override func viewDidLoad() {
@@ -233,17 +267,18 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     private func reload(animated: Bool) {
         byID = Dictionary(uniqueKeysWithValues: library.items.map { ($0.id, $0) })
         let before = arriving
-        if let inside, byID[inside]?.kind != .folder { (self.inside, self.inBefore) = (nil, nil) }   // it was deleted
+        if let inside, byID[inside]?.kind != .folder { self.inside = nil }   // it was deleted
         let folder = inside.flatMap { byID[$0] }
         if shownFolder != folder { shownFolder = folder; onMove(folder) }
-        let coming = hovering + library.arriving.filter { found != nil || library.places[$0.item.id] == inside }
+        let coming = hovering + library.arriving.filter { found != nil || inside == nil || library.places[$0.item.id] == inside }
         arriving = Dictionary(uniqueKeysWithValues: coming.map { ($0.item.id, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([0])
         if let found {
             snapshot.appendItems(hovering.map(\.item.id) + found.filter { byID[$0] != nil })
         } else {
-            snapshot.appendItems((library.items.filter { library.places[$0.id] == inside } + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
+            let here = library.items.filter { library.places[$0.id] == inside || inside == nil && $0.kind != .folder }
+            snapshot.appendItems((here + coming.map(\.item)).sorted { $0.created > $1.created }.map(\.id))
         }
         let moves = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let was = source.snapshot()
@@ -263,6 +298,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         empty.isHidden = snapshot.numberOfItems > 0
         empty.show(noResults: found != nil && !library.items.isEmpty, inFolder: inside != nil)
         view.window?.subtitle = library.saving == 0 ? "" : library.saving == 1 ? "Saving…" : "Saving \(library.saving) items…"
+        onReload()
     }
 
     /// Shows what hovers over the window in the place where it would land: first.
@@ -288,8 +324,8 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     private struct Look: Equatable { var item: Item, first: [Item] = [], count = 0, isVeiled = false }
     private var looks: [UUID: Look] = [:], shownFolder: Item?
     private func look(of item: Item) -> Look {
-        // Found by searching, something in a hidden folder is as hidden as the folder.
-        let isVeiled = item.isHidden || found != nil && library.places[item.id].flatMap { byID[$0] }?.isHidden == true
+        // Something in a hidden folder is as hidden as the folder, unless that one is open.
+        let isVeiled = item.isHidden || library.above(item.id).prefix { $0 != inside || found != nil }.contains { byID[$0]?.isHidden == true }
         guard item.kind == .folder else { return Look(item: item, isVeiled: isVeiled) }
         let all = library.entries(of: item.id)
         return Look(item: item, first: Array(all.prefix(3)), count: all.count, isVeiled: isVeiled)
@@ -297,35 +333,42 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 
     // MARK: Folders and hiding
 
-    private var inBefore: CGPoint?   // how far down everything was scrolled
-    private func open(folder: UUID?, scrollTo place: CGPoint? = nil) {
+    private var scrolled: [UUID?: CGPoint] = [:]   // how far down each was
+    /// Shows a folder, or with nil everything. `focus`: the keys go to what is in it.
+    func go(to folder: UUID?, focus: Bool = true, returning: Bool = false) {
+        if found != nil { onSearchEnd() }
+        guard folder != inside else { return }
+        scrolled[inside] = grid.enclosingScrollView?.contentView.bounds.origin
         inside = folder
         grid.deselectAll(nil)
         reload(animated: false)
         if let top = grid.enclosingScrollView {
             view.layoutSubtreeIfNeeded()
-            grid.scroll(place ?? CGPoint(x: 0, y: -top.contentInsets.top))
+            grid.scroll(returning ? scrolled[folder] ?? .zero : CGPoint(x: 0, y: -top.contentInsets.top))
         }
-        view.window?.makeFirstResponder(grid)
+        if focus { view.window?.makeFirstResponder(grid) }
     }
+    /// esc: out of a search, or else out of the folder.
+    func leave() { if found != nil { onSearchEnd() } else { goBack(nil) } }
     @objc func goBack(_ sender: Any?) {
         if found != nil { onSearchEnd() }
         guard let was = inside else { return }
-        open(folder: nil, scrollTo: inBefore)
-        inBefore = nil
+        go(to: library.places[was], returning: true)
         if let path = source.indexPath(for: was) { grid.selectItems(at: [path], scrollPosition: []) }
     }
 
     private var selected: [Item] { grid.selectionIndexPaths.sorted().compactMap(item(at:)) }
 
     /// What is dragged, and the tile it would go into.
-    private var dragged: [UUID] = [], target: UUID?
+    private(set) var dragged: [UUID] = []
+    private var target: UUID?
     /// Over a folder, anything goes into it. Over another item, one of ours makes a folder of both. False: nothing would happen here.
     @discardableResult private func aim(_ point: NSPoint?, own: Bool = false) -> Bool {
         var new: UUID?
         if let point, let path = grid.indexPathForItem(at: grid.convert(point, from: nil)), let item = item(at: path) {
-            let isFree = !own || !dragged.contains(item.id) && dragged.contains { byID[$0]?.kind != .folder }
-            if isFree, item.kind == .folder || own && inside == nil && found == nil { new = item.id }
+            let fits = item.kind == .folder ? !own || dragged.contains { library.canPut($0, in: item.id) && library.places[$0] != item.id }
+                : own && found == nil && !dragged.contains { $0 == item.id || byID[$0]?.kind == .folder }
+            if fits { new = item.id }
         }
         if new != target {
             let old = target
@@ -338,19 +381,19 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     }
     private func dropOwn() -> Bool {
         guard let target, let item = byID[target] else { return false }
-        let ids = dragged.filter { byID[$0]?.kind != .folder }
+        let ids = dragged
         aim(nil)
         // After the drop has returned.
         DispatchQueue.main.async { [self] in
-            if item.kind == .folder { library.put(ids, in: target) } else { makeFolder([target] + ids) }
+            if item.kind == .folder { library.put(ids, in: target) } else { makeFolder([target] + ids, in: library.places[target]) }
         }
         return true
     }
 
-    private func makeFolder(_ ids: [UUID]) {
-        guard let id = library.makeFolder(of: ids) else { return }
+    private func makeFolder(_ ids: [UUID], in parent: UUID?) {
+        guard let id = library.makeFolder(of: ids, in: parent) else { return }
         view.layoutSubtreeIfNeeded()
-        guard let path = source.indexPath(for: id) else { return }
+        guard let path = source.indexPath(for: id) else { return onName(id) }
         grid.deselectAll(nil)
         grid.selectItems(at: [path], scrollPosition: .nearestHorizontalEdge)
         DispatchQueue.main.async { [self] in startNaming(id) }   // it has its tile then
@@ -364,9 +407,11 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         }
     }
 
-    @objc func newFolder(_ sender: Any?) { makeFolder(selected.filter { $0.kind != .folder }.map(\.id)) }
+    @objc func newFolder(_ sender: Any?) { makeFolder(selected.map(\.id), in: inside) }
+    /// An empty one, whatever is selected.
+    @objc func addFolder(_ sender: Any?) { makeFolder([], in: found == nil ? inside : nil) }
     @objc func renameFolder(_ sender: Any?) { if let folder = selected.first { startNaming(folder.id) } }
-    @objc func moveOut(_ sender: Any?) { library.put(selected.map(\.id), in: nil) }
+    @objc func moveOut(_ sender: Any?) { library.moveUp(selected.map(\.id)) }
     @objc private func moveIn(_ sender: NSMenuItem) { if let folder = sender.representedObject as? UUID { library.put(selected.map(\.id), in: folder) } }
     @objc func hideOrShow(_ sender: Any?) {
         let all = selected
@@ -384,16 +429,25 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
                 return item
             }
     }
+    static var deleting: NSMenuItem {
+        let item = NSMenuItem(title: "Delete", action: #selector(delete(_:)), keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        return item
+    }
+    static func name(_ menuItem: NSMenuItem, isBack: Bool) {
+        menuItem.title = isBack ? "Unhide" : "Hide"
+        menuItem.image = NSImage(systemSymbolName: isBack ? "eye" : "eye.slash", accessibilityDescription: nil)
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let move = menu.items.first(where: { $0.submenu != nil }), let list = move.submenu else { return }
         list.removeAllItems()
-        let entries = selected.filter { $0.kind != .folder }, now = Set(entries.map { library.places[$0.id] })
-        for folder in library.items where folder.kind == .folder && now != [folder.id] {
-            let item = list.addItem(withTitle: folder.isHidden ? "Hidden Folder" : folder.title, action: #selector(moveIn(_:)), keyEquivalent: "")
+        for (folder, depth) in library.folderTree {
+            let item = list.addItem(withTitle: folder.shownTitle, action: #selector(moveIn(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = folder.id
+            item.indentationLevel = depth
         }
-        move.isHidden = entries.isEmpty || list.items.isEmpty
+        move.isHidden = !list.items.contains { isPossible($0) }
     }
 
     // MARK: Opening and dragging out
@@ -417,9 +471,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
             NSColorPanel.shared.color = item.nsColor
             NSColorPanel.shared.orderFront(nil)
         case .folder:
-            inBefore = grid.enclosingScrollView?.contentView.bounds.origin
-            if found != nil { onSearchEnd() }
-            open(folder: item.id)
+            go(to: item.id)
         }
     }
 
@@ -464,7 +516,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     /// Selects one that is saved, for Capture.
     func reveal(_ id: UUID) {
         if found != nil { onSearchEnd() }
-        if inside != library.places[id] { open(folder: library.places[id]) }
+        if let inside, library.places[id] != inside { go(to: nil) }
         guard let path = source.indexPath(for: id) else { return }
         grid.deselectAll(nil)
         grid.selectItems(at: [path], scrollPosition: .centeredVertically)
@@ -473,13 +525,13 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 
     // MARK: Deleting
 
-    @objc func delete(_ sender: Any?) {
-        let ids = Set(grid.selectionIndexPaths.compactMap { source.itemIdentifier(for: $0) })
-        let folders = ids.filter { byID[$0]?.kind == .folder }, left = library.items.filter { item in library.places[item.id].map(folders.contains) == true && !ids.contains(item.id) }.map(\.id)
+    @objc func delete(_ sender: Any?) { askToDelete(Set(grid.selectionIndexPaths.compactMap { source.itemIdentifier(for: $0) })) }
+    func askToDelete(_ ids: Set<UUID>) {
+        let folders = ids.filter { byID[$0]?.kind == .folder }, left = library.items.filter { !ids.contains($0.id) && !folders.isDisjoint(with: library.above($0.id)) }.map(\.id)
         guard !left.isEmpty, let window = view.window else { return remove(ids) }
         let alert = NSAlert(), count = left.count == 1 ? "1 item" : "\(left.count) items"
         alert.messageText = folders.count == 1 ? "This folder has \(count) in it." : "These folders have \(count) in them."
-        alert.informativeText = "Without the folder, they go back to where they were. What you delete goes to the Trash."
+        alert.informativeText = "If you delete only the folder, what is in it stays. What you delete goes to the Trash."
         alert.addButton(withTitle: "Delete Only the Folder\(folders.count == 1 ? "" : "s")")
         alert.addButton(withTitle: "Delete Everything").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
@@ -502,14 +554,15 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
         let all = selected
         switch menuItem.action {
         case #selector(newFolder(_:)):
-            menuItem.title = all.contains { $0.kind != .folder } ? "New Folder with Selection" : "New Folder"
-            return inside == nil && found == nil
+            menuItem.title = all.isEmpty ? "New Folder" : "New Folder with Selection"
+            return found == nil
+        case #selector(moveIn(_:)):
+            guard let folder = menuItem.representedObject as? UUID else { return false }
+            return all.contains { library.canPut($0.id, in: folder) && library.places[$0.id] != folder }
         case #selector(renameFolder(_:)): return all.count == 1 && all[0].kind == .folder && !all[0].isHidden
         case #selector(moveOut(_:)): return all.contains { library.places[$0.id] != nil }
         case #selector(hideOrShow(_:)):
-            let isBack = !all.isEmpty && all.allSatisfy(\.isHidden)
-            menuItem.title = isBack ? "Unhide" : "Hide"
-            menuItem.image = NSImage(systemSymbolName: isBack ? "eye" : "eye.slash", accessibilityDescription: nil)
+            Self.name(menuItem, isBack: !all.isEmpty && all.allSatisfy(\.isHidden))
             return !all.isEmpty
         case #selector(goBack(_:)): return inside != nil
         default: break
@@ -641,7 +694,7 @@ final class DropView: NSView {
         super.init(frame: .zero)
         [content, empty, highlight].forEach(addSubview)
         highlight.isHidden = true
-        registerForDraggedTypes(DropReader.acceptedTypes)
+        registerForDraggedTypes(DropReader.acceptedTypes + [Library.folderType])
     }
     required init?(coder: NSCoder) { fatalError() }
 

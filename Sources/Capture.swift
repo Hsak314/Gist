@@ -97,9 +97,9 @@ import UniformTypeIdentifiers
         work = Task { [self] in
             let found = await look(in: app)
             work = nil
-            overlay.ask(found) { [self] answer in
+            overlay.ask(found, folders: library.folderTree) { [self] answer in
                 switch answer {
-                case .add(let ids): library.save(found.things, as: ids, from: found.source)
+                case .add(let ids, let folder): library.save(found.things, as: ids, from: found.source, into: folder)
                 case .show: if let id = found.already { show(id) }
                 case .cancel: break
                 }

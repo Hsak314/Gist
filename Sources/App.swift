@@ -114,7 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = add("Item") {
             ItemsViewController.actions.forEach($0.addItem)
             $0.addItem(.separator())
-            $0.addItem(withTitle: "Back to All Items", action: #selector(ItemsViewController.goBack(_:)), keyEquivalent: "[")
+            $0.addItem(withTitle: "Out of This Folder", action: #selector(ItemsViewController.goBack(_:)), keyEquivalent: "[")
+        }
+        _ = add("View") {
+            $0.addItem(withTitle: "Show Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
         }
         NSApp.windowsMenu = add("Window") {
             $0.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

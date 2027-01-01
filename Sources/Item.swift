@@ -30,6 +30,8 @@ struct Item: Codable, Hashable, Identifiable {
     /// Shown blurred. Only so that nobody reads along: everything can still be opened.
     var hidden: Bool?
     var isHidden: Bool { hidden == true }
+    /// For menus, which can't be blurred.
+    var shownTitle: String { isHidden ? "Hidden Folder" : title }
 
     /// In short, where a text came from: the site or the document.
     var origin: String? {

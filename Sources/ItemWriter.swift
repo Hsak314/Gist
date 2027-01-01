@@ -2,6 +2,8 @@ import AppKit
 
 /// The reverse of `DropReader`: what a saved item gives to other apps, dragged out or opened.
 extension Library {
+    static let folderType = NSPasteboard.PasteboardType("local.gist.folder")
+
     /// What another app receives when the item is dragged to it. Nil if its file is gone.
     func pasteboardWriter(for item: Item) -> NSPasteboardWriting? {
         switch item.kind {
@@ -22,8 +24,10 @@ extension Library {
             return out
         case .color:
             return item.nsColor
-        case .folder:
-            return nil
+        case .folder:   // only for this app: into another folder
+            let out = NSPasteboardItem()
+            out.setString(item.id.uuidString, forType: Self.folderType)
+            return out
         }
     }
 

@@ -200,7 +200,7 @@ final class TileView: NSView, NSTextFieldDelegate {
     var isStack = false { didSet { if isStack != oldValue { card.isInStack = isStack; needsLayout = true } } }
     private static let step: CGFloat = 8
 
-    /// Its words, blurred (the cards blur themselves).
+    /// Instead of its words (the cards blur themselves).
     private let veil = NSImageView()
     var isVeiled = false {
         didSet {
@@ -294,11 +294,9 @@ final class TileView: NSView, NSTextFieldDelegate {
         if isNaming { name.frame = CGRect(x: 4, y: card.frame.maxY + 6, width: bounds.width - 8, height: 20) }
         guard isVeiled else { return }
         veil.frame = CGRect(x: 0, y: card.frame.maxY + 1, width: bounds.width, height: bounds.height - card.frame.maxY)
+        let middle = bounds.width / 2
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            veil.image = Blur.picture(veil.frame.size, strength: 7) {
-                name.cell?.draw(withFrame: name.frame.offsetBy(dx: 0, dy: -veil.frame.minY), in: name)
-                detail.cell?.draw(withFrame: detail.frame.offsetBy(dx: 0, dy: -veil.frame.minY), in: detail)
-            }
+            veil.image = Blur.words(veil.frame.size, [CGRect(x: middle * 0.5, y: 11, width: middle, height: 9), CGRect(x: middle * 0.7, y: 27, width: middle * 0.6, height: 7)])
         }
     }
     override func viewDidChangeEffectiveAppearance() {
@@ -502,7 +500,7 @@ final class CardView: NSView {
         clip.contents = nil
         picture.isHidden = isVeiled
         if isVeiled, bounds.width > 1 {
-            clip.contents = Blur.picture(bounds.size, strength: 16, fill: fill, isClosed: true) { drawContent() }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            clip.contents = Blur.picture(bounds.size, strength: max(bounds.width, bounds.height) * 0.3, fill: fill, isClosed: true, film: .systemGray.withAlphaComponent(0.25)) { drawContent() }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         outline.borderColor = (isSelected ? NSColor.controlAccentColor : .separatorColor).cgColor
         outline.borderWidth = isSelected ? 3 : 1
@@ -537,12 +535,21 @@ final class CardView: NSView {
     }
 }
 
-/// Makes things unrecognisable. Drawn at a quarter of the size first, which alone loses every letter and face, and then blurred.
+/// Makes things unrecognisable: only a soft mix of their colours is left. Drawn at a quarter of the size first, which alone loses every letter
+/// and face, and then blurred over a third of its width, so that no shape and no line of a text is left either.
 enum Blur {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
-    /// `strength`: in points. `isClosed`: goes on up to its edges, instead of fading out there.
-    static func picture(_ size: CGSize, strength: CGFloat, fill: NSColor? = nil, isClosed: Bool = false, _ draw: () -> Void) -> NSImage? {
+    /// Instead of words: always the same, as even a blurred title tells how long it is.
+    static func words(_ size: CGSize, _ lines: [CGRect]) -> NSImage? {
+        picture(size, strength: 6) {
+            NSColor.labelColor.withAlphaComponent(0.4).setFill()
+            for line in lines { NSBezierPath(roundedRect: line, xRadius: line.height / 2, yRadius: line.height / 2).fill() }
+        }
+    }
+
+    /// `strength`: in points. `isClosed`: goes on up to its edges, instead of fading out there. `film`: over all of it.
+    static func picture(_ size: CGSize, strength: CGFloat, fill: NSColor? = nil, isClosed: Bool = false, film: NSColor? = nil, _ draw: () -> Void) -> NSImage? {
         let scale: CGFloat = 0.25, width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 1, height > 1, let small = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -553,6 +560,7 @@ enum Blur {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: small, flipped: true)
         if let fill { fill.setFill(); CGRect(origin: .zero, size: size).insetBy(dx: -8, dy: -8).fill(using: .sourceOver) }
         draw()
+        if let film { film.setFill(); CGRect(origin: .zero, size: size).insetBy(dx: -8, dy: -8).fill(using: .sourceOver) }
         NSGraphicsContext.restoreGraphicsState()
         guard let drawn = small.makeImage() else { return nil }
         let area = CGRect(x: 0, y: 0, width: width, height: height), sharp = CIImage(cgImage: drawn)

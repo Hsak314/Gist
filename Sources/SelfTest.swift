@@ -690,8 +690,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let three = Array(pictured.prefix(3)), ids = three.map(\.id)
         guard let trip = library.makeFolder(of: ids, named: "Trip") else { return check(false, "folder: made") }
         await settle()
-        let expected = before.compactMap { $0 == ids[0] ? trip : ids.contains($0) ? nil : $0 }
-        check(items.shown.map(\.id) == expected, "folder: in the place of the newest in it, and what is in it isn't beside it")
+        let expected = before.flatMap { $0 == ids[0] ? [trip, $0] : [$0] }
+        check(items.shown.map(\.id) == expected, "folder: in the place of the newest in it; All still has everything")
         check(view(trip)?.detail.stringValue == "Folder · 3 items" && view(trip)?.behind == 2, "folder: a stack that says how many are in it (\(view(trip)?.detail.stringValue ?? "no tile"))")
         try await Task.sleep(for: .seconds(1))   // previews
         try draw("folder", dark: false)
@@ -699,25 +699,60 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(second.items == library.items && second.entries(of: trip).map(\.id) == ids, "folder: the same after reopening and on another Mac")
 
         library.put([pictured[3].id], in: trip)
-        check(library.entries(of: trip).count == 4 && !items.shown.contains { $0.id == pictured[3].id }, "folder: one more goes in")
+        check(library.entries(of: trip).count == 4, "folder: one more goes in")
         library.put([pictured[3].id], in: nil)
-        check(items.shown.map(\.id) == expected, "folder: and out, back to where it was")
-        let other = library.makeFolder(of: [ids[0]], named: "Other")
-        check(other.map { library.places[ids[0]] == $0 && library.entries(of: trip).count == 2 } == true, "folder: an item is in one folder at a time")
-        if let other {
-            library.put([other], in: trip)
-            check(library.places[other] == nil && library.entries(of: trip).count == 2, "folder: none inside another")
-            library.put([ids[0]], in: trip)
+        check(items.shown.map(\.id) == expected && library.entries(of: trip).map(\.id) == ids, "folder: and out")
+
+        // Folders in folders
+        let outline = controller!.sidebar.outline
+        func rows() -> [String] { (0..<outline.numberOfRows).map { row in String(repeating: "-", count: outline.level(forRow: row)) + ((outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? "?") } }
+        if let other = library.makeFolder(of: [ids[0]], named: "Other", in: trip), let deep = library.makeFolder(of: [ids[1]], named: "Deep", in: other) {
+            check(library.places[ids[0]] == other && library.entries(of: trip).map(\.id) == [other, ids[2]], "folder: an item is in one folder at a time")
+            check(library.folderTree.map(\.folder.id) == [trip, other, deep] && library.folderTree.map(\.depth) == [0, 1, 2] && library.above(ids[1]) == [deep, other, trip], "folders in folders, as deep as you like")
+            check(items.shown.map(\.id) == expected, "folders in folders: All has every item, and only the outermost folder")
+            library.put([trip], in: deep)
+            library.put([trip], in: trip)
+            check(library.folderTree.map(\.depth) == [0, 1, 2] && !library.canPut(other, in: deep), "a folder doesn't go into itself, nor into one in it")
+            check(try again("Folders 4").folderTree.map(\.folder.id) == [trip, other, deep], "folders in folders: the same after reopening")
             await settle()
-            check(view(other)?.detail.stringValue == "Folder · Empty", "folder: an empty one stays")
+            check(rows() == ["-All", "-Trip"], "sidebar: All, and the folders (\(rows()))")
+            items.go(to: deep)
+            await settle()
+            check(rows() == ["-All", "-Trip", "--Other", "---Deep"] && outline.selectedRow == 3 && items.shown.map(\.id) == [ids[1]], "sidebar: shows where the open folder is (\(rows()), \(outline.selectedRow))")
+            try draw("sidebar", dark: false)
+            try draw("sidebar-dark", dark: true)
+            outline.selectRowIndexes([1], byExtendingSelection: false)
+            check(items.inside == trip && Set(items.shown.map(\.id)) == [other, ids[2]], "sidebar: choosing a folder opens it")
+            library.hide([trip], true)
+            await settle()
+            check((0..<4).map { (outline.view(atColumn: 0, row: $0, makeIfNecessary: true) as? NSTableCellView)?.textField?.isHidden } == [false, true, true, true], "sidebar: a hidden folder's name is blurred, and those in it")
+            check(view(ids[2])?.isVeiled == false, "hidden folder: open, what is in it can be seen")
+            items.go(to: nil)
+            await settle()
+            check(ids.allSatisfy { view($0)?.isVeiled == true } && view(pictured[3].id)?.isVeiled == false, "hidden folder: what is in it is blurred in All, however deep")
+            try draw("sidebar-hidden", dark: false)
+            library.hide([trip], false)
             library.delete([other])
-        }
+            check(library.places[deep] == trip && library.places[ids[0]] == trip && library.places[ids[1]] == deep, "a folder in a folder deleted: what was in it is in the one around it")
+            library.moveUp([ids[1]])
+            check(library.places[ids[1]] == trip, "out of a folder: into the one around it")
+
+            // What two Macs can do to each other
+            let record = library.content(of: library.items.first { $0.id == deep }!).deletingLastPathComponent().appending(path: "item.json"), kept = try Data(contentsOf: record)
+            var looped = try JSONDecoder().decode(Item.self, from: kept)
+            looped.entries = [trip]
+            try JSONEncoder().encode(looped).write(to: record)
+            let knot = try again("Folders 5")
+            check(Set(knot.folderTree.map(\.folder.id)) == [trip, deep], "two folders in each other: both can still be reached")
+            try kept.write(to: record)
+            library.delete([deep])
+        } else { check(false, "folders in folders: made") }
         library.rename(trip, "Lisbon")
         check(try again("Folders 2").items.first { $0.id == trip }?.title == "Lisbon" && view(trip)?.name.stringValue == "Lisbon", "folder: renamed")
         library.save([.text("Straight into the folder", rich: nil)], into: trip)
         for _ in 0..<500 where library.saving > 0 { try await Task.sleep(for: .milliseconds(10)) }
         let straight = library.items.first { $0.title == "Straight into the folder" }
-        check(straight.map { library.places[$0.id] == trip } == true && !items.shown.contains { $0.id == straight?.id }, "folder: what was dropped on it is in it")
+        check(straight.map { library.places[$0.id] == trip } == true && items.shown.contains { $0.id == straight?.id }, "folder: what was dropped on it is in it, and in All")
 
         // Inside it
         if let index = items.shown.firstIndex(where: { $0.id == trip }) { items.grid.onOpen(IndexPath(item: index, section: 0)) }
@@ -725,7 +760,18 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(items.inside == trip && Set(items.shown.map(\.id)) == Set(ids + [straight?.id].compactMap { $0 }) && controller?.window?.title == "Lisbon", "folder: opens, and the window has its name")
         try draw("folder-open", dark: true)
         items.grid.onEscape()
-        check(items.inside == nil && items.shown.map(\.id) == expected && controller?.window?.title != "Lisbon", "folder: esc leads back")
+        check(items.inside == nil && items.shown.map(\.id).filter { $0 != straight?.id } == expected && controller?.window?.title != "Lisbon", "folder: esc leads back")
+
+        // How much is left of a page of text, and of a picture that is black on one side and white on the other
+        func range(_ draw: () -> Void) -> Int {
+            let size = CGSize(width: 200, height: 150)
+            guard let image = Blur.picture(size, strength: 60, fill: .white, isClosed: true, film: .systemGray.withAlphaComponent(0.25), draw)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 255 }
+            let rep = NSBitmapImageRep(cgImage: image), all = (0..<rep.pixelsWide).flatMap { x in (0..<rep.pixelsHigh).map { y in Int((rep.colorAt(x: x, y: y)?.redComponent ?? 0) * 255) } }
+            return (all.max() ?? 255) - (all.min() ?? 0)
+        }
+        let words = range { NSColor.black.setFill(); for y in stride(from: 10, to: 80, by: 14) { CGRect(x: 10, y: CGFloat(y), width: 120, height: 9).fill() } }
+        let halves = range { NSColor.black.setFill(); CGRect(x: 0, y: 0, width: 100, height: 150).fill() }
+        check(words < 90 && halves < 160, "the blur: only a soft mix of colours is left (\(words), \(halves) of 255)")
 
         // Hiding
         let secret = pictured[3], record = library.content(of: secret).deletingLastPathComponent().appending(path: "item.json")
@@ -751,6 +797,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         library.hide(some + [trip], true)
         await settle()
         check(view(trip)?.accessibilityLabel() == "Hidden folder", "hidden: a folder too")
+        check(straight.flatMap { view($0.id) }?.isVeiled == true, "hidden: what is in a hidden folder is blurred in All")
         try draw("hidden", dark: false)
         try draw("hidden-dark", dark: true)
         items.query = "straight folder"
@@ -817,6 +864,27 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
               && Place.address(written: "two words") == nil && Place.address(written: "word") == nil && Place.address(written: "chrome://settings") == nil, "what an address bar says")
         let sunset = samples.appending(path: "Sunset.png")
         check(Capture.isWhole(Self.photo(), of: sunset) && !Capture.isWhole(Self.photo(), of: samples.appending(path: "Invoice.pdf")), "a copied picture and the file it's from")
+        // The panel: into a folder, and gone again
+        if let inbox = library.makeFolder(of: [], named: "Inbox") {
+            let overlay = CaptureOverlay()
+            var said: CaptureOverlay.Answer?
+            overlay.wait()
+            check(overlay.window.isVisible && !overlay.model.isShown, "the panel: nothing to see until something is found")
+            overlay.ask(Capture.Found(things: [.text("For the inbox", rich: nil)]), folders: library.folderTree) { said = $0 }
+            check(overlay.model.isShown && overlay.model.folders.map(\.folder.id) == [inbox] && overlay.model.folder == nil, "the panel: materializes, and offers the folders")
+            overlay.model.folder = inbox
+            overlay.accept()
+            if case .add(let ids, let folder)? = said {
+                library.save([.text("For the inbox", rich: nil)], as: ids, into: folder)
+                for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+                check(library.entries(of: inbox).map(\.title) == ["For the inbox"], "the panel: adds to the chosen folder")
+                library.delete(Set(ids))
+            } else { check(false, "the panel: adds to the chosen folder") }
+            check(!overlay.model.isShown, "the panel: dissolves")
+            try? await Task.sleep(for: .milliseconds(700))
+            check(!overlay.window.isVisible, "the panel: gone")
+            library.delete([inbox])
+        } else { check(false, "the panel: a folder to add to") }
         check(CaptureOverlay.note(for: Capture.Found(things: [.text("Three short words", rich: nil)])) == "3 words"
               && CaptureOverlay.note(for: Capture.Found(things: [.linked(sunset), .linked(elsewhere)])) == "2 items, as links to the originals"
               && CaptureOverlay.note(for: Capture.Found()).hasPrefix("Nothing to add"), "what the panel says")

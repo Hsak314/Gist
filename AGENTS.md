@@ -28,8 +28,9 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
   The view is AppKit (2026-12-31): large photos and several of them scroll smoothly. With extension 2.7 a post from X also has the two looks below, and its
   numbers again, which X had renamed. Both were tried on four public posts on the real X, signed out (2026-12-31); signed in, never. Replies X hasn't loaded yet are missing in its own look. Posts saved before have neither: save them again.
-- **Folders**: a stack of items in the place of one. Drag an item onto another, ⇧⌘N, or the menu; double-click opens it, esc leads back. Anything can be dropped on one.
-  **Hiding** (⌘L): picture and words are heavily blurred. Only for the eye: what is hidden can still be opened, dragged and found.
+- **Folders**: in the sidebar (⌃⌘S), in each other as deep as the owner likes, by name. At the top is All: every item, whatever folder it's in, and the outermost folders as
+  stacks. Drag an item onto another, ⇧⌘N, or the menu makes one; double-click opens it, esc leads out. Anything can be dropped on one, there and in the sidebar; the panel of the keys offers them too.
+  **Hiding** (⌘L): of the picture only a soft mix of its colours is left, and all words look the same. Only for the eye: what is hidden can still be opened, dragged and found.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
   app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Below a chapter come its first 20 comments on Webtoon (tried on the real site) and WordPress (never tried); answers to them don't. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
@@ -63,8 +64,10 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
-- 2026-12-31: what is in a folder is written in the folder's record only: one file changes, and nothing of the items themselves. Folders hold no folders. Deleting one asks
-  whether its items go too; without them, they're back where they were.
+- 2026-12-31: what is in a folder is written in the folder's record only: one file changes, and nothing of the items themselves. Deleting one asks
+  whether its items go too; without them, they're in the folder around it.
+- 2027-01-01 (the owner): a sidebar with All and folders in folders. Should two Macs put two folders into each other, one of them is shown at the top; the files stay as they are.
+- 2027-01-01 (the owner): the panel's glass materializes and dissolves (SwiftUI's `.glassEffectTransition(.materialize)`). Keys typed while it dissolves go to the other app.
 - 2026-12-31: hiding is a blur and no lock; the files stay ordinary files. A tile made of a small blurred picture, not a live filter: nothing can be read through it, and scrolling stays fast.
 - 2026-12-31 (the owner): the view of a post is AppKit, not SwiftUI. Players are made only when scrolling rests: making one takes macOS long.
 - 2026-12-31: X's own look of a post is only the post's column (or the post itself on a timeline), not X's menus.

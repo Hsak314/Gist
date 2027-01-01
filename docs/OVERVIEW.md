@@ -14,7 +14,7 @@ One "bin" on the Mac where everything worth saving for later gets deposited.
   So: no share menu, no Apple Events, and outside libraries only as source.
 
 ## 3. Current state: version 0.2 (2026-12-26)
-One window, "Items": drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
+One window, with the folders in a sidebar: drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
 items to the Trash. Double-click opens an item; dragging a tile copies it into another app, or puts it in a folder. ⌘L hides. ⌘F finds. Both ⌘ and both ⌥ keys add what is in front in any app. Not yet: previewing or pasting.
 Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
 
@@ -47,6 +47,7 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Stream.swift` | Joins a video that a site offers only as a stream. |
 | `Arrival.swift` | What hovers or is being saved, for its tile. |
 | `ItemsWindow.swift` | Window, grid, opening, folders, drop target and outline, empty state, error sheets. |
+| `Sidebar.swift` | All and the folders in folders: going there, dropping on them, naming, their menu. |
 | `ItemTile.swift` | The tile: Quick Look preview, icon, text, link or colour, with name and kind; a folder's stack; the blur of a hidden one. |
 | `App.swift` | Launch, menus; quitting waits for copies in progress. |
 | `Calls/` | The Calls panel (§4). |
@@ -60,8 +61,8 @@ FSEvents. Files that are only in iCloud aren't downloaded for the overview. File
 `Content/` is a Finder alias and the thing itself stays where it was.
 Aliases and symbolic links save the real thing.
 
-**Folders:** an item of the kind `folder` without files; its `entries` are the ids of what is in it. The entries themselves don't know it. An id that isn't there (yet) is left alone.
-`hidden` in `item.json`: blurred. An older version leaves folders out and shows everything else beside each other, unblurred.
+**Folders:** an item of the kind `folder` without files; its `entries` are the ids of what is in it, other folders too. The entries themselves don't know it. An id that isn't there (yet) is left alone.
+`hidden` in `item.json`: blurred. An older version leaves folders (or those in folders) out and shows everything else beside each other, unblurred.
 
 **Search:** `Search/<id>.json` beside `Staging/`, always on this Mac: the words of an item and what its first pictures show. Read again when the item's main
 file changed or `Search.version` went up; can be deleted at any time.

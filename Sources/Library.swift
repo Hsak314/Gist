@@ -384,15 +384,35 @@ final class Library {
     // MARK: Folders, hiding, names
 
     private func findPlaces() {
-        let folders = items.filter { $0.kind == .folder }, own = Set(folders.map(\.id))
-        places = Dictionary(folders.flatMap { folder in (folder.entries ?? []).filter { !own.contains($0) }.map { ($0, folder.id) } }, uniquingKeysWith: { first, _ in first })
+        let folders = items.filter { $0.kind == .folder }
+        var found = Dictionary(folders.flatMap { folder in (folder.entries ?? []).filter { $0 != folder.id }.map { ($0, folder.id) } }, uniquingKeysWith: { first, _ in first })
+        // Two Macs can each have put one folder into the other. Then one of them is at the top again, or neither could be reached.
+        for folder in folders {
+            var seen: Set<UUID> = [], at = found[folder.id]
+            while let one = at, seen.insert(one).inserted { at = found[one] }
+            if seen.contains(folder.id) { found[folder.id] = nil }
+        }
+        places = found
     }
-    /// What is in a folder, newest first.
+    /// What is in a folder, newest first. Not what is in the folders in it.
     func entries(of folder: UUID) -> [Item] { items.filter { places[$0.id] == folder } }
+    /// The folders something is in, the nearest first.
+    func above(_ id: UUID) -> [UUID] { Array(sequence(first: id) { self.places[$0] }.dropFirst()) }
+    /// Every folder, each followed by those in it, by name; and how deep it is.
+    var folderTree: [(folder: Item, depth: Int)] {
+        let all = Dictionary(grouping: items.filter { $0.kind == .folder }) { places[$0.id] }
+        func below(_ parent: UUID?, _ depth: Int) -> [(folder: Item, depth: Int)] {
+            (all[parent] ?? []).sorted { let order = $0.title.localizedStandardCompare($1.title); return order == .orderedSame ? $0.created < $1.created : order == .orderedAscending }
+                .flatMap { [($0, depth)] + below($0.id, depth + 1) }
+        }
+        return below(nil, 0)
+    }
+    /// Not into itself, nor into a folder in it.
+    func canPut(_ id: UUID, in folder: UUID?) -> Bool { folder.map { $0 != id && !above($0).contains(id) } ?? true }
 
-    /// Makes a folder, in the place of the newest of what goes into it. Nil if it couldn't be written.
-    @discardableResult func makeFolder(of ids: [UUID], named name: String = "New Folder") -> UUID? {
-        let inside = items.filter { ids.contains($0.id) && $0.kind != .folder }
+    /// Makes a folder, in the place of the newest of what goes into it. Nil if it couldn't be written. `parent`: the folder it will be in.
+    @discardableResult func makeFolder(of ids: [UUID], named name: String = "New Folder", in parent: UUID? = nil) -> UUID? {
+        let inside = items.filter { ids.contains($0.id) && canPut($0.id, in: parent) }
         let folder = Item(id: UUID(), created: inside.first.map { $0.created.addingTimeInterval(0.0005) } ?? nextStamp(), kind: .folder, title: name, entries: inside.map(\.id))
         let draft = staging.appending(path: folder.id.uuidString, directoryHint: .isDirectory), place = itemsFolder.appending(path: LibraryFolder.name(of: folder), directoryHint: .isDirectory)
         do {
@@ -408,13 +428,13 @@ final class Library {
         take(inside.map(\.id), outOfAllBut: folder.id)
         items.insert(folder, at: items.firstIndex { $0.created < folder.created } ?? items.endIndex)
         changes += 1
-        onChange()
+        if let parent { put([folder.id], in: parent) } else { onChange() }
         return folder.id
     }
 
     /// Puts entries in a folder, or with nil out of the one they're in.
     func put(_ ids: [UUID], in folder: UUID?) {
-        let ids = ids.filter { id in items.first { $0.id == id }?.kind != .folder }
+        let ids = ids.filter { canPut($0, in: folder) }
         if let folder {
             guard let now = items.first(where: { $0.id == folder }), now.kind == .folder else { return }
             // First there, then away from where they were: if something goes wrong in between, nothing is lost.
@@ -422,6 +442,10 @@ final class Library {
         }
         take(ids, outOfAllBut: folder)
         onChange()
+    }
+    /// Out of the folder they're in, into the one that is in.
+    func moveUp(_ ids: [UUID]) {
+        for (folder, some) in Dictionary(grouping: ids.filter { places[$0] != nil }, by: { places[places[$0]!] }) { put(some, in: folder) }
     }
     private func take(_ ids: [UUID], outOfAllBut folder: UUID?) {
         for other in items where other.kind == .folder && other.id != folder && other.entries?.contains(where: ids.contains) == true {
@@ -462,6 +486,8 @@ final class Library {
     /// Moves items to the Trash, each as a folder with the item's name.
     func delete(_ ids: Set<UUID>) {
         var failed: [(name: String, error: Error)] = []
+        // What stays of a folder that goes, and the nearest folder around it that stays.
+        let left = items.filter { item in !ids.contains(item.id) && places[item.id].map(ids.contains) == true }.map { ($0.id, above($0.id).first { !ids.contains($0) }) }
         for item in items where ids.contains(item.id) {
             let holder = deleting.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             let safe = item.title.map { "/:".contains($0) ? "-" : $0 }.prefix(80).trimmingPrefix(while: { $0 == "." })
@@ -479,6 +505,7 @@ final class Library {
             } catch { failed.append((item.title, error)) }
             rmdir(holder.path)   // only goes if empty
         }
+        for (folder, some) in Dictionary(grouping: left.filter { places[$0.0] == nil }, by: \.1) where folder != nil { put(some.map(\.0), in: folder) }
         onChange()
         if !failed.isEmpty { onFailures(failed) }
     }
