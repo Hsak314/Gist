@@ -52,7 +52,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 - **Adding from any app**: both ⌘ and both ⌥ keys at once. A panel shows what would be added: what is selected (text, files, pictures), or else the
   open web page or document. ⏎ or the same keys add it, esc doesn't. Files are saved as links to the original, unless they are only there for a while.
   The panel takes a note, and keeps a screenshot of the app, of the full screen, or none; if nothing else can be added, the screenshot is the item. That needs Screen Recording, asked for only by its button; macOS asks again about monthly.
-  A text remembers its document or web page (right-click). A web page comes whole with extension 2.6 (2.8 for its source), else only its link. Needs Accessibility, which an administrator
+  A text remembers its document or web page (right-click). A web page comes whole with extension 2.6 (2.8 for its source), else only its link. An open email is only the email: in Gmail with extension 2.9 (made after how Gmail is known to mark it, never tried on the real one), in a mail app its words, with nothing selected. Needs Accessibility, which an administrator
   turns on (without it, the keys say so); works while the app is open. Tested on GitHub's Mac with TextEdit, Finder and Chromium; Helium 0.17 with hidden toolbars tells its address too. Never tested: other apps, other apps' full screens,
   downloading pictures selected in a real page, the keys on a real keyboard. Known limits: in a page's embedded frame, only the link.
   What 17 apps put on the clipboard was recorded on GitHub's Mac (2026-12-31); `kindChecks` in `SelfTest.swift` repeats it, about 60 kinds. When an app's copies come out wrong, record

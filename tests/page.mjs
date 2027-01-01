@@ -134,7 +134,9 @@ check(kinds(p, 'div').filter(d => d.s === 'person').length === 21 && /@p19 1 day
 await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
 const asked = page.waitForResponse(/watch\?v=two$/);
 await page.evaluate(() => history.pushState({}, '', '/watch?v=two'));
-await page.locator('html > div').last().hover(); await (await asked).finished(); await page.waitForTimeout(300);
+let isAsked = false; asked.then(() => { isAsked = true; }, () => {});
+for (let n = 0; n < 40 && !isAsked; n++) { await page.mouse.move(600, 300); await page.locator('html > div').last().hover(); await page.waitForTimeout(200); }   // a busy Mac misses one
+await (await asked).finished(); await page.waitForTimeout(300);
 await page.evaluate(() => { window.got = {}; const set = DataTransfer.prototype.setData; DataTransfer.prototype.setData = function (t, v) { window.got[t] = v; return set.call(this, t, v); }; });
 await page.mouse.down(); await page.mouse.move(600, 300, { steps: 5 }); await page.mouse.up();
 p = JSON.parse(await page.evaluate(() => window.got['application/x-gist-page']));
@@ -157,6 +159,19 @@ check(!/script|alert|Hidden|Subscribe|secret|gist-handle/i.test(look.html + JSON
 check(look.html.includes('Look &amp; feel') && look.html.includes('value="typed"') && look.html.includes('<a href="https://look.example/on">') && look.html.includes('gist-use:0#cat;') && look.sprites[0] === 'https://look.example/icons.svg', 'own look: words, links, icons');
 check(/<img[^>]*src="gist:\d" width="300" height="200">/.test(look.html) && look.files.includes('https://look.example/i2.png') && look.body.join().includes('url("gist:'), 'own look: the sharpest pictures, at the size shown');
 check(look.html.includes('<x-box><template shadowrootmode="open"><style>gist-sheets:0</style>') && look.shadows[0][0].css.includes('green'), 'own look: parts with styles of their own');
+
+// An email open in Gmail, marked up as there
+await context.route('https://mail.google.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><title>Plums - me@example.com - Gmail</title><style>div { letter-spacing: 1px }</style><body>
+  <div role=navigation>Inbox 7<button>Compose</button></div><div role=main style="display:none"><h2 class=hP>Another one</h2><div class=a3s>Hidden mail</div></div>
+  <div role=main><div role=toolbar>Archive</div><h2 class=hP data-thread-perm-id=1>Plums on Friday</h2><div role=list><div role=listitem><span class=gD email=bob@example.com>Bob</span> folded words</div>
+  <div role=listitem class=adn data-message-id=2><span class=gD email=ada@example.com>Ada</span><span class=g3 title="Jan 1, 2027, 10:00 AM">10:00</span>
+  <div class="a3s aiL"><style>.m_1promo { color: rgb(9, 8, 7) }</style><div class=m_1promo><p>Hello <b>Bob</b>, the plums are ripe.</p><img src="https://site.example/i/600x300/plums.jpg" width=600 height=300></div><p>Ada</p></div>
+  <span download_url="application/pdf:The%20plan.pdf:https://mail.google.com/mail/u/0?attid=1">PDF</span></div></div><button>Reply</button></div>` }));
+await page.goto('https://mail.google.com/mail/u/0/#inbox/abc'); let letter = await drag(page); p = letter.page;
+check(p.title === 'Plums on Friday' && p.site === 'Gmail' && p.author === 'Ada' && p.titleInside && p.url.endsWith('#inbox/abc') && p.published === Date.parse('Jan 1, 2027 10:00 AM'), `Gmail: the open email (${p.title}, ${p.author}, ${p.published})`);
+check(/^Plums on Friday Ada ada@example.com Jan 1, 2027, 10:00 AM Hello Bob, the plums are ripe\. Ada Attachment: The plan\.pdf One message/.test(text(p)) && !/Inbox|Archive|Reply|Hidden|folded words/.test(text(p)) && names(p).join() === 'plums.jpg', `Gmail: its words, pictures and attachments, without the mailbox around them (${text(p)})`);
+check(/Plums on Friday<\/h1>.*Ada<\/b>.*plums are ripe/s.test(p.original.html) && !/Inbox|Archive|Reply|Hidden mail/.test(p.original.html) && p.original.sheets.length === 2 && p.original.sheets[1].css.includes('m_1promo'), 'Gmail: the email’s own look, with its own styles only');
+check(!/Inbox/.test(JSON.parse(letter['application/x-gist-raw'])['Page source.txt']), 'Gmail: what is kept besides has no other emails in it');
 
 // What real sites did wrong once (tests/sites)
 const show = async (address, body) => { await context.route(`${address}**`, route => route.fulfill(new URL(route.request().url()).pathname === '/' ? { contentType: 'text/html; charset=utf-8', body: `<!doctype html>${body}` } : { contentType: 'image/svg+xml', body: route.request().url().includes('/small') ? image(60, 60) : image(600, 400) }));

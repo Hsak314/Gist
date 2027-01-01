@@ -147,6 +147,7 @@ import UniformTypeIdentifiers
         var found = place.copies == false ? Found() : await copied(place)   // some apps beep when there is nothing to copy
         if found.things.isEmpty, found.refusal == nil {
             if let document = place.document { found.things = [.file(document)] }
+            else if place.web == nil, let words = await Place.message(in: app) { found.things = [.text(words, rich: nil)] }
             else if let web = place.web { found.things = [.link(web, title: place.title)]; found.onlyLink = "Only the link: the Gist extension didn’t answer. Reload the extension, then the page" }
         }
         if found.source == nil { found.source = place.web?.absoluteString }
@@ -352,6 +353,40 @@ struct Place {
             }
         }
         return nil
+    }
+
+    /// The words of the message open in an app for mail, which shows it as a web page. With nothing selected, the message is what's meant.
+    static func message(in app: NSRunningApplication) async -> String? {
+        let pid = app.processIdentifier, place = app.bundleURL?.standardizedFileURL
+        func opens(_ address: String) -> Bool { NSWorkspace.shared.urlsForApplications(toOpen: URL(string: address)!).contains { $0.standardizedFileURL == place } }
+        guard place != nil, opens("mailto:a@example.com"), !opens("https://example.com") else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            let element = AXUIElementCreateApplication(pid), end = Date().addingTimeInterval(2)
+            guard let window = part(element, kAXFocusedWindowAttribute) ?? part(element, kAXMainWindowAttribute) else { return nil }
+            var lines: [String] = [], line = "", length = 0
+            func close() {
+                let words = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !words.isEmpty { lines.append(words) }
+                line = ""
+            }
+            func read(_ element: AXUIElement, _ isInside: Bool, _ depth: Int) {
+                guard depth < 80, length < 500_000, Date() < end else { return }
+                let role = value(element, kAXRoleAttribute) as? String ?? "", isInside = isInside || role == "AXWebArea"
+                if role == kAXStaticTextRole {
+                    guard isInside, let words = value(element, kAXValueAttribute) as? String else { return }
+                    line += words
+                    length += words.count
+                    return
+                }
+                let isLine = role != "AXLink"   // links stand among the words of a line, the rest are paragraphs
+                if isInside, isLine { close() }
+                for one in parts(element) { read(one, isInside, depth + 1) }
+                if isInside, isLine { close() }
+            }
+            read(window, false, 0)
+            close()
+            return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        }.value
     }
 
     private static func address(_ url: URL) -> URL? { ["http", "https"].contains(url.scheme?.lowercased()) && url.host() != nil ? url : nil }

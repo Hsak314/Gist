@@ -7,6 +7,16 @@ on:
 permissions: { contents: read }
 concurrency: { group: 'sites-${{ github.ref }}', cancel-in-progress: true }
 jobs:
+  extension:
+    name: Extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: mkdir "$RUNNER_TEMP/npm"; cd "$RUNNER_TEMP/npm"; npm install --silent --no-save playwright@1.56 > /dev/null; npx playwright install --with-deps chromium | tail -2
+      - run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" node tests/page.mjs
+      - if: always()
+        run: NODE_PATH="$RUNNER_TEMP/npm/node_modules" node tests/extension.mjs
   sites:
     name: Sites ${{ matrix.part }}
     runs-on: ubuntu-latest

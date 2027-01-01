@@ -1,14 +1,26 @@
 import AppKit
 import AVFoundation
+import WebKit
 
 /// Opens Bin with four saved items, then drags them into this program's window and double-clicks them, with real mouse
 /// events, and drags a post into it from a browser with the extension. Run by run.sh:
 ///   mouse <Bin's app> <its library folder> <Chromium> <extension folder> <temporary folder> blocked | panel | window
+///   mouse letter: an app for mail with an open message, and nothing else
 /// blocked: the keys, while Bin has no Accessibility. panel: adding from other apps with them. window: everything else.
 @main
 enum Mouse {
     static func main() {
         let app = NSApplication.shared
+        if CommandLine.arguments.last == "letter" {
+            app.setActivationPolicy(.regular)
+            let window = NSWindow(contentRect: CGRect(x: 60, y: 120, width: 700, height: 420), styleMask: [.titled, .closable], backing: .buffered, defer: false), web = WKWebView(frame: .zero)
+            window.title = "Inbox"
+            window.contentView = web
+            web.loadHTMLString("<h1>Plums on Friday</h1><p>Hello <b>Bob</b>, the plums are <a href='https://example.com'>ripe</a>.</p><p>Ada</p>", baseURL: nil)
+            window.makeKeyAndOrderFront(nil)
+            app.activate(ignoringOtherApps: true)
+            return withExtendedLifetime(window) { app.run() }
+        }
         app.setActivationPolicy(.accessory)
         let test = Test(app: URL(filePath: CommandLine.arguments[1]), library: URL(filePath: CommandLine.arguments[2]))
         Thread.detachNewThread { CommandLine.arguments.last == "blocked" ? test.blocked() : test.run(CommandLine.arguments.last == "panel") }
@@ -455,6 +467,28 @@ final class Test {
             check(board.string(forType: .string) == "Mine", "the keys: after all this, the clipboard is as it was")
         }
         browser.terminate()
+
+        let mail = folder.appending(path: "Letters.app"), inside = mail.appending(path: "Contents/MacOS"), facts: [String: Any] = ["CFBundleIdentifier": "local.gist.letters", "CFBundleName": "Letters", "CFBundleExecutable": "Letters",
+            "CFBundlePackageType": "APPL", "CFBundleURLTypes": [["CFBundleURLName": "Mail", "CFBundleURLSchemes": ["mailto"]]]]
+        try? FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: Bundle.main.executableURL!, to: inside.appending(path: "Letters"))
+        try? PropertyListSerialization.data(fromPropertyList: facts, format: .xml, options: 0).write(to: mail.appending(path: "Contents/Info.plist"))
+        for (tool, words) in [("/usr/bin/codesign", ["-s", "-", "--force", mail.path]), ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", mail.path]), ("/usr/bin/open", [mail.path, "--args", "letter"])] {
+            let one = Process()
+            one.executableURL = URL(filePath: tool)
+            one.arguments = words
+            try? one.run()
+            one.waitUntilExit()
+        }
+        check(front("local.gist.letters"), "an app for mail is in front")
+        pause(2)
+        ask("email")
+        press(36, [])
+        check(until { !records("Plums on Friday").isEmpty }, "the keys in an app for mail, nothing selected: the open message is added")
+        let email = records("Plums on Friday").first
+        let message = email.flatMap { one in (one.item["file"] as? String).flatMap { try? String(contentsOf: one.folder.appending(path: "Content/\($0)"), encoding: .utf8) } }
+        check(message == "Plums on Friday\nHello Bob, the plums are ripe.\nAda" && email?.item["screenshot"] != nil, "its words, line by line, and a picture of it (\(message ?? "none"))")
+        NSRunningApplication.runningApplications(withBundleIdentifier: "local.gist.letters").forEach { $0.terminate() }
 
         // Last, as it changes the document
         open(report)

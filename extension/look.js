@@ -1,6 +1,7 @@
 // The page as the site draws it: its parts without anything that runs, and which style sheets it uses. The app downloads those.
 // `gist:3` stands for the fourth of `files`. Used by page.js, and by post.js for a post on X. Read by Sources/Original.swift.
 // `source`: a picture's address. `skip`: what isn't part of the page. `only`: nothing but this, in the boxes it's in. `width`: of the window to show it in.
+// `alone`: nothing but what lies `within` this, without the site's own styles: `html` puts it together, `css` is what it gets instead.
 // Every part of a page has a number here, the same in both looks, so that Gist knows which belong together.
 var gistNumber = (() => { const all = new WeakMap(); let last = 0; return e => all.get(e) ?? (all.set(e, ++last), last); })();
 // The page as it is, for what may be read from it one day: nothing that runs, and nothing typed in or secret. Null if it's larger than `most`.
@@ -11,7 +12,7 @@ var gistSource = (root, most) => {
   const html = copy.outerHTML;
   return html.length > most ? null : `<!-- ${location.href.replaceAll('--', '%2D%2D')} ${new Date().toISOString()} -->\n${html}`;
 };
-var gistLook = ({ web, source, skip, film = null, players = null, only = null, width = innerWidth }) => {
+var gistLook = ({ web, source, skip, film = null, players = null, only = null, alone = null, width = innerWidth }) => {
   const files = [], places = new Map(), sprites = [], MOST = 400;
   const file = url => {
     if (!url) return null;
@@ -124,8 +125,8 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
   };
   // The largest first, for pages with more pictures than are taken: hundreds of tiny ones can come before a comic.
   const room = i => { const r = i.getBoundingClientRect(); return r.width * r.height; };
-  for (const [i] of [...(only ?? document).querySelectorAll('img')].map(i => [i, room(i)]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1])) file(source(i));
-  let html = (only ? [...document.body.children].filter(n => n.contains(only)) : [...document.body.childNodes]).map(n => write(n, 0)).join('');
+  for (const [i] of [...(only ?? alone?.within ?? document).querySelectorAll('img')].map(i => [i, room(i)]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1])) file(source(i));
+  let html = alone ? alone.html(node => write(node, 0), escape) : (only ? [...document.body.children].filter(n => n.contains(only)) : [...document.body.childNodes]).map(n => write(n, 0)).join('');
   if (only) {   // icons and their colours that are kept elsewhere in the page
     const taken = new Set();
     let drawn = '';
@@ -145,5 +146,6 @@ var gistLook = ({ web, source, skip, film = null, players = null, only = null, w
   const loaded = all.filter(r => all.length >= 240 || /^(css|link|img|other|early-hints)$/.test(r.initiatorType)).map(r => r.name.slice(0, 2000));
   // Browsers don't say which fonts another site's style sheet loaded, but do say which are in use.
   const fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => ({ family: f.family, weight: f.weight, style: f.style, range: f.unicodeRange }));
+  if (alone) return { html, root: [], body: [], sheets: [{ css: alone.css }, ...[...document.styleSheets].filter(s => alone.within.contains(s.ownerNode)).flatMap(s => sheet(s, document))], shadows, files, sprites, fonts: [], loaded, width };
   return { html, root: attributes(document.documentElement), body: attributes(document.body), sheets: sheets(document), shadows, files, sprites, fonts, loaded, width, quirks: document.compatMode === 'BackCompat' };
 };

@@ -254,8 +254,34 @@
       ...facts.comments.map(c => part('person', ...face(c.picture), part('name', { t: 'strong', c: [c.by] }, ...(c.when ? [{ t: 'span', s: 'small', c: [` ${c.when}`] }] : []), ...written(c.text), ...(c.likes ? [part('small', `${c.likes} likes`)] : []))))];
   };
 
+  // An open email: only that, not the mailbox around it. How Gmail marks it.
+  const email = () => {
+    if (location.hostname !== 'mail.google.com') return null;
+    const seen = (q, e) => [...e.querySelectorAll(q)].filter(n => n.checkVisibility()), subject = seen('h2.hP', document)[0], within = subject?.closest('[role="main"]');
+    const messages = within ? seen('.a3s', within).map(body => {
+      const box = body.closest('[role="listitem"], .adn') ?? within, by = seen('.gD', box)[0], when = seen('.g3', box)[0];
+      const files = [...box.querySelectorAll('[download_url]')].map(f => f.getAttribute('download_url').match(/^[^:]*:([^:]*):(https:.*)$/)).filter(Boolean).map(([, name, url]) => ({ name: decodeURIComponent(name.replace(/%(?![\da-f]{2})/gi, '%25')), url }));
+      return { body, by: tidy(by?.textContent ?? ''), address: by?.getAttribute('email') ?? '', when: when?.title || tidy(when?.textContent ?? ''), files: files.filter((f, i) => files.findIndex(o => o.url === f.url) === i) };
+    }) : [];
+    return messages.length ? { subject, within, messages, folded: seen('[role="listitem"]', within).filter(e => !e.querySelector('.a3s')).length } : null;
+  };
+  const FOLDED = n => `${n === 1 ? 'One message of this conversation was' : `${n} messages of this conversation were`} folded up in Gmail and ${n === 1 ? 'isn’t' : 'aren’t'} here. Unfold ${n === 1 ? 'it' : 'them'} there and save it again.`;
+  const mailContent = (mail, list) => [{ t: 'h1', c: [tidy(mail.subject.textContent)], k: gistNumber(mail.subject) },
+    ...mail.messages.flatMap(one => [{ t: 'div', s: 'person', c: [{ t: 'div', s: 'name', c: [{ t: 'strong', c: [one.by || one.address] }, ...(one.address && one.by ? [{ t: 'span', s: 'small', c: [` ${one.address}`] }] : [])] }, { t: 'div', s: 'small', c: [one.when] }] },
+      ...list([one.body], 0, false), ...one.files.map(f => ({ t: 'p', c: ['Attachment: ', { t: 'a', h: f.url, c: [f.name] }] }))]),
+    ...(mail.folded ? [{ t: 'p', c: [{ t: 'em', c: [FOLDED(mail.folded)] }] }] : [])];
+  const mailLook = mail => ({ within: mail.within,
+    css: 'body { margin: 32px; background: #fff; color: #222; font: 14px/1.5 -apple-system, sans-serif } .gist-by { margin: 28px 0 14px; padding-top: 14px; border-top: 1px solid #ddd } .gist-by span { color: #666 }',
+    html: (write, escape) => `<h1 data-gist="${gistNumber(mail.subject)}">${escape(tidy(mail.subject.textContent))}</h1>` + mail.messages.map(one => `<div class="gist-by"><b>${escape(one.by)}</b> <span>${escape(one.address)}<br>${escape(one.when)}</span></div>${write(one.body)}`
+      + one.files.map(f => `<p>Attachment: <a href="${escape(f.url)}">${escape(f.name)}</a></p>`).join('')).join('') + (mail.folded ? `<p><i>${FOLDED(mail.folded)}</i></p>` : '') });
+
   const describe = () => {
-    const root = rootOf(), media = [], known = new Map(), group = miniatures();
+    const mail = email();
+    if (mail) takesAll = true;
+    try { return describeAll(mail); } finally { takesAll = false; }
+  };
+  const describeAll = mail => {
+    const root = rootOf(), media = [], known = new Map(), group = mail ? null : miniatures();
     const inside = group && group.links.length >= 3 ? new Set(group.links) : new Set();
     let unread = 0, galleryPlaced = false;
     const add = (kind, url, more = {}) => {
@@ -338,26 +364,26 @@
     };
     const film = filmID();
     const facts = film ? filmFacts(film) : null;
-    const content = film ? filmContent(film, facts, add): list([root], 0, false);
+    const content = film ? filmContent(film, facts, add) : mail ? mailContent(mail, list) : list([root], 0, false);
     const length = nodes => nodes.reduce((sum, n) => sum + (typeof n === 'string' ? tidy(n).length : n.t === 'media' ? 300 : length(n.c ?? n.items ?? [])), 0);
-    if (!film && !takesAll && !group && whole > 60 && length(content) < Math.min(whole * 0.1, 1500)) {   // hardly anything left: then rather too much
+    if (!film && !mail && !takesAll && !group && whole > 60 && length(content) < Math.min(whole * 0.1, 1500)) {   // hardly anything left: then rather too much
       takesAll = true;
-      try { return describe(); } finally { takesAll = false; }
+      return describeAll(null);
     }
-    if (!film && root === strip()) content.push(...talk(add));
+    if (!film && !mail && root === strip()) content.push(...talk(add));
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
-    const title = facts?.title || ((headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname));
-    const published = film ? facts.published : meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
-    return { version: 1, url: location.href, title: title.slice(0, 300), site: (meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
-             author: (facts?.channel ?? meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
+    const title = facts?.title || mail && tidy(mail.subject.textContent) || ((headings.length === 1 ? tidy(headings[0].textContent) : null) ?? [meta('og:title', 'twitter:title')].find(t => t && tidy(document.title).includes(tidy(t))) ?? (tidy(document.title) || location.hostname));
+    const published = film ? facts.published : mail ? mail.messages.at(-1).when.replace(/ at |\u202f/g, ' ') : meta('article:published_time', 'date') ?? document.querySelector('article time[datetime], main time[datetime]')?.dateTime ?? null;
+    return { version: 1, url: location.href, title: title.slice(0, 300), site: (mail ? 'Gmail' : meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
+             author: (facts?.channel ?? mail?.messages[0].by ?? meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
              picture: web(meta('og:image', 'og:image:url') ?? ''), language: document.documentElement.lang || null,
-             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
+             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film || mail) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
   };
 
   // ---- Its own look (look.js) ----
-  const original = () => gistLook({ web, film: filmID(), players: PLAYERS, skip: node => node === handle,
+  const original = mail => gistLook({ web, alone: mail && mailLook(mail), film: filmID(), players: PLAYERS, skip: node => node === handle,
     source: img => (img.complete && img.naturalWidth > 1 && !isLarge(img) ? img.currentSrc || img.src : address(img)) });
 
   // ---- The handle ----
@@ -395,10 +421,10 @@
   handle.addEventListener('pointerenter', getFacts);
   const give = (set, most) => {   // `most`: of its source. A drag is slow with much in it
     try {
-      const page = describe();
-      try { page.original = original(); } catch (error) { console.warn('Gist: without its own look.', error); }
+      const page = describe(), mail = email();
+      try { page.original = original(mail); } catch (error) { console.warn('Gist: without its own look.', error); }
       let json = JSON.stringify(page);
-      const source = gistSource(document.documentElement, most);
+      const source = gistSource(mail?.within ?? document.documentElement, most);
       if (source) set('application/x-gist-raw', JSON.stringify({ 'Page source.txt': source }));
       if (json.length > 12_000_000) { delete page.original; json = JSON.stringify(page); }
       if (!page.content.length && !page.original || json.length > 12_000_000) tell('Only the link');

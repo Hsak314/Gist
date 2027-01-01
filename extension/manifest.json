@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gist",
-  "version": "2.8",
+  "version": "2.9",
   "description": "Drag a page into Gist, or press both ⌘ and both ⌥ keys: the page itself comes along, not only its link.",
   "content_scripts": [
     {
