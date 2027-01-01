@@ -527,11 +527,9 @@ final class Test {
         shot("sidebar-nested", bin)
         if let from = row("deep") { drag(from: from, to: all) { shot("sidebar-aim", bin) } }
         check(until { !inside("trip").contains(deep) }, "drag a folder onto All: out of the other")
-        if let from = row("deep"), let to = row("trip") {
-            drag(from: from, to: to, steps: 7) { shot("sidebar-near", bin) }   // as near as it gets
-            check(until(3) { inside("trip").contains(deep) }, "drag a folder onto the next one: into it")
-            if !inside("trip").contains(deep) { for steps in [3, 40] { drag(from: from, to: to, steps: steps); print("      again, \(steps) steps: \(inside("trip").contains(deep))") } }
-        }
+        if let to = row("trip") { click(to) }   // another one is selected: a slow pull was only a click then
+        if let from = row("deep"), let to = row("trip") { drag(from: from, to: to) { shot("sidebar-near", bin) } }
+        check(until { inside("trip").contains(deep) }, "drag a folder slowly onto the next one: into it")
         if let to = row("deep") { drag(from: target, to: to) { shot("sidebar-drop", bin) } }
         check(until { inside("deep").count == 1 }, "something from another app can be dropped on a folder in the sidebar")
         click(CGPoint(x: bin.midX, y: bin.minY + 20))

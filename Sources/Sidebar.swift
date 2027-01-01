@@ -38,6 +38,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.action = #selector(clicked(_:))
         outline.onDelete = { [unowned self] in delete(nil) }
         outline.onEscape = { [unowned self] in items.leave() }
+        outline.onPress = { [unowned self] row in
+            isReloading = true   // it opens when the button is let go, not before
+            outline.selectRowIndexes([row], byExtendingSelection: false)
+            isReloading = false
+        }
+        outline.onPressed = { [unowned self] in reload() }   // after a drag, what is open is the selected one again
         outline.registerForDraggedTypes(DropReader.acceptedTypes + [Library.folderType])
         outline.setDraggingSourceOperationMask(.every, forLocal: true)
         outline.setDraggingSourceOperationMask([], forLocal: false)
@@ -212,9 +218,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 }
 
-/// ⌫ and esc, as in the grid.
+/// ⌫ and esc, as in the grid. And a folder can be dragged at any speed: of a row that isn't selected, AppKit takes a slow pull for a click.
 final class FolderList: NSOutlineView {
-    var onDelete: () -> Void = {}, onEscape: () -> Void = {}
+    var onDelete: () -> Void = {}, onEscape: () -> Void = {}, onPress: (Int) -> Void = { _ in }, onPressed: () -> Void = {}
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        func pressed() -> Int? {   // on its name, not on the triangle
+            let row = row(at: point)
+            return row >= 0 && !isRowSelected(row) && frameOfCell(atColumn: 0, row: row).contains(point) ? row : nil
+        }
+        guard event.clickCount == 1, !event.modifierFlags.contains(.control), pressed() != nil else { return super.mouseDown(with: event) }
+        window?.makeFirstResponder(self)   // ends the typing of a name, which can move the rows
+        if let row = pressed() { onPress(row) }
+        super.mouseDown(with: event)       // returns when the button is let go or a drag begins
+        onPressed()
+    }
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == "\u{7f}", event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]) { onDelete()
         } else if event.charactersIgnoringModifiers == "\u{1b}" { onEscape()

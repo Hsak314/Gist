@@ -47,14 +47,13 @@ import SwiftUI
     private func animate(_ change: () -> Void) {
         withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .bouncy(duration: 0.45, extraBounce: 0.05), change)
     }
-    private func vanish(then: @escaping () -> Void = {}) {
+    private func vanish() {
         panel.start = .infinity
         panel.isLeaving = true
         animate { model.isShown = false }
         let now = turn
         DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.35)) { [self] in
             if now == turn { panel.orderOut(nil) }
-            then()
         }
     }
 
@@ -116,8 +115,9 @@ import SwiftUI
         guard let answer else { return }
         self.answer = nil
         turn += 1
-        // Gist comes to the front only once the panel is gone, or that would give the front back to the other app.
-        if case .show = said { vanish { answer(said) } } else { vanish(); answer(said) }
+        // Gist may come to the front only right after the key or click, and with the panel gone: that one doesn't dissolve.
+        if case .show = said { model.isShown = false; panel.orderOut(nil) } else { vanish() }
+        answer(said)
     }
     /// A click elsewhere, or another app.
     func windowDidResignKey(_ notification: Notification) { finish(.cancel) }
