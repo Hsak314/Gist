@@ -9,12 +9,20 @@
   // ---- X: the page asks for posts as JSON; remember what it got ----
   const seen = new Map();   // id -> post as X describes it, in the order X ranked them
   const targets = new Map();   // X's short links -> where they go
+  // Since late 2026 X's data has other names. The same post with the names it had before.
+  const asBefore = post => {
+    if (typeof post.details?.full_text !== 'string') return post;
+    const { details, counts = {} } = post, media = post.media_entities2 ?? post.media_entities ?? [];
+    return { ...post, legacy: { ...post.legacy, full_text: details.full_text, created_at: details.created_at_ms, favorite_count: counts.favorite_count, reply_count: counts.reply_count,
+      retweet_count: counts.retweet_count === undefined ? undefined : counts.retweet_count + (counts.quote_count ?? 0),   // as X shows it
+      in_reply_to_status_id_str: post.reply_to_results?.rest_id, entities: { urls: post.url_entities ?? [], media }, extended_entities: { media } } };
+  };
   const remember = value => {
     if (!value || typeof value !== 'object') return;
     if (typeof value.expanded_url === 'string' && /^https:\/\/t\.co\//.test(value.url)) targets.set(value.url, value.expanded_url);
-    if (value.rest_id && typeof value.legacy?.full_text === 'string') {
+    if (value.rest_id && typeof (value.details ?? value.legacy)?.full_text === 'string') {
       seen.delete(value.rest_id);
-      seen.set(value.rest_id, value);
+      seen.set(value.rest_id, asBefore(value));
       if (seen.size > 3000) seen.delete(seen.keys().next().value);
     }
     for (const inner of Object.values(value)) remember(inner);
@@ -95,11 +103,11 @@
     const user = post.core?.user_results?.result, long = post.note_tweet?.note_tweet_results?.result;
     let text = long?.text ?? post.legacy.full_text;
     for (const u of [...(long?.entity_set?.urls ?? []), ...(post.legacy.entities?.urls ?? [])]) if (u.expanded_url) targets.set(u.url, u.expanded_url);
-    for (const m of post.legacy.entities?.media ?? []) text = text.replaceAll(m.url, '');
+    for (const m of post.legacy.entities?.media ?? []) if (m.url) text = text.replaceAll(m.url, '');
     return {
       author: { name: user?.core?.name ?? user?.legacy?.name ?? '', handle: `@${user?.core?.screen_name ?? user?.legacy?.screen_name ?? ''}`,
                 picture: user?.avatar?.image_url ?? user?.legacy?.profile_image_url_https ?? null },
-      text: withLinks(plain(text)).trim(), created: Date.parse(post.legacy.created_at) || null, likes: number(post.legacy.favorite_count), media: xMedia(post),
+      text: withLinks(plain(text)).trim(), created: number(post.legacy.created_at) ?? (Date.parse(post.legacy.created_at) || null), likes: number(post.legacy.favorite_count), media: xMedia(post),
       reposts: number(post.legacy.retweet_count), replyCount: number(post.legacy.reply_count), views: number(post.views?.count),
       url: xAddress(user?.core?.screen_name ?? user?.legacy?.screen_name, post.rest_id),
     };
@@ -107,11 +115,11 @@
   const xData = id => {
     const post = seen.get(id);
     if (!post) return null;
-    const quoted = post.quoted_status_result?.result, quote = quoted?.tweet ?? quoted;
+    const quoted = post[Object.keys(post).find(k => /^quoted_.*results?$/.test(k) && post[k]?.result)]?.result, quote = quoted && asBefore(quoted.tweet ?? quoted);
     const replies = [...seen.values()].filter(p => p.legacy.in_reply_to_status_id_str === id).slice(0, MOST_REPLIES);
     const main = xEntry(post);
     return { site: 'x', url: `https://x.com/${main.author.handle.slice(1) || 'i'}/status/${id}`, main, reposts: number(post.legacy.retweet_count),
-             replyCount: number(post.legacy.reply_count), quote: quote?.legacy ? xEntry(quote) : null, replies: replies.map(xEntry) };
+             replyCount: number(post.legacy.reply_count), quote: quote?.legacy?.full_text !== undefined ? xEntry(quote) : null, replies: replies.map(xEntry) };
   };
 
   // X changes its data now and then. What it shows on the page is the second source, for whatever the first doesn't give.
@@ -183,7 +191,10 @@
   const amount = (article, index, ...names) => {
     const quote = quoteOf(article), actions = [...article.querySelectorAll('[data-engagement-action]')].filter(e => !quote?.contains(e));
     const button = names.map(n => article.querySelector(`[data-testid="${n}"]`)).find(Boolean) ?? actions[index]?.querySelector('button') ?? actions[index];
-    return count(button?.getAttribute('aria-label') ?? '');
+    // Or only the number beside the symbol, or the words on the whole row: "12 replies, 3 reposts, 45 likes, 1,207 views".
+    const row = [...article.querySelectorAll('[role="group"][aria-label]')].find(e => !quote?.contains(e))?.getAttribute('aria-label') ?? '';
+    const said = row.match(new RegExp(`(\\d[\\d.,]*) (?:${['repl(?:y|ies)', 'reposts?', 'likes?'][index]})`, 'i'))?.[1];
+    return count(button?.getAttribute('aria-label') ?? '') ?? count(button?.textContent ?? '') ?? count(said ?? '');
   };
   const isAdvert = article => {   // only the page's own notes on the post say so in every language
     try {
@@ -223,7 +234,7 @@
   };
   if (onX) {
     let waiting;
-    const soon = () => { waiting ??= setTimeout(() => { waiting = null; note(); }, 400); };
+    const soon = () => { waiting ??= setTimeout(() => { waiting = null; note(); if (pageID() && !handle.isConnected) place(); }, 400); };   // X draws its page anew and takes the handle out
     document.addEventListener('DOMContentLoaded', () => { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); soon(); });
   }
   const xPost = id => {
@@ -233,6 +244,14 @@
     try { note(); } finally { thorough = false; }
     const page = shown.get(id);
     if (!page) return post;
+    if (post) {   // what one doesn't say, the other may
+      const both = (data, shown) => { for (const key of ['likes', 'reposts', 'replyCount', 'views']) data[key] ??= shown[key]; };
+      both(post.main, page.entry); both(post, page);
+      for (const reply of post.replies) { const on = shown.get(reply.url?.match(/\d+$/)?.[0]); if (on) both(reply, on.entry); }
+      if (!post.main.media.length) post.main.media = page.entry.media;
+      if (!post.main.text) post.main.text = page.entry.text;
+      post.quote ??= page.quote;
+    }
     post ??= { site: 'x', url: `https://x.com/${page.entry.author.handle.slice(1) || 'i'}/status/${id}`, main: page.entry, reposts: page.reposts,
                replyCount: page.replyCount, quote: page.quote, replies: [] };
     if (!post.replies.length) post.replies = [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).slice(0, MOST_REPLIES).map(([, p]) => p.entry);
@@ -288,12 +307,26 @@
              replies: comments.map(c => redditEntry(c, 'comment', 'created', pictures(c.querySelector('[slot="comment"]'), 'img').map(url => ({ kind: 'photo', url })))).filter(c => c.text || c.media.length).slice(0, MOST_REPLIES) };
   };
 
+  // ---- X's own look (look.js) ----
+  // Only the column with the post and its replies, or on a timeline only the post: nothing of the menus, of you, or of what else X suggests.
+  const own = id => {
+    const article = [...document.querySelectorAll('article')].find(a => statusID(a) === id);
+    if (!article) return null;
+    const only = (pageID() === id && article.closest('main, [data-testid="primaryColumn"]')) || article;
+    const web = value => { try { const u = new URL(value, document.baseURI); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; } };
+    const look = gistLook({ web, only, width: Math.max(680, Math.round(only.getBoundingClientRect().width) + 40), source: img => img.currentSrc || img.src,
+      // The box to answer in has your picture.
+      skip: node => node === handle || node.matches('form, [data-testid="inline_reply_offscreen"]') || node.matches('div') && node.querySelector('textarea, [contenteditable="true"]') && !node.querySelector('article, [lang], time, a[href*="/status/"], [data-engagement-action]') });
+    return look && look.html.length < 4_000_000 ? look : null;
+  };
+
   // ---- Dragging ----
   const linkID = path => (onX ? path.match(/^\/(?:i\/web|[^/]+)\/status\/(\d+)\/?$/) : path.match(/^\/(?:r|user)\/[^/]+\/comments\/([a-z0-9]+)(?:\/[^/]*)?\/?$/))?.[1];
   const pageID = () => location.pathname.match(onX ? /\/status\/(\d+)/ : /\/comments\/([a-z0-9]+)/)?.[1];
   const add = (transfer, id) => {
     try {
       const post = onX ? xPost(id) : redditPost(id);
+      if (post && onX) try { post.original = own(id); } catch (error) { console.warn('Gist: without its own look.', error); }
       if (post) transfer.setData(TYPE, JSON.stringify(post));
       return post;
     } catch (error) { console.warn('Gist: only the link comes along.', error); return null; }

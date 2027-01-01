@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const script = ['ask', 'page'].map(n => readFileSync(new URL(`../extension/${n}.js`, import.meta.url), 'utf8')).join('\n');
+const script = ['ask', 'look', 'page'].map(n => readFileSync(new URL(`../extension/${n}.js`, import.meta.url), 'utf8')).join('\n');
 const { press, copies } = await import('./keys.mjs');
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };

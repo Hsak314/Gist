@@ -26,6 +26,10 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   dragging one or several items into other apps, ⇧-click for a range, ⌘⌫ to delete. What hovers is shown first in the library; what is being saved shows its progress.
 - **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
+  The view is AppKit (2026-12-31): large photos and several of them scroll smoothly. With extension 2.7 a post from X also has the two looks below, and its
+  numbers again, which X had renamed. Posts saved before have neither: save them again.
+- **Folders**: a stack of items in the place of one. Drag an item onto another, ⇧⌘N, or the menu; double-click opens it, esc leads back. Anything can be dropped on one.
+  **Hiding** (⌘L): picture and words are heavily blurred. Only for the eye: what is hidden can still be opened, dragged and found.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
   app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Below a chapter come its first 20 comments on Webtoon (tried on the real site) and WordPress (never tried); answers to them don't. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
@@ -58,6 +62,11 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2026-12-31: what is in a folder is written in the folder's record only: one file changes, and nothing of the items themselves. Folders hold no folders. Deleting one asks
+  whether its items go too; without them, they're back where they were.
+- 2026-12-31: hiding is a blur and no lock; the files stay ordinary files. A tile made of a small blurred picture, not a live filter: nothing can be read through it, and scrolling stays fast.
+- 2026-12-31 (the owner): the view of a post is AppKit, not SwiftUI. Players are made only when scrolling rests: making one takes macOS long.
+- 2026-12-31: X's own look of a post is only the post's column (or the post itself on a timeline), not X's menus.
 - 2026-12-31: adding from any app copies as ⌘C does and puts the clipboard back: the one way that works in every app. The owner asked for these keys; an
   app can notice them without a permission, but read and copy only with Accessibility. If nothing is selected, the extension answers that copy with the page, so nothing new listens or talks to the browser.
 - 2026-12-31 (the owner): what is already a file is linked, not copied, when added with the keys: a Finder alias in `Content/`, which finds it after it was renamed. Dropping a file on the window still copies it.

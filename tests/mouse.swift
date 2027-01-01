@@ -15,8 +15,17 @@ enum Mouse {
     }
 }
 
-/// Another app's window: remembers what is dropped on it.
-final class Receiver: NSView {
+/// Another app's window: remembers what is dropped on it, and a text can be dragged out of it.
+final class Receiver: NSView, NSDraggingSource {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: "From elsewhere" as NSString)
+        item.setDraggingFrame(CGRect(origin: convert(event.locationInWindow, from: nil), size: CGSize(width: 40, height: 20)), contents: NSImage(systemSymbolName: "doc", accessibilityDescription: nil))
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
     struct Drop { var files: [String] = [], links: [String] = [], texts: [String] = [], names: [String] = [], colors = 0, onlyCopy = false }
     var last: Drop?
 
@@ -168,6 +177,21 @@ final class Test {
         try FileManager.default.copyItem(at: URL(filePath: CommandLine.arguments[4]).appending(path: "../tests/sparse.mp4"), to: folder.appending(path: "1.mp4"))
         let post: [String: Any] = ["site": "x", "url": "https://x.com/ada/status/2", "replies": [Any](), "main": ["author": ["name": "Ada", "handle": "@ada"], "text": "",
                                    "media": [["kind": "video", "url": "https://video.twimg.com/1", "file": "1.mp4", "width": 320, "height": 180]]] as [String: Any]]
+        try JSONSerialization.data(withJSONObject: post).write(to: folder.appending(path: "post.json"))
+    }
+    /// A post with three photos below each other, more than fit in its window.
+    func savePhotos(_ index: Int) throws {
+        try save(index, ["kind": "link", "title": "Three photos", "url": "https://x.com/ada/status/3", "post": "x", "file": "1.png"])
+        let folder = records("Three photos")[0].folder.appending(path: "Content")
+        for (n, colors) in [[NSColor.systemRed, .systemYellow], [.systemGreen, .systemBlue], [.systemPurple, .systemPink]].enumerated() {
+            let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 1200, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+            NSGradient(colors: colors)!.draw(in: CGRect(x: 0, y: 0, width: 1600, height: 1200), angle: 90)
+            NSGraphicsContext.current = nil
+            try picture.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "\(n + 1).png"))
+        }
+        let post: [String: Any] = ["site": "x", "url": "https://x.com/ada/status/3", "replies": [Any](), "main": ["author": ["name": "Ada", "handle": "@ada"], "text": "Three photos",
+                                   "media": (1...3).map { ["kind": "photo", "url": "https://pbs.twimg.com/\($0)", "file": "\($0).png"] }] as [String: Any]]
         try JSONSerialization.data(withJSONObject: post).write(to: folder.appending(path: "post.json"))
     }
     /// A saved web page with some of everything.
@@ -362,6 +386,50 @@ final class Test {
         browser.terminate()
     }
 
+    /// There are now: the post from the browser, the letter, the post, the film, the page, the three photos.
+    func folders() {
+        func folder() -> [String: Any]? { records("\"kind\":\"folder\"").first?.item }
+        func inside() -> [String] { folder()?["entries"] as? [String] ?? [] }
+        func id(_ words: String) -> String { records(words).first?.item["id"] as? String ?? "none" }
+        drag(from: tile(2), to: tile(1)) { shot("folder-aim", bin) }
+        check(until { Set(inside()) == [id("Letter.txt"), id("A post")] }, "drag an item onto another: a folder of both (\(inside().count))")
+        shot("folder-name", bin)
+        for key: CGKeyCode in [17, 15, 34, 35] { press(key, []) }   // trip
+        press(36, [])
+        check(until { folder()?["title"] as? String == "trip" }, "its name can be typed at once (\(folder()?["title"] ?? "no title"))")
+        drag(from: tile(2), to: tile(1))
+        check(until { inside().count == 3 && inside().contains(id("A film")) }, "drag an item onto a folder: it goes in")
+        pause(1)
+        shot("folder", bin)
+        click(tile(1), times: 2)
+        pause(1)
+        shot("folder-open", bin)
+        check(dropped(from: 0)?.files == ["Dear Bin"], "double-click a folder: what is in it, and it can be dragged out")
+        click(tile(0))
+        press(53, [])   // esc
+        pause(1)
+        drag(from: target, to: tile(1)) { shot("folder-drop", bin) }
+        check(until { inside().count == 4 && inside().contains(id("From elsewhere")) }, "esc leads back, and something from another app can be dropped on the folder")
+        click(tile(1))
+        press(37, .maskCommand)   // ⌘L
+        check(until { folder()?["hidden"] as? Bool == true }, "⌘L hides it")
+        click(tile(3))
+        press(37, .maskCommand)
+        pause(1)
+        shot("hidden", bin)
+        press(37, .maskCommand)
+        click(tile(1))
+        press(37, .maskCommand)
+        check(until { folder()?["hidden"] == nil && records("\"hidden\"").isEmpty }, "⌘L again shows it")
+        let all = saved
+        press(51, .maskCommand)   // ⌘⌫
+        pause(1)
+        shot("folder-delete", bin)
+        press(36, [])
+        check(until { folder() == nil } && saved == all - 1, "⌘⌫ and ⏎: only the folder is deleted (\(all), then \(saved))")
+        pause(1)
+    }
+
     /// Without Accessibility, Bin says that that is what's missing, and not that there is nothing to add.
     func blocked() {
         var process: NSRunningApplication?
@@ -392,6 +460,7 @@ final class Test {
             try save(3, ["kind": "color", "title": "#FF9500", "color": [1, 0.584, 0, 1]])
             try savePost(4)
             try savePage(200)
+            try savePhotos(300)
             try saveFilm(100)   // seconds older than now: the last one, though making the post before it takes a while
         } catch { check(false, "library prepared: \(error)"); finish() }
         check(CGPreflightPostEventAccess(), "this Mac allows a simulated mouse")
@@ -438,7 +507,7 @@ final class Test {
         check(both?.files == ["Dear Bin"] && both?.texts == ["A quote"], "drag two selected items at once")
 
         drag(from: tile(0), to: CGPoint(x: bin.minX + 200, y: bin.maxY - 100))
-        check(saved == 7, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 7)")
+        check(saved == 8, "drop an item back on Bin: not saved twice, nothing lost (\(saved) of 8)")
         check(!running("com.apple.TextEdit"), "dragging and single clicks open nothing")
 
         shot("window", bin)
@@ -535,6 +604,23 @@ final class Test {
             click(CGPoint(x: view.midX, y: view.minY + 20))
         }
         press(13, .maskCommand)
+
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))
+        click(tile(7), times: 2)
+        var photosView: CGRect?
+        check(until { photosView = pid().flatMap { windows(of: $0).first { $0.width == 600 && $0.height > 500 } }; return photosView != nil }, "a post with three photos opens")
+        pause(1.5)
+        if let view = photosView {
+            move(to: CGPoint(x: view.midX, y: view.midY))   // over the first photo, and then over each that comes there
+            var pictures = [shot("photos", view)]
+            for part in 1...3 {
+                for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -36, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.016) }
+                pause(0.5)
+                pictures.append(shot("photos-\(part)", view))
+            }
+            check(zip(pictures, pictures.dropFirst()).allSatisfy { $0 != nil && $0 != $1 }, "a post with three photos scrolls with the pointer over them")
+        }
+        press(13, .maskCommand)
         let left = pid().map { windows(of: $0).filter { $0.height > 300 }.count } ?? 0
         check(left == 1, "⌘W closes them again (\(left) windows)")
 
@@ -570,7 +656,8 @@ final class Test {
         click(tile(4)); click(tile(2), .maskShift); shot("range", bin)
         press(51, .maskCommand)   // ⌘⌫
         check(until { savedFolders().count == all.count - 3 }, "⇧-click, then ⌘⌫: the three from one to the other are deleted (\(all.count), then \(savedFolders().count))")
-        click(tile(1), times: 2)
+        folders()
+        click(tile(2), times: 2)
         check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
         capture(pid() ?? 0)
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")

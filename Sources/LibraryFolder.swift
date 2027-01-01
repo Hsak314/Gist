@@ -56,7 +56,7 @@ enum LibraryFolder {
         Everything saved in Gist, one folder per item. All of it can be opened, copied and kept without Gist.
 
         Content     the saved thing itself: pictures, videos, texts and pages as ordinary files, or an alias to a file elsewhere
-        item.json   its title, date, kind and web address
+        item.json   its title, date, kind and web address; for a folder made in Gist, the ids of what is in it
 
         Deleting an item's folder deletes the item. Folders can be renamed.
 

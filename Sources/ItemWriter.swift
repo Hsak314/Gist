@@ -22,6 +22,8 @@ extension Library {
             return out
         case .color:
             return item.nsColor
+        case .folder:
+            return nil
         }
     }
 

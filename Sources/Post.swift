@@ -50,6 +50,8 @@ struct Post: Codable, Hashable {
     var replyCount: Int?
     var quote: Entry?
     var replies: [Entry]
+    /// The post in X's own look, while it's on its way to `Original.html`. After that, how wide it was.
+    var original: Original?, originalWidth: Double?
 
     /// To read without this app.
     var plainText: String {
@@ -135,6 +137,8 @@ extension Post {
         post.main = clean(main)
         post.quote = quote.map(clean)
         post.replies = replies.prefix(Self.mostReplies).map(clean)
+        post.originalWidth = nil
+        if let look = original, look.html.utf8.count > 12_000_000 || look.files.count > 2000 { post.original = nil }
         return post
     }
 

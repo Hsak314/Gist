@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// One saved thing. Lives on disk as Items/<id>/item.json, with whatever was dropped in Items/<id>/Content/.
 struct Item: Codable, Hashable, Identifiable {
-    enum Kind: String, Codable { case file, link, text, color }
+    enum Kind: String, Codable { case file, link, text, color, folder }
 
     let id: UUID
     let created: Date
@@ -24,6 +24,12 @@ struct Item: Codable, Hashable, Identifiable {
     var page: String?
     /// A file that stays where it is: its path. `file` is then an alias to it, which also finds it after it was moved or renamed.
     var linked: String?
+    /// What is in a folder. The entries themselves know nothing of it, so moving any number of them writes one file. Some may be gone, or not
+    /// here yet from another Mac: they're never cleaned up.
+    var entries: [UUID]?
+    /// Shown blurred. Only so that nobody reads along: everything can still be opened.
+    var hidden: Bool?
+    var isHidden: Bool { hidden == true }
 
     /// In short, where a text came from: the site or the document.
     var origin: String? {

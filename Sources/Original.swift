@@ -2,10 +2,10 @@ import Foundation
 
 /// The page in its own look: its parts and its style sheets, as extension/page.js took them. Saved as Content/Original.html, with its fonts
 /// and pictures beside it. Nothing in it can run, and it asks for nothing, in any browser: its first lines forbid both.
-struct Original: Codable {
+struct Original: Codable, Hashable {
     /// An address, or what is written in it.
-    struct Sheet: Codable { var url: String?, css: String? }
-    struct Font: Codable { var family: String, weight: String, style: String, range: String }
+    struct Sheet: Codable, Hashable { var url: String?, css: String? }
+    struct Font: Codable, Hashable { var family: String, weight: String, style: String, range: String }
     var html: String
     /// What <html> and <body> say about themselves: name and value.
     var root: [[String]], body: [[String]]

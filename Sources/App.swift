@@ -111,6 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             $0.addItem(.separator())
             $0.addItem(withTitle: "Find", action: #selector(ItemsWindowController.find(_:)), keyEquivalent: "f")
         }
+        _ = add("Item") {
+            ItemsViewController.actions.forEach($0.addItem)
+            $0.addItem(.separator())
+            $0.addItem(withTitle: "Back to All Items", action: #selector(ItemsViewController.goBack(_:)), keyEquivalent: "[")
+        }
         NSApp.windowsMenu = add("Window") {
             $0.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
             $0.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

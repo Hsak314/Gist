@@ -15,12 +15,12 @@ One "bin" on the Mac where everything worth saving for later gets deposited.
 
 ## 3. Current state: version 0.2 (2026-12-26)
 One window, "Items": drop anything on it, it is saved and shown as a tile, newest first. ⌫ or right-click › Delete moves
-items to the Trash. Double-click opens an item; dragging a tile copies it into another app. ⌘F finds. Both ⌘ and both ⌥ keys add what is in front in any app. Not yet: previewing or pasting.
+items to the Trash. Double-click opens an item; dragging a tile copies it into another app, or puts it in a folder. ⌘L hides. ⌘F finds. Both ⌘ and both ⌥ keys add what is in front in any app. Not yet: previewing or pasting.
 Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes next, and the name.
 
 | File (`Sources/`) | Responsibility |
 |---|---|
-| `Item.swift` | The saved record (`file`, `link`, `text`, `color`) and `Dropped`, a thing read from a drag. |
+| `Item.swift` | The saved record (`file`, `link`, `text`, `color`, `folder`) and `Dropped`, a thing read from a drag. |
 | `DropReader.swift` | Pasteboard → things to save. Order: real file, promised file, link, colour, text, image, then every raw type as is. |
 | `ItemWriter.swift` | Saved item → pasteboard, for dragging out. |
 | `Post.swift` | A post from X or Reddit, and reading it from a browser's drag. |
@@ -29,13 +29,16 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `PageSaver.swift` | Puts a page and its files together; finds the picture behind a comic's miniature. |
 | `Original.swift` | The page in its own look: puts its parts, styles, fonts, pictures and icons together as `Original.html`. |
 | `PageBlocks.swift` | A page as a list of paragraphs, tables, pictures…, for Reader. |
-| `PageView.swift` | Reader: draws those with macOS's own parts and text styles. |
+| `Parts.swift` | What Reader and the view of a post are drawn with (AppKit): text, pictures, videos, in a column that scrolls. Opens pictures off the main thread and makes players only when it rests. |
+| `PageView.swift` | Reader: puts a page together from them. |
+| `OriginalLook.swift` | Shows a page or post in its site's own look, and the switch for it. |
 | `FileDrag.swift` | Dragging one picture or video out of an open page or post. |
 | `PageWindow.swift` | Shows a saved page. |
 | `Downloads.swift` | Downloads files, for posts and pages; asks Redgifs for theirs. |
 | `Allowance.swift` | Counts what a save downloads and asks above 10 MB. |
-| `PostWindow.swift` | The special view of a saved post. |
-| `Library.swift` | Saving, deleting, moving, failures, noticing changes from outside. |
+| `PostWindow.swift` | The window of a saved post; macOS's video player, made exact. |
+| `PostView.swift` | A post in Gist's own look, put together from `Parts.swift`. |
+| `Library.swift` | Saving, deleting, moving, folders, hiding, failures, noticing changes from outside. |
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
 | `Capture.swift` | Adding from any app: the keys, copying what is selected, the web page or document in front. |
 | `CaptureOverlay.swift` | The panel that shows it and asks. |
@@ -43,8 +46,8 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `LibraryPanel.swift` | Library Folder…: where it is, moving it. |
 | `Stream.swift` | Joins a video that a site offers only as a stream. |
 | `Arrival.swift` | What hovers or is being saved, for its tile. |
-| `ItemsWindow.swift` | Window, grid, opening, drop target and outline, empty state, error sheets. |
-| `ItemTile.swift` | The tile: Quick Look preview, icon, text, link or colour, with name and kind. |
+| `ItemsWindow.swift` | Window, grid, opening, folders, drop target and outline, empty state, error sheets. |
+| `ItemTile.swift` | The tile: Quick Look preview, icon, text, link or colour, with name and kind; a folder's stack; the blur of a hidden one. |
 | `App.swift` | Launch, menus; quitting waits for copies in progress. |
 | `Calls/` | The Calls panel (§4). |
 | `SelfTest.swift` | `Gist --selftest <new folder>`: checks through the real drop path plus PNGs of the window, in a throwaway library. |
@@ -57,12 +60,15 @@ FSEvents. Files that are only in iCloud aren't downloaded for the overview. File
 `Content/` is a Finder alias and the thing itself stays where it was.
 Aliases and symbolic links save the real thing.
 
+**Folders:** an item of the kind `folder` without files; its `entries` are the ids of what is in it. The entries themselves don't know it. An id that isn't there (yet) is left alone.
+`hidden` in `item.json`: blurred. An older version leaves folders out and shows everything else beside each other, unblurred.
+
 **Search:** `Search/<id>.json` beside `Staging/`, always on this Mac: the words of an item and what its first pictures show. Read again when the item's main
 file changed or `Search.version` went up; can be deleted at any time.
 
-**Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`. An older version shows it as a link.
+**Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`; from X also `Original.html`. An older version shows it as a link.
 **Pages:** a `link` whose `item.json` also says `page`, with `page.json`, `Page.html`, `Page.txt` and folders with the files in `Content/`.
-The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else, `ask.js` answers the keys in both. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
+The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else, `look.js` describes how either looks for `Original.html`, `ask.js` answers the keys in both. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
 `tests/sites/` compiles the app's own page code on Linux (`linux/` stands in for AppKit and the downloads) and saves real sites with it: `build.sh`, `run.mjs`, `sites.txt`.

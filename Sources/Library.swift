@@ -15,7 +15,9 @@ final class Library {
         }
     }
 
-    private(set) var items: [Item] = []   // newest first
+    private(set) var items: [Item] = [] { didSet { findPlaces() } }   // newest first
+    /// The folder an item is in.
+    private(set) var places: [UUID: UUID] = [:]
     private(set) var saving = 0
     private(set) var arriving: [Arrival] = []   // being saved, already to be shown
     var onChange: () -> Void = {}
@@ -181,19 +183,21 @@ final class Library {
 
     /// Saves everything on the pasteboard. False if there was nothing readable on it. `ids`: those its previews had, to keep their tiles.
     @discardableResult
-    func save(from pasteboard: NSPasteboard, as ids: [UUID] = []) -> Bool {
+    func save(from pasteboard: NSPasteboard, as ids: [UUID] = [], into folder: UUID? = nil) -> Bool {
         let drop = DropReader(pasteboard)
         guard !drop.ready.isEmpty || !drop.promises.isEmpty else { return false }
-        save(drop.ready, as: ids)
-        receive(drop.promises)
+        save(drop.ready, as: ids, into: folder)
+        receive(drop.promises, into: folder)
         onChange()
         return true
     }
 
     /// `source`: where texts and pictures among them come from.
-    func save(_ things: [Dropped], as ids: [UUID] = [], from source: String? = nil) {
+    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, into folder: UUID? = nil) {
+        let ids = things.indices.map { given.indices.contains($0) ? given[$0] : UUID() }
+        if let folder, !ids.isEmpty { put(ids, in: folder) }   // it knows them before they're there
         for (index, dropped) in things.enumerated() {
-            let stamp = nextStamp(), id = ids.indices.contains(index) ? ids[index] : UUID(), progress = Progress(totalUnitCount: -1)   // how long only posts can tell
+            let stamp = nextStamp(), id = ids[index], progress = Progress(totalUnitCount: -1)   // how long only posts can tell
             var arrival = dropped.arrival(id, stamp)
             arrival.progress = progress
             arriving.append(arrival)
@@ -209,7 +213,7 @@ final class Library {
         onChange()
     }
 
-    private func receive(_ promises: [DropReader.Promise]) {
+    private func receive(_ promises: [DropReader.Promise], into folder: UUID?) {
         guard !promises.isEmpty else { return }
         // AppKit wants one destination for all promises of a drag.
         let inbox = staging.appending(path: "Inbox-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -221,6 +225,7 @@ final class Library {
             promise.receiver.receivePromisedFiles(atDestination: inbox, options: [:], operationQueue: work) { [self] url, error in
                 let result = Result { try write(url, error, from: promise, stamp) }
                 DispatchQueue.main.async {
+                    if let folder, case .success(let item) = result { self.put([item.id], in: folder) }
                     self.finish(result, url.lastPathComponent, countsDown: isFirst)
                     isFirst = false
                 }
@@ -374,6 +379,82 @@ final class Library {
         }
         if let coordination { throw coordination }
         try copying.get()
+    }
+
+    // MARK: Folders, hiding, names
+
+    private func findPlaces() {
+        let folders = items.filter { $0.kind == .folder }, own = Set(folders.map(\.id))
+        places = Dictionary(folders.flatMap { folder in (folder.entries ?? []).filter { !own.contains($0) }.map { ($0, folder.id) } }, uniquingKeysWith: { first, _ in first })
+    }
+    /// What is in a folder, newest first.
+    func entries(of folder: UUID) -> [Item] { items.filter { places[$0.id] == folder } }
+
+    /// Makes a folder, in the place of the newest of what goes into it. Nil if it couldn't be written.
+    @discardableResult func makeFolder(of ids: [UUID], named name: String = "New Folder") -> UUID? {
+        let inside = items.filter { ids.contains($0.id) && $0.kind != .folder }
+        let folder = Item(id: UUID(), created: inside.first.map { $0.created.addingTimeInterval(0.0005) } ?? nextStamp(), kind: .folder, title: name, entries: inside.map(\.id))
+        let draft = staging.appending(path: folder.id.uuidString, directoryHint: .isDirectory), place = itemsFolder.appending(path: LibraryFolder.name(of: folder), directoryHint: .isDirectory)
+        do {
+            try fm.createDirectory(at: draft, withIntermediateDirectories: true)
+            try JSONEncoder().encode(folder).write(to: draft.appending(path: "item.json"))
+            try LibraryFolder.arrive(draft, at: place)
+        } catch {
+            try? fm.removeItem(at: draft)
+            onFailures([(name, error)])
+            return nil
+        }
+        folders[folder.id] = LibraryFolder.Found(item: folder, folder: place, changed: nil)
+        take(inside.map(\.id), outOfAllBut: folder.id)
+        items.insert(folder, at: items.firstIndex { $0.created < folder.created } ?? items.endIndex)
+        changes += 1
+        onChange()
+        return folder.id
+    }
+
+    /// Puts entries in a folder, or with nil out of the one they're in.
+    func put(_ ids: [UUID], in folder: UUID?) {
+        let ids = ids.filter { id in items.first { $0.id == id }?.kind != .folder }
+        if let folder {
+            guard let now = items.first(where: { $0.id == folder }), now.kind == .folder else { return }
+            // First there, then away from where they were: if something goes wrong in between, nothing is lost.
+            guard change(folder, { $0.entries = ids.filter { now.entries?.contains($0) != true } + (now.entries ?? []) }) else { return }
+        }
+        take(ids, outOfAllBut: folder)
+        onChange()
+    }
+    private func take(_ ids: [UUID], outOfAllBut folder: UUID?) {
+        for other in items where other.kind == .folder && other.id != folder && other.entries?.contains(where: ids.contains) == true {
+            change(other.id) { $0.entries?.removeAll(where: ids.contains) }
+        }
+    }
+    func hide(_ ids: [UUID], _ isHidden: Bool) {
+        for id in ids { change(id) { $0.hidden = isHidden ? true : nil } }
+        onChange()
+    }
+    func rename(_ id: UUID, _ title: String) {
+        change(id) { $0.title = title }
+        onChange()
+    }
+
+    /// Writes an item's record anew, in one step.
+    @discardableResult private func change(_ id: UUID, _ edit: (inout Item) -> Void) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
+        var item = items[index]
+        edit(&item)
+        guard item != items[index] else { return true }
+        let record = folder(of: item).appending(path: "item.json")
+        do {
+            let before = (try? fm.attributesOfItem(atPath: record.path))?[.modificationDate] as? Date
+            try JSONEncoder().encode(item).write(to: record, options: .atomic)
+            // A text newer than its record was edited since (ItemWriter). So the record stays as old as it was, and only just differs for whoever watches.
+            if let before { try? fm.setAttributes([.modificationDate: before.addingTimeInterval(0.01)], ofItemAtPath: record.path) }
+        } catch { onFailures([(item.title, error)]); return false }
+        items[index] = item
+        folders[id]?.item = item
+        folders[id]?.changed = nil
+        changes += 1
+        return true
     }
 
     // MARK: Deleting

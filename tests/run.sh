@@ -19,15 +19,15 @@ cp "$bin/Info.plist" "$app/Contents/Info.plist"
 for pair in "CFBundleExecutable $EXECUTABLE" "CFBundleIdentifier $IDENTIFIER"; do
   plutil -replace ${pair% *} -string ${pair#* } "$app/Contents/Info.plist"
 done
+# A Chromium browser, as Helium is, for the extension. It is fetched while the rest compiles.
+( mkdir "$tmp/npm"; cd "$tmp/npm"; npm install --silent --no-save playwright@1.56 > /dev/null; npx playwright install chromium > /dev/null
+  node -e 'console.log(require("playwright").chromium.executablePath())' > "$tmp/browser" ) & fetching=$!
 xcrun swiftc $flags -target "arm64-apple-macos$MIN_MACOS" -module-cache-path "$tmp/cache-app" \
   -o "$app/Contents/MacOS/$EXECUTABLE" "$bin"/Sources/**/*.swift & building=$!
 xcrun swiftc -parse-as-library -swift-version 5 -target "arm64-apple-macos$MIN_MACOS" -module-cache-path "$tmp/cache-mouse" \
   -o "$tmp/mouse" "$bin/tests/mouse.swift"
 wait $building
-
-# A Chromium browser, as Helium is, for the extension.
-( mkdir "$tmp/npm"; cd "$tmp/npm"; npm install --silent --no-save playwright@1.56 > /dev/null; npx playwright install chromium > /dev/null
-  node -e 'console.log(require("playwright").chromium.executablePath())' > "$tmp/browser" )
+wait $fetching
 mkdir "$tmp/pages"; node "$bin/tests/pages/make.mjs" "$tmp/pages"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=x.com -addext 'subjectAltName=DNS:x.com' -keyout "$tmp/key" -out "$tmp/cert" 2> /dev/null
 node "$bin/tests/pages/serve.mjs" "$tmp/pages" "$tmp/key" "$tmp/cert" & server=$!
@@ -35,13 +35,15 @@ codesign -s - --force "$app"
 
 good=1
 print '== Extension'
+NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/page.mjs" > "$tmp/page.txt" 2>&1 & page=$!   # at the same time as the other
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" || good=
-NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/page.mjs" || good=
+wait $page || good=
+cat "$tmp/page.txt"
 
 print '== Self-test'
 mkdir "$tmp/self"; cp -R "$bin/tests/stream" "$tmp/self/Stream"
 "$app/Contents/MacOS/$EXECUTABLE" --selftest "$tmp/self" & self=$!
-for _ in {1..180}; do [[ -f $tmp/self/result.txt ]] && break; sleep 0.5; done
+for _ in {1..240}; do [[ -f $tmp/self/result.txt ]] && break; sleep 0.5; done
 kill $self 2> /dev/null || true
 [[ -f $tmp/self/result.txt ]] || { print 'FAIL  the self-test never finished'; exit 1 }
 cat "$tmp/self/result.txt"; print

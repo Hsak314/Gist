@@ -19,7 +19,9 @@ final class PostSaver {
         var got: [String: Post.Media] = [:]
         let lock = NSLock(), all = DispatchGroup(), terms = Downloads.Terms(allowance: allowance)
         allowance.expect(photos: wanted.filter { $0.kind == .photo }.count)
-        progress.totalUnitCount = max(1, wanted.reduce(0) { $0 + ($1.kind == .video ? 20 : 1) })
+        let dressing = Progress(totalUnitCount: 1), looks: Int64 = post.original == nil ? 0 : 5
+        progress.totalUnitCount = max(1, wanted.reduce(0) { $0 + ($1.kind == .video ? 20 : 1) } + looks)
+        if looks > 0 { progress.addChild(dressing, withPendingUnitCount: looks) }
         for (index, one) in wanted.enumerated() {
             all.enter()
             let part = Progress(totalUnitCount: 1000)
@@ -32,6 +34,27 @@ final class PostSaver {
             }
         }
         all.wait()
+        if var look = post.original {
+            // Its pictures are there already, larger than the page showed them.
+            let here = Dictionary(got.compactMap { url, media in URL(string: url).flatMap { link in media.file.map { (Self.picture(link), $0) } } }, uniquingKeysWith: { first, _ in first })
+            try FileManager.default.createDirectory(at: folder.appending(path: Original.folder), withIntermediateDirectories: true)
+            let dressed = DispatchSemaphore(value: 0), count = Count(), old = look, page = post.url, title = post.headline
+            let open = Downloads.Terms(allowance: allowance, page: URL(string: page), onlyPublic: true)
+            var html = ""
+            Task.detached { [downloads] in
+                html = await old.dressed(title: title, at: page, file: { url in
+                    if let file = here[Self.picture(url)] { return file }
+                    return await downloads.part(url, as: "\(Original.folder)/\(String(format: "%03d", count.next()))", in: folder, open)
+                }, text: { url in try? await downloads.text(url, open) })
+                dressed.signal()
+            }
+            dressed.wait()
+            dressing.completedUnitCount = 1
+            look.html = html
+            try Data(look.html.utf8).write(to: folder.appending(path: Original.fileName))
+            post.originalWidth = look.width
+            post.original = nil
+        }
         try allowance.settle()
 
         func fill(_ entry: inout Post.Entry) {
@@ -47,5 +70,14 @@ final class PostSaver {
         for index in post.replies.indices { fill(&post.replies[index]) }
         try JSONEncoder().encode(post).write(to: folder.appending(path: Post.fileName))
         return post
+    }
+    private final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last = 0
+        func next() -> Int { lock.withLock { last += 1; return last } }
+    }
+    /// The same picture in any size: X's addresses differ only in what comes after its name.
+    private static func picture(_ url: URL) -> String {
+        url.host() == "pbs.twimg.com" && url.path.hasPrefix("/media/") ? url.deletingPathExtension().path : url.absoluteString
     }
 }

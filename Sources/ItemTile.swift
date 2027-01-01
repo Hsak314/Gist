@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
@@ -12,8 +13,8 @@ final class ItemTile: NSCollectionViewItem {
     fileprivate static let detailHeight: CGFloat = 14
 
     private var tile: TileView { view as! TileView }
-    private var request: QLThumbnailGenerator.Request?
-    private var isNew = true, isArriving = false
+    private var requests: [QLThumbnailGenerator.Request] = []
+    private var isArriving = false
     private static let pictures: NSCache<NSUUID, Picture> = {
         let cache = NSCache<NSUUID, Picture>()
         cache.countLimit = 300
@@ -25,15 +26,20 @@ final class ItemTile: NSCollectionViewItem {
     override var isSelected: Bool { didSet { showSelection() } }
     override var highlightState: NSCollectionViewItem.HighlightState { didSet { showSelection() } }
 
+    /// Something is about to be dropped into it.
+    var isTarget = false { didSet { if isTarget != oldValue { showSelection() } } }
+
     private func showSelection() {
-        tile.card.isSelected = highlightState == .forSelection || (isSelected && highlightState != .forDeselection)
+        tile.card.isSelected = isTarget || highlightState == .forSelection || (isSelected && highlightState != .forDeselection)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        if let request { QLThumbnailGenerator.shared.cancel(request) }
-        request = nil
+        requests.forEach(QLThumbnailGenerator.shared.cancel)
+        requests = []
         representedObject = nil
+        isTarget = false
+        tile.stopNaming()
     }
 
     /// Something that isn't saved yet: hovering, or on its way with its progress.
@@ -58,26 +64,52 @@ final class ItemTile: NSCollectionViewItem {
         tile.isHovering = false
     }
 
-    func show(_ item: Item, file: URL?, progress: Progress? = nil) {
-        isNew = representedObject as? UUID != item.id
+    /// `inside`: for a folder, its first entries. `isVeiled`: blurred, also when only its folder is hidden.
+    func show(_ item: Item, file: URL?, progress: Progress? = nil, inside: [Inside] = [], count: Int = 0, isVeiled: Bool = false) {
         representedObject = item.id
         tile.progress = progress
         tile.isHovering = false
         isArriving = false
-        let type = file.flatMap { try? $0.resourceValues(forKeys: [.contentTypeKey]).contentType }
+        let type = Self.type(of: file)
         tile.name.stringValue = item.title
-        tile.detail.stringValue = item.linked != nil && file == nil ? "Original not found" : Self.detail(item, type)
-        tile.toolTip = item.url ?? item.title
-        tile.setAccessibilityLabel("\(item.title), \(tile.detail.stringValue)")
-        switch item.kind {
-        case .link where item.post != nil || item.page != nil:
-            if let file { showPicture(item, file, type) } else { tile.card.content = .text(item.snippet.flatMap { $0.isEmpty ? nil : $0 } ?? item.title) }
-        case .link: tile.card.content = .link(host: item.url.flatMap(URL.init)?.host() ?? item.url ?? "")
-        case .text: tile.card.content = .text(item.snippet ?? "")
-        case .color: tile.card.content = .color(item.nsColor)
-        case .file: if let file { showPicture(item, file, type) } else { tile.card.content = .empty }
+        tile.detail.stringValue = item.kind == .folder ? (count == 0 ? "Folder · Empty" : "Folder · \(count) \(count == 1 ? "item" : "items")")
+            : item.linked != nil && file == nil ? "Original not found" : Self.detail(item, type)
+        // Nothing that says what it is where it can be read or heard by accident.
+        tile.toolTip = isVeiled ? nil : item.url ?? item.title
+        tile.setAccessibilityLabel(isVeiled ? "Hidden \(item.kind == .folder ? "folder" : "item")" : "\(item.title), \(tile.detail.stringValue)")
+        tile.isVeiled = isVeiled
+        tile.behind = item.kind == .folder ? 2 : 0   // also with fewer in it: that's how a folder is recognised
+        tile.isStack = item.kind == .folder
+        guard item.kind == .folder else { return fill(tile.card, item, file, isVeiled: isVeiled) }
+        for (index, card) in ([tile.card] + tile.back).enumerated() {
+            if inside.indices.contains(index) { fill(card, inside[index].item, inside[index].file, isVeiled: isVeiled || inside[index].item.isHidden); continue }
+            card.shown = nil
+            card.isVeiled = isVeiled
+            card.content = index == 0 ? .emptyFolder : .empty
         }
     }
+    struct Inside { let item: Item, file: URL? }
+
+    private static func type(of file: URL?) -> UTType? { file.flatMap { try? $0.resourceValues(forKeys: [.contentTypeKey]).contentType } }
+
+    /// Shows the thing itself on a card.
+    private func fill(_ card: CardView, _ item: Item, _ file: URL?, isVeiled: Bool) {
+        let isNew = card.shown != item.id, type = Self.type(of: file)
+        card.shown = item.id
+        card.isVeiled = isVeiled
+        switch item.kind {
+        case .link where item.post != nil || item.page != nil:
+            if let file { showPicture(card, item, file, type, isNew) } else { card.content = .text(item.snippet.flatMap { $0.isEmpty ? nil : $0 } ?? item.title) }
+        case .link: card.content = .link(host: item.url.flatMap(URL.init)?.host() ?? item.url ?? "")
+        case .text: card.content = .text(item.snippet ?? "")
+        case .color: card.content = .color(item.nsColor)
+        case .file: if let file { showPicture(card, item, file, type, isNew) } else { card.content = .empty }
+        case .folder: card.content = .emptyFolder
+        }
+    }
+
+    /// Lets the owner type a new name in the tile. `done` gets it, or nil if it stays.
+    func rename(_ done: @escaping (String?) -> Void) { tile.startNaming(done) }
 
     /// The tile itself follows the pointer. AppKit's own version only knows items made of its standard image and text views.
     override var draggingImageComponents: [NSDraggingImageComponent] {
@@ -96,6 +128,7 @@ final class ItemTile: NSCollectionViewItem {
         case .link: return item.post.map { $0 == Post.Site.x.rawValue ? "Post on X" : "Post on Reddit" } ?? "Link"
         case .text: return item.origin.map { "Text · \($0)" } ?? "Text"
         case .color: return "Color"
+        case .folder: return "Folder"
         case .file:
             let kind = type?.localizedDescription.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "File"
             if item.linked != nil { return "Link · \(kind)" }
@@ -103,42 +136,42 @@ final class ItemTile: NSCollectionViewItem {
         }
     }
 
-    private func showPicture(_ item: Item, _ file: URL, _ type: UTType?) {
+    private func showPicture(_ card: CardView, _ item: Item, _ file: URL, _ type: UTType?, _ isNew: Bool) {
         if let picture = Self.pictures.object(forKey: item.id as NSUUID) {
-            tile.card.content = .picture(picture)
+            card.content = .picture(picture)
             return
         }
-        if isNew { tile.card.content = .empty }   // else what it showed while it was being saved stays until the picture is ready
+        if isNew { card.content = .empty }   // else what it showed while it was being saved stays until the picture is ready
         guard LibraryFolder.isHere(file) else {   // only in iCloud so far: opening it downloads it, looking at the library doesn't
             var box = CGRect(x: 0, y: 0, width: 128, height: 128)
-            if let icon = NSWorkspace.shared.icon(for: type ?? .data).cgImage(forProposedRect: &box, context: nil, hints: nil) { tile.card.content = .picture(Picture(image: icon, style: .icon)) }
+            if let icon = NSWorkspace.shared.icon(for: type ?? .data).cgImage(forProposedRect: &box, context: nil, hints: nil) { card.content = .picture(Picture(image: icon, style: .icon)) }
             return
         }
         // Folders and apps are recognised by their icon; everything else may have a preview.
         let isFolder = type?.conforms(to: .folder) == true || type?.conforms(to: .application) == true
-        if isFolder { return showIcon(item, file) }
+        if isFolder { return showIcon(card, item, file) }
         let request = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: 320, height: 320),
                                                    scale: view.window?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
-        self.request = request
-        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] thumbnail, _ in
+        requests.append(request)
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self, weak card] thumbnail, _ in
             DispatchQueue.main.async {
-                guard let self, self.representedObject as? UUID == item.id else { return }
-                guard let image = thumbnail?.cgImage else { return self.showIcon(item, file) }
+                guard let self, let card, card.shown == item.id else { return }
+                guard let image = thumbnail?.cgImage else { return self.showIcon(card, item, file) }
                 let fills = type?.conforms(to: .image) == true || type?.conforms(to: .movie) == true
-                self.keep(Picture(image: image, style: fills ? .fill : .page), for: item)
+                self.keep(Picture(image: image, style: fills ? .fill : .page), for: item, on: card)
             }
         }
     }
 
-    private func showIcon(_ item: Item, _ file: URL) {
+    private func showIcon(_ card: CardView, _ item: Item, _ file: URL) {
         var box = CGRect(x: 0, y: 0, width: 128, height: 128)
         guard let icon = NSWorkspace.shared.icon(forFile: file.path).cgImage(forProposedRect: &box, context: nil, hints: nil) else { return }
-        keep(Picture(image: icon, style: .icon), for: item)
+        keep(Picture(image: icon, style: .icon), for: item, on: card)
     }
 
-    private func keep(_ picture: Picture, for item: Item) {
+    private func keep(_ picture: Picture, for item: Item, on card: CardView) {
         Self.pictures.setObject(picture, forKey: item.id as NSUUID)
-        tile.card.content = .picture(picture)
+        card.content = .picture(picture)
     }
 }
 
@@ -149,8 +182,33 @@ final class Picture {
     init(image: CGImage, style: Style) { self.image = image; self.style = style }
 }
 
-final class TileView: NSView {
+final class TileView: NSView, NSTextFieldDelegate {
     let card = CardView()
+    /// Behind the card of a folder: its next entries, of which the upper edges show.
+    private(set) lazy var back = [CardView(), CardView()]
+    var behind = 0 {
+        didSet {
+            guard behind != oldValue else { return }
+            for (index, one) in back.enumerated() {
+                if index >= behind { one.removeFromSuperview() } else if one.superview == nil { addSubview(one, positioned: .below, relativeTo: index == 0 ? card : back[0]) }
+                one.isInStack = true
+            }
+            needsLayout = true
+        }
+    }
+    var isStack = false { didSet { if isStack != oldValue { card.isInStack = isStack; needsLayout = true } } }
+    private static let step: CGFloat = 8
+
+    /// Its words, blurred (the cards blur themselves).
+    private let veil = NSImageView()
+    var isVeiled = false {
+        didSet {
+            name.isHidden = isVeiled
+            detail.isHidden = isVeiled
+            veil.isHidden = !isVeiled
+            needsLayout = true
+        }
+    }
     let name = NSTextField(wrappingLabelWithString: "")
     let detail = NSTextField(labelWithString: "")
     private let bar = NSProgressIndicator()
@@ -188,7 +246,10 @@ final class TileView: NSView {
 
     // With another app in front, one press selects or drags at once, as in Finder, and a drag leaves this window where it is.
     // macOS asks the view under the pointer, so that has to be the tile and not one of its parts.
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return isNaming && hit.isDescendant(of: name) ? hit : self
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
 
@@ -206,7 +267,10 @@ final class TileView: NSView {
         detail.lineBreakMode = .byTruncatingTail
         bar.style = .bar
         bar.isHidden = true
-        [card, name, detail, bar].forEach(addSubview)
+        veil.imageScaling = .scaleNone
+        veil.isHidden = true
+        name.delegate = self
+        [card, name, detail, veil, bar].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -214,12 +278,70 @@ final class TileView: NSView {
 
     override func layout() {
         super.layout()
-        card.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ItemTile.cardHeight(for: bounds.width))
+        // A stack takes the same room as a single card: the front one is a little lower for the edges behind it.
+        let height = ItemTile.cardHeight(for: bounds.width), down = isStack ? Self.step * 2 : 0
+        card.frame = CGRect(x: 0, y: down, width: bounds.width, height: height - down)
+        for (index, one) in back.prefix(behind).enumerated() {
+            let in_ = Self.step * CGFloat(index + 1)
+            one.frame = CGRect(x: in_, y: down - in_, width: bounds.width - in_ * 2, height: height - down)
+        }
         bar.frame = CGRect(x: 14, y: card.frame.maxY - 24, width: bounds.width - 28, height: 12)
         // The detail line follows the name, so one-line names don't leave a gap.
         let nameHeight = min(ItemTile.nameHeight, name.sizeThatFits(CGSize(width: bounds.width - 8, height: 100)).height)
         name.frame = CGRect(x: 4, y: card.frame.maxY + 8, width: bounds.width - 8, height: nameHeight)
         detail.frame = CGRect(x: 4, y: name.frame.maxY + 2, width: bounds.width - 8, height: ItemTile.detailHeight)
+        if isNaming { name.frame = CGRect(x: 4, y: card.frame.maxY + 6, width: bounds.width - 8, height: 20) }
+        guard isVeiled else { return }
+        veil.frame = CGRect(x: 0, y: card.frame.maxY + 1, width: bounds.width, height: bounds.height - card.frame.maxY)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            veil.image = Blur.picture(veil.frame.size, strength: 7) {
+                name.cell?.draw(withFrame: name.frame.offsetBy(dx: 0, dy: -veil.frame.minY), in: name)
+                detail.cell?.draw(withFrame: detail.frame.offsetBy(dx: 0, dy: -veil.frame.minY), in: detail)
+            }
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if isVeiled { needsLayout = true }
+    }
+
+    // MARK: Naming
+
+    private var named: ((String?) -> Void)?
+    private var isNaming: Bool { named != nil }
+    func startNaming(_ done: @escaping (String?) -> Void) {
+        guard !isVeiled, let window else { return done(nil) }
+        named = done
+        before = name.stringValue
+        name.isEditable = true
+        name.drawsBackground = true
+        name.backgroundColor = .textBackgroundColor
+        name.maximumNumberOfLines = 1
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window.makeFirstResponder(name)
+        name.currentEditor()?.selectAll(nil)
+    }
+    private var before = ""
+    func stopNaming(_ keeps: Bool = false) {
+        guard let done = named else { return }
+        named = nil
+        let new = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        name.abortEditing()
+        name.isEditable = false
+        name.isSelectable = false
+        name.drawsBackground = false
+        name.maximumNumberOfLines = 2
+        let isNew = keeps && !new.isEmpty && new != before
+        name.stringValue = isNew ? new : before
+        needsLayout = true
+        done(isNew ? new : nil)
+    }
+    func controlTextDidEndEditing(_ notification: Notification) { stopNaming(true) }   // ⏎, or a click elsewhere
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        stopNaming()
+        return true
     }
 
     /// Drawn from the layers, because the card's picture exists only there.
@@ -238,11 +360,17 @@ final class TileView: NSView {
 /// The rounded picture area of a tile.
 final class CardView: NSView {
     enum Content {
-        case empty, picture(Picture), link(host: String), text(String), color(NSColor)
+        case empty, emptyFolder, picture(Picture), link(host: String), text(String), color(NSColor)
     }
 
     var content: Content = .empty { didSet { contentChanged() } }
     var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
+    /// The item on it. Pictures that arrive late are for this one or for none.
+    var shown: UUID?
+    /// Nothing behind it shows through.
+    var isInStack = false { didSet { if isInStack != oldValue { needsDisplay = true } } }
+    /// Blurred beyond recognition. A picture of its own, not a filter: that would be missing from the picture that is dragged.
+    var isVeiled = false { didSet { if isVeiled != oldValue { contentChanged() } } }
 
     private static let radius: CGFloat = 10
     private let clip = CALayer()      // holds the picture, cut to the card's corners
@@ -262,19 +390,21 @@ final class CardView: NSView {
         for layer in [clip, outline] { layer.cornerRadius = Self.radius; layer.cornerCurve = .continuous }
         clip.addSublayer(picture)
         outline.zPosition = 1
-        symbol.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 30, weight: .medium))
-        symbol.contentTintColor = .controlAccentColor
         label.isSelectable = false
         label.cell?.truncatesLastVisibleLine = true
         [symbol, label].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private static let link = NSImage(systemSymbolName: "link", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 30, weight: .medium))
+    private static let folder = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 34, weight: .regular))
+
     private func contentChanged() {
         symbol.isHidden = true
         label.isHidden = true
+        if case .emptyFolder = content { symbol.image = Self.folder; symbol.contentTintColor = .tertiaryLabelColor } else { symbol.image = Self.link; symbol.contentTintColor = .controlAccentColor }
         switch content {
+        case .emptyFolder: symbol.isHidden = false
         case .link(let host):
             symbol.isHidden = false
             label.isHidden = false
@@ -305,14 +435,17 @@ final class CardView: NSView {
         outline.frame = bounds
         layoutPicture()
         CATransaction.commit()
-        if case .link = content {
+        let isEmpty = if case .emptyFolder = content { true } else { false }
+        if !symbol.isHidden {
             let size = symbol.intrinsicContentSize
-            symbol.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: (bounds.midY - size.height / 2 - 10).rounded(),
+            symbol.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: (bounds.midY - size.height / 2 - (isEmpty ? 0 : 10)).rounded(),
                                   width: size.width, height: size.height)
             label.frame = CGRect(x: 10, y: symbol.frame.maxY + 8, width: bounds.width - 20, height: 15)
         } else {
             label.frame = bounds.insetBy(dx: 12, dy: 10)
         }
+        for part in [symbol, label] { part.alphaValue = isVeiled ? 0 : 1 }
+        if isVeiled { needsDisplay = true }   // what is blurred has its size now
     }
 
     private func layoutPicture() {
@@ -359,10 +492,70 @@ final class CardView: NSView {
                 picture.shadowRadius = 2
                 picture.shadowOffset = CGSize(width: 0, height: 1)
             }
-        case .empty, .link: break
+        case .empty, .emptyFolder, .link: break
         }
-        clip.backgroundColor = fill.cgColor
+        layer?.cornerRadius = Self.radius
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = isInStack ? NSColor.windowBackgroundColor.cgColor : nil
+        clip.backgroundColor = isVeiled ? nil : fill.cgColor
+        clip.contents = nil
+        picture.isHidden = isVeiled
+        if isVeiled, bounds.width > 1 {
+            clip.contents = Blur.picture(bounds.size, strength: 16, fill: fill, isClosed: true) { drawContent() }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
         outline.borderColor = (isSelected ? NSColor.controlAccentColor : .separatorColor).cgColor
         outline.borderWidth = isSelected ? 3 : 1
+    }
+
+    /// The same as the layers show, to be blurred.
+    private func drawContent() {
+        switch content {
+        case .picture(let shown):
+            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            var place = picture.frame
+            if shown.style != .page {   // fills its place, or fits in it
+                let size = CGSize(width: shown.image.width, height: shown.image.height), ways = [place.width / size.width, place.height / size.height]
+                let scale = shown.style == .fill ? ways.max()! : ways.min()!
+                place = CGRect(x: place.midX - size.width * scale / 2, y: place.midY - size.height * scale / 2, width: size.width * scale, height: size.height * scale)
+            }
+            context.saveGState()
+            context.translateBy(x: place.minX, y: place.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(shown.image, in: CGRect(origin: .zero, size: place.size))
+            context.restoreGState()
+        case .text: label.cell?.draw(withFrame: label.frame, in: label)
+        case .link:
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(ovalIn: symbol.frame).fill()
+            label.cell?.draw(withFrame: label.frame, in: label)
+        case .emptyFolder:
+            NSColor.tertiaryLabelColor.setFill()
+            symbol.frame.fill()
+        case .empty, .color: break
+        }
+    }
+}
+
+/// Makes things unrecognisable. Drawn at a quarter of the size first, which alone loses every letter and face, and then blurred.
+enum Blur {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// `strength`: in points. `isClosed`: goes on up to its edges, instead of fading out there.
+    static func picture(_ size: CGSize, strength: CGFloat, fill: NSColor? = nil, isClosed: Bool = false, _ draw: () -> Void) -> NSImage? {
+        let scale: CGFloat = 0.25, width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard width > 1, height > 1, let small = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        small.interpolationQuality = .medium
+        small.translateBy(x: 0, y: CGFloat(height))
+        small.scaleBy(x: scale, y: -scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: small, flipped: true)
+        if let fill { fill.setFill(); CGRect(origin: .zero, size: size).insetBy(dx: -8, dy: -8).fill(using: .sourceOver) }
+        draw()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let drawn = small.makeImage() else { return nil }
+        let area = CGRect(x: 0, y: 0, width: width, height: height), sharp = CIImage(cgImage: drawn)
+        let soft = (isClosed ? sharp.clampedToExtent() : sharp).applyingGaussianBlur(sigma: strength * scale).cropped(to: area)
+        return context.createCGImage(soft, from: area).map { NSImage(cgImage: $0, size: size) }
     }
 }

@@ -344,6 +344,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(!window.isOriginal && window.window?.contentView === window.reader && window.reader?.texts.first?.string == "A walk", "own look: and back to Reader")
             window.close()
         } else { check(false, "own look: saved") }
+        let own = await drop("post with its own look", postDrag(String(tweet("https://video.twimg.com/amplify_video/5/pl/main.m3u8?tag=1").dropLast()) + looks, "https://x.com/ada/status/5")).first
+        if let own, let saved = library.post(of: own) { try await postChecks(saved, library.content(of: own)) } else { check(false, "post with its own look: saved") }
 
         func comic(_ name: String, _ count: Int) -> String {
             let leaves = (1...count).map { #"{"page":"https://site.example/\#(name)/\#($0)/","small":"https://site.example/small/\#($0)t.png"}"# }.joined(separator: ",")
@@ -517,6 +519,175 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         library.delete([gone.id])
         let afterDelete = try Library(root: folder.appending(path: "After"), folder: library.itemsFolder)
         check(!library.items.contains(gone) && afterDelete.items == library.items, "delete: gone, the rest intact")
+        if let items = controller?.items { try await folderChecks(library, items) }
+    }
+
+    // MARK: A post's window
+
+    @MainActor private func postChecks(_ saved: Post, _ content: URL) async throws {
+        check(saved.originalWidth == 1000 && saved.original == nil && fm.fileExists(atPath: content.appending(path: Original.fileName).path), "post: X's own look is beside it")
+        func open(_ post: Post, _ folder: URL) -> PostWindowController {
+            let window = PostWindowController(post, folder: folder, complete: { $0(nil); return Progress() }, onClose: {})
+            window.showWindow(nil)
+            return window
+        }
+        func said(_ view: NSView?) -> [String] { view.map { [$0.accessibilityLabel()].compactMap { $0 } + $0.subviews.flatMap(said) } ?? [] }
+        let window = open(saved, content)
+        window.show(original: false)
+        let says = said(window.reader)
+        check(["7 likes", "1 retweets", "2 replies", "9 views"].allSatisfy(says.contains), "post: its window shows the numbers")
+        check(window.window?.toolbar != nil, "post: its window has the switch for X's own look")
+        window.show(original: true)
+        for _ in 0..<200 where !window.own.isShown { try await Task.sleep(for: .milliseconds(50)) }
+        let seen = (try? await window.own.web.evaluateJavaScript("document.querySelector('h1').textContent + getComputedStyle(document.querySelector('h1')).color")).map { "\($0)" } ?? "nothing"
+        check(window.isOriginal && window.window?.contentView === window.own.web && seen == "Own lookrgb(1, 2, 3)", "post: X's own look is shown (\(seen))")
+        window.show(original: false)
+        check(window.reader != nil && window.window?.contentView === window.reader, "post: and back to Reader")
+        window.close()
+
+        // Several large photos and a video below each other, as cameras make them: 12 megapixels each
+        let folder = samples.appending(path: "Large post"), film = saved.main.media.first?.file ?? ""
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.copyItem(at: content.appending(path: film), to: folder.appending(path: "film.mp4"))
+        for (n, size) in [(4000, 3000), (3000, 4000), (4000, 3000)].enumerated() { try Self.large(size.0, size.1).write(to: folder.appending(path: "\(n).jpg")) }
+        var long = saved
+        long.originalWidth = nil
+        long.main.media = (0..<3).map { Post.Media(kind: .photo, url: "", file: "\($0).jpg") } + [Post.Media(kind: .video, url: "", file: "film.mp4", width: 160, height: 90)]
+        long.replies = (0..<20).map { _ in saved.replies[0] }
+        let many = open(long, folder)
+        guard let view = many.reader, let inside = many.window else { return check(false, "post with several pictures: opens") }
+        check(inside.toolbar == nil, "post without X's own look: no switch")
+        try await Task.sleep(for: .milliseconds(600))
+        let places = (view.pictures as [NSView] + view.films as [NSView]).map { $0.convert($0.bounds, to: view.paper) }
+        check(places.count == 4 && zip(places, places.dropFirst()).allSatisfy { $0.maxY < $1.minY } && places.allSatisfy { $0.height > 200 && $0.height <= 560 }, "post with several pictures: below each other, each fits the window (\(places.map { Int($0.height) }))")
+        try draw("post", dark: false, in: inside, size: nil)
+        // As a fast hand scrolls, 60 times a second. What counts is how long the app is busy each time: over 16 ms can be seen.
+        var busy: [Double] = [], late: [Double] = [], top: CGFloat = 0
+        var seenPictures = Set<Int>()
+        while top < view.paper.frame.height - view.contentSize.height {
+            top += 40
+            let start = CACurrentMediaTime()
+            view.scroll(to: top)
+            inside.displayIfNeeded()
+            CATransaction.flush()
+            let end = CACurrentMediaTime()
+            busy.append((end - start) * 1000)
+            try await Task.sleep(for: .milliseconds(12))
+            late.append((CACurrentMediaTime() - end) * 1000 - 12)
+            for (n, picture) in view.pictures.enumerated() where picture.isLoaded && view.contentView.bounds.contains(CGPoint(x: 100, y: places[n].midY)) { seenPictures.insert(n) }
+        }
+        let middle = busy.sorted()[busy.count / 2]
+        check(view.contentView.bounds.maxY >= view.paper.frame.height - 1 && seenPictures == [0, 1, 2], "post with several pictures: scrolls to its end, and every picture is there in time (\(seenPictures.count) of 3)")
+        check(middle < 8 && busy.max()! < 100, "post with several pictures: scrolling is smooth (\(busy.count) steps, mostly \(String(format: "%.1f", middle)) ms, at most \(Int(busy.max()!)) ms; the app then held up for at most \(Int(late.max()!)) ms)")
+        view.scroll(to: places[3].minY - 60)
+        try await Task.sleep(for: .milliseconds(800))
+        try draw("post-film", dark: true, in: inside, size: nil)
+        let before = view.contentView.bounds.minY
+        view.update(long)
+        check(view.contentView.bounds.minY == before, "post: stays where it is when something missing has arrived")
+        many.close()
+    }
+
+    /// A photo with much to unpack.
+    private static func large(_ width: Int, _ height: Int) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32)!
+        let bytes = rep.bitmapData!
+        for y in 0..<height {
+            let row = bytes + y * width * 4
+            memset(row, Int32(60 + y * 160 / height), width * 4)
+            for x in stride(from: 0, to: width, by: 7) { row[x * 4] = UInt8(truncatingIfNeeded: x &* 31 &+ y &* 17) }
+            for x in 0..<width { row[x * 4 + 3] = 255 }
+        }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85])!
+    }
+
+    // MARK: Folders and hiding
+
+    @MainActor private func folderChecks(_ library: Library, _ items: ItemsViewController) async throws {
+        func settle() async { try? await Task.sleep(for: .milliseconds(400)) }
+        func again(_ name: String) throws -> Library { try Library(root: folder.appending(path: name), folder: library.itemsFolder) }
+        func tile(_ id: UUID) -> ItemTile? {
+            guard let index = items.shown.firstIndex(where: { $0.id == id }) else { return nil }
+            let path = IndexPath(item: index, section: 0)
+            items.grid.scrollToItems(at: [path], scrollPosition: .centeredVertically)
+            items.grid.layoutSubtreeIfNeeded()
+            return items.grid.item(at: path) as? ItemTile
+        }
+        func view(_ id: UUID) -> TileView? { tile(id)?.view as? TileView }
+        let before = items.shown.map(\.id), pictured = library.items.filter { $0.file?.hasSuffix(".png") == true || $0.page != nil }
+        guard pictured.count > 4 else { return check(false, "folders: enough to put in") }
+        let three = Array(pictured.prefix(3)), ids = three.map(\.id)
+        guard let trip = library.makeFolder(of: ids, named: "Trip") else { return check(false, "folder: made") }
+        await settle()
+        let expected = before.compactMap { $0 == ids[0] ? trip : ids.contains($0) ? nil : $0 }
+        check(items.shown.map(\.id) == expected, "folder: in the place of the newest in it, and what is in it isn't beside it")
+        check(view(trip)?.detail.stringValue == "Folder · 3 items" && view(trip)?.behind == 2, "folder: a stack that says how many are in it (\(view(trip)?.detail.stringValue ?? "no tile"))")
+        try await Task.sleep(for: .seconds(1))   // previews
+        try draw("folder", dark: false)
+        let second = try again("Folders 1")
+        check(second.items == library.items && second.entries(of: trip).map(\.id) == ids, "folder: the same after reopening and on another Mac")
+
+        library.put([pictured[3].id], in: trip)
+        check(library.entries(of: trip).count == 4 && !items.shown.contains { $0.id == pictured[3].id }, "folder: one more goes in")
+        library.put([pictured[3].id], in: nil)
+        check(items.shown.map(\.id) == expected, "folder: and out, back to where it was")
+        let other = library.makeFolder(of: [ids[0]], named: "Other")
+        check(other.map { library.places[ids[0]] == $0 && library.entries(of: trip).count == 2 } == true, "folder: an item is in one folder at a time")
+        if let other {
+            library.put([other], in: trip)
+            check(library.places[other] == nil && library.entries(of: trip).count == 2, "folder: none inside another")
+            library.put([ids[0]], in: trip)
+            await settle()
+            check(view(other)?.detail.stringValue == "Folder · Empty", "folder: an empty one stays")
+            library.delete([other])
+        }
+        library.rename(trip, "Lisbon")
+        check(try again("Folders 2").items.first { $0.id == trip }?.title == "Lisbon" && view(trip)?.name.stringValue == "Lisbon", "folder: renamed")
+        library.save([.text("Straight into the folder", rich: nil)], into: trip)
+        for _ in 0..<500 where library.saving > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let straight = library.items.first { $0.title == "Straight into the folder" }
+        check(straight.map { library.places[$0.id] == trip } == true && !items.shown.contains { $0.id == straight?.id }, "folder: what was dropped on it is in it")
+
+        // Inside it
+        if let index = items.shown.firstIndex(where: { $0.id == trip }) { items.grid.onOpen(IndexPath(item: index, section: 0)) }
+        await settle()
+        check(items.inside == trip && Set(items.shown.map(\.id)) == Set(ids + [straight?.id].compactMap { $0 }) && controller?.window?.title == "Lisbon", "folder: opens, and the window has its name")
+        try draw("folder-open", dark: true)
+        items.grid.onEscape()
+        check(items.inside == nil && items.shown.map(\.id) == expected && controller?.window?.title != "Lisbon", "folder: esc leads back")
+
+        // Hiding
+        let secret = pictured[3], record = library.content(of: secret).deletingLastPathComponent().appending(path: "item.json")
+        func date() -> Date? { (try? fm.attributesOfItem(atPath: record.path))?[.modificationDate] as? Date }
+        let old = date()
+        library.hide([secret.id], true)
+        await settle()
+        check(view(secret.id)?.isVeiled == true && view(secret.id)?.name.isHidden == true && view(secret.id)?.detail.isHidden == true, "hidden: its tile is blurred, its words too")
+        check(view(secret.id)?.toolTip == nil && view(secret.id)?.accessibilityLabel() == "Hidden item", "hidden: nothing says what it is")
+        check(try again("Folders 3").items.first { $0.id == secret.id }?.isHidden == true, "hidden: stays hidden after reopening")
+        check(date().flatMap { now in old.map { abs(now.timeIntervalSince($0)) < 0.1 } } == true, "hidden: its record keeps its date, by which edited texts are known")
+        let all = items.shown, text = all.first { $0.kind == .text }, color = all.first { $0.kind == .color }, link = all.first { $0.kind == .link && $0.post == nil && $0.page == nil }
+        let some = [text, color, link].compactMap { $0?.id }
+        library.hide(some + [trip], true)
+        await settle()
+        check(view(trip)?.accessibilityLabel() == "Hidden folder", "hidden: a folder too")
+        try draw("hidden", dark: false)
+        try draw("hidden-dark", dark: true)
+        items.query = "straight folder"
+        await settle()
+        check(straight.flatMap { view($0.id) }?.isVeiled == true, "hidden: what is in a hidden folder is blurred when it's found")
+        library.hide(some + [trip, secret.id], false)
+        await settle()
+        check(straight.flatMap { view($0.id) }?.isVeiled == false, "shown again: everything can be seen")
+        items.query = "lisbon"
+        await settle()
+        check(items.shown.contains { $0.id == trip }, "search: finds folders by their name")
+        items.query = ""
+        await settle()
+        check(view(secret.id)?.name.isHidden == false && view(secret.id)?.toolTip != nil && library.items.allSatisfy { !$0.isHidden }, "shown again: with its words")
+
+        library.delete([trip])
+        check(items.shown.filter { $0.id != straight?.id }.map(\.id) == before && library.items.contains { $0.id == straight?.id }, "folder deleted: what was in it is where it was")
     }
 
     // MARK: Adding from other apps (the keys, the copying and the panel itself: tests/mouse.swift)

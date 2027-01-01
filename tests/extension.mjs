@@ -9,7 +9,7 @@ execFileSync('node', [`${here}pages/make.mjs`, made]);
 let failed = 0, changed = '';   // changed: which of X's sites, the ones whose data the extension can't read
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) failed++; };
 const browser = await chromium.launch(), context = await browser.newContext();
-await context.addInitScript(['ask', 'post'].map(n => readFileSync(`${here}../extension/${n}.js`, 'utf8')).join('\n'));
+await context.addInitScript(['ask', 'look', 'post'].map(n => readFileSync(`${here}../extension/${n}.js`, 'utf8')).join('\n'));
 await context.route('**/*', route => {
   const url = route.request().url(), file = url.includes('/graphql/') ? `TweetDetail${changed}.json` : changed && url.includes('x.com') ? `x${changed}.html` : url.includes('reddit.com') ? 'reddit.html' : 'x.html';
   if (route.request().resourceType() !== 'document' && !url.includes('/graphql/')) return route.abort();
@@ -94,6 +94,23 @@ check(silent?.main.media.some(m => m.url === 'https://video.twimg.com/ext_tw_vid
 check(silent?.main.views === 21e6, `X since late 2026: 21M views are 21 million (${silent?.main.views})`);
 await page.evaluate(() => history.pushState({}, '', '/bob/status/7')); await handle().waitFor(); await drag(handle());
 check(await page.getByText('Only the link').count() === 1, 'the handle says so when only the link came along');
+
+changed = '-data';   // X's data since late 2026, and a page whose buttons don't say how many
+await page.goto('https://x.com/ada_x/status/3000'); await page.waitForFunction(() => document.title === 'Ready'); await page.waitForTimeout(600);
+const p4 = (await drag(handle())).post;
+check(p4?.main.likes === 45 && p4.main.reposts === 7 && p4.reposts === 7 && p4.replyCount === 12 && p4.main.views === 1207 && p4.main.created === 1798452000000, `X's new data: likes, reposts with quotes, replies, views, date (${JSON.stringify([p4?.main.likes, p4?.reposts, p4?.replyCount, p4?.main.views])})`);
+check(p4?.main.text === 'Three pictures & https://example.com/cats' && p4.main.media.length === 4 && p4.main.media[0].url === 'https://pbs.twimg.com/media/a1.jpg?name=orig' && p4.main.media[3].url === 'https://video.twimg.com/ext_tw_video/5/big.mp4', "X's new data: text, all pictures in full size, the best video");
+check(p4?.quote?.text === 'The quoted one' && p4.quote.likes === 3, "X's new data: the quoted post");
+check(p4?.replies.map(r => `${r.text} ${r.likes}`).join() === 'First answer 2,Second answer 1', "X's new data: its replies, and no other post");
+const look = p4?.original;
+check(look?.html.includes('Three pictures') && look.html.includes('First answer') && look.html.includes('gist:') && look.sheets.some(s => s.css?.includes('.card')) && look.body.some(([n]) => n === 'class'), "X's own look: the post, its replies and its styles");
+check(look && !/Menu|Trending|Your words|Drag to Gist|<script|onclick/.test(look.html), "X's own look: no menus, suggestions, answer box, or scripts");
+await page.evaluate(() => { document.querySelector('[data-engagement-action="like"] button').setAttribute('aria-label', 'Like'); document.querySelector('[data-engagement-action="like"] button').textContent = ''; });
+await page.evaluate(() => history.pushState({}, '', '/eve/status/3009')); await page.waitForTimeout(700);
+const p5 = (await drag(handle())).post;
+check(p5?.main.likes === 88 && p5.reposts === 1200 && p5.replyCount === 4, `X without its data: the numbers beside the symbols, or on their row (${JSON.stringify([p5?.main.likes, p5?.reposts, p5?.replyCount])})`);
+await page.evaluate(() => [...document.documentElement.children].find(e => e.textContent === 'Drag to Gist').remove()); await page.evaluate(() => document.body.append('x')); await page.waitForTimeout(700);
+check(await handle().count() === 1, 'the handle comes back when X draws its page anew');
 
 await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 await press(page);
