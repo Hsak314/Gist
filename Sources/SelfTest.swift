@@ -715,10 +715,10 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(library.folderTree.map(\.depth) == [0, 1, 2] && !library.canPut(other, in: deep), "a folder doesn't go into itself, nor into one in it")
             check(try again("Folders 4").folderTree.map(\.folder.id) == [trip, other, deep], "folders in folders: the same after reopening")
             await settle()
-            check(rows() == ["-All", "-Trip"], "sidebar: All, and the folders (\(rows()))")
+            check(rows() == ["All", "Trip"], "sidebar: All, and the folders (\(rows()))")
             items.go(to: deep)
             await settle()
-            check(rows() == ["-All", "-Trip", "--Other", "---Deep"] && outline.selectedRow == 3 && items.shown.map(\.id) == [ids[1]], "sidebar: shows where the open folder is (\(rows()), \(outline.selectedRow))")
+            check(rows() == ["All", "Trip", "-Other", "--Deep"] && outline.selectedRow == 3 && items.shown.map(\.id) == [ids[1]], "sidebar: shows where the open folder is (\(rows()), \(outline.selectedRow))")
             try draw("sidebar", dark: false)
             try draw("sidebar-dark", dark: true)
             outline.selectRowIndexes([1], byExtendingSelection: false)
@@ -765,13 +765,13 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         // How much is left of a page of text, and of a picture that is black on one side and white on the other
         func range(_ draw: () -> Void) -> Int {
             let size = CGSize(width: 200, height: 150)
-            guard let image = Blur.picture(size, strength: 60, fill: .white, isClosed: true, film: .systemGray.withAlphaComponent(0.25), draw)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 255 }
+            guard let image = Blur.picture(size, strength: 90, fill: .white, isClosed: true, film: .systemGray.withAlphaComponent(0.35), draw)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 255 }
             let rep = NSBitmapImageRep(cgImage: image), all = (0..<rep.pixelsWide).flatMap { x in (0..<rep.pixelsHigh).map { y in Int((rep.colorAt(x: x, y: y)?.redComponent ?? 0) * 255) } }
             return (all.max() ?? 255) - (all.min() ?? 0)
         }
         let words = range { NSColor.black.setFill(); for y in stride(from: 10, to: 80, by: 14) { CGRect(x: 10, y: CGFloat(y), width: 120, height: 9).fill() } }
         let halves = range { NSColor.black.setFill(); CGRect(x: 0, y: 0, width: 100, height: 150).fill() }
-        check(words < 90 && halves < 160, "the blur: only a soft mix of colours is left (\(words), \(halves) of 255)")
+        check(words < 30 && halves < 120, "the blur: only a soft mix of colours is left (\(words), \(halves) of 255)")
 
         // Hiding
         let secret = pictured[3], record = library.content(of: secret).deletingLastPathComponent().appending(path: "item.json")

@@ -65,7 +65,7 @@ final class ItemsWindowController: NSWindowController, NSWindowDelegate, NSToolb
 
     private static let callsItem = NSToolbarItem.Identifier("Calls")
     private static let folderItem = NSToolbarItem.Identifier("NewFolder")
-    private static let toolbarItems = [.toggleSidebar, .flexibleSpace, folderItem, .sidebarTrackingSeparator, NSToolbarItem.Identifier("Back"), .flexibleSpace, callsItem, .init("Search")]
+    private static let toolbarItems = [.toggleSidebar, .sidebarTrackingSeparator, NSToolbarItem.Identifier("Back"), .flexibleSpace, folderItem, callsItem, .init("Search")]
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {

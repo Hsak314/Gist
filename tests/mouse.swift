@@ -3,14 +3,15 @@ import AVFoundation
 
 /// Opens Bin with four saved items, then drags them into this program's window and double-clicks them, with real mouse
 /// events, and drags a post into it from a browser with the extension. Run by run.sh:
-///   mouse <Bin's app> <its library folder> <Chromium> <extension folder> <temporary folder> [blocked: only the keys, while Bin has no Accessibility]
+///   mouse <Bin's app> <its library folder> <Chromium> <extension folder> <temporary folder> blocked | panel | window
+/// blocked: the keys, while Bin has no Accessibility. panel: adding from other apps with them. window: everything else.
 @main
 enum Mouse {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let test = Test(app: URL(filePath: CommandLine.arguments[1]), library: URL(filePath: CommandLine.arguments[2]))
-        Thread.detachNewThread { CommandLine.arguments.last == "blocked" ? test.blocked() : test.run() }
+        Thread.detachNewThread { CommandLine.arguments.last == "blocked" ? test.blocked() : test.run(CommandLine.arguments.last == "panel") }
         withExtendedLifetime(test) { app.run() }
     }
 }
@@ -127,13 +128,43 @@ final class Test {
         return drop
     }
 
-    func press(_ key: CGKeyCode, _ flags: CGEventFlags) {
+    func press(_ key: CGKeyCode, _ flags: CGEventFlags, rest: Double = 0.7) {
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
             event.flags = flags
             event.post(tap: .cghidEventTap)
         }
-        pause(0.7)
+        pause(rest)
+    }
+
+    /// Films part of the screen, and prints one picture with every frame in which something changed, as an animation is over before a picture is taken.
+    func film(_ name: String, _ area: CGRect, _ steps: () -> Void) -> Int {
+        let file = CommandLine.arguments[5] + "/\(name).mov", capture = Process()
+        capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
+        capture.arguments = ["-v", "-x", "-V5", file]
+        try? capture.run()
+        pause(1.5)
+        steps()
+        capture.waitUntilExit()
+        let film = AVURLAsset(url: URL(filePath: file)), frames = AVAssetImageGenerator(asset: film)
+        (frames.requestedTimeToleranceBefore, frames.requestedTimeToleranceAfter) = (.zero, .zero)
+        var last = Data(), kept: [CGImage] = []
+        for n in 0..<300 where kept.count < 48 {
+            guard let whole = try? frames.copyCGImage(at: CMTime(value: CMTimeValue(n), timescale: 60), actualTime: nil) else { continue }
+            let scale = CGFloat(whole.width) / NSScreen.screens[0].frame.width
+            guard let part = whole.cropping(to: CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale)),
+                  let small = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { continue }
+            small.draw(part, in: CGRect(x: 0, y: 0, width: 64, height: 48))
+            let now = Data(bytes: small.data!, count: 64 * 48)
+            if last.isEmpty || zip(now, last).contains(where: { abs(Int($0) - Int($1)) > 5 }) { kept.append(part); last = now }
+        }
+        let wide = 300, high = Int(300 * area.height / area.width), rows = (kept.count + 5) / 6
+        guard rows > 0, let sheet = CGContext(data: nil, width: wide * 6, height: high * rows, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { print("no film of \(name)"); return 0 }
+        for (n, one) in kept.enumerated() { sheet.draw(one, in: CGRect(x: n % 6 * wide, y: (rows - 1 - n / 6) * high, width: wide - 4, height: high - 4)) }
+        if let data = NSBitmapImageRep(cgImage: sheet.makeImage()!).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) {
+            print("SHOT \(name)\n\(data.base64EncodedString(options: .lineLength76Characters))\nENDSHOT")
+        }
+        return kept.count
     }
 
     /// Prints a picture of part of the screen, for whoever reads the log to look at (base64, between SHOT and ENDSHOT).
@@ -292,7 +323,6 @@ final class Test {
         func ask(_ name: String) {
             pressKeys()
             check(until(5) { panel() != nil }, "the keys, \(name): the panel opens")
-            if name == "text" { for n in 1...4 { shot("arriving-\(n)", CGRect(x: 0, y: 0, width: 1100, height: 760)) } }
             pause(2)
             shot("capture-\(name)", CGRect(x: 0, y: 0, width: 1100, height: 760))
         }
@@ -309,18 +339,32 @@ final class Test {
         open(report)
         check(front("com.apple.TextEdit"), "TextEdit is in front")
         press(0, .maskCommand)   // ⌘A
+        let frames = film("glass", CGRect(x: 240, y: 120, width: 544, height: 430)) {
+            pressKeys()
+            _ = until(5) { panel() != nil }
+            pause(1.5)
+            press(53, [])   // esc
+        }
+        check(frames > 6, "the keys: the panel materializes, and dissolves (\(frames) frames)")
+        check(until(3) { panel() == nil }, "the keys, then esc: gone")
         ask("text")
         check(board.string(forType: .string) == "Mine", "the keys: the clipboard is as it was (\(board.string(forType: .string) ?? "empty"))")
         press(53, [])   // esc
         check(until(3) { panel() == nil } && records("Pears are in season").isEmpty, "the keys, then esc: nothing is added")
         check(front("com.apple.TextEdit"), "the keys, then esc: the other app is still in front")
         ask("text-again")
-        press(36, [])   // ⏎
+        press(36, [], rest: 0.1)   // ⏎
+        let isLeaving = panel() != nil
         press(7, [])    // and at once an x, while the panel dissolves
-        for name in ["leaving-1", "leaving-2"] { shot(name, CGRect(x: 0, y: 0, width: 1100, height: 760)) }
         check(until { !records("Pears are in season").isEmpty }, "the keys, then ⏎: the selected text is added")
-        press(0, .maskCommand); press(8, .maskCommand)
-        check(until(3) { board.string(forType: .string) == "x" }, "typing right after ⏎: the other app gets it (\(board.string(forType: .string) ?? "nothing"))")
+        func typed() -> String {
+            guard let edit = DispatchQueue.main.sync(execute: { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.processIdentifier }) else { return "no TextEdit" }
+            var field: CFTypeRef?, value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(edit), kAXFocusedUIElementAttribute as CFString, &field) == .success, let field else { return "nothing focused" }
+            AXUIElementCopyAttributeValue(field as! AXUIElement, kAXValueAttribute as CFString, &value)
+            return value as? String ?? "nothing"
+        }
+        check(isLeaving && until(3) { typed().lowercased() == "x" }, "typing right after ⏎, while it dissolves: the other app gets it (\(isLeaving), \(typed()))")
         let text = records("Pears are in season").first?.item
         check(text?["kind"] as? String == "text" && (text?["url"] as? String)?.hasSuffix("/Report.txt") == true, "the keys: a text remembers its document (\(text?["url"] ?? "nothing"))")
 
@@ -416,6 +460,7 @@ final class Test {
         pause(1)
         drag(from: target, to: tile(2)) { shot("folder-drop", bin) }   // one further: it is shown first while it hovers
         check(until { inside().count == 4 && inside().contains(id("From elsewhere")) }, "esc leads back, and something from another app can be dropped on the folder")
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))   // the other app was in front
         sidebar()
         click(tile(3))
         press(37, .maskCommand)   // ⌘L
@@ -479,6 +524,7 @@ final class Test {
         check(until { inside("trip").contains(deep) }, "drag a folder onto another: into it")
         if let to = row("deep") { drag(from: target, to: to) { shot("sidebar-drop", bin) } }
         check(until { inside("deep").count == 1 }, "something from another app can be dropped on a folder in the sidebar")
+        click(CGPoint(x: bin.midX, y: bin.minY + 20))
         if let to = row("All") { click(to) }
         let first = CGPoint(x: bin.minX + 320, y: bin.minY + 130)
         if let to = row("trip") { drag(from: first, to: to) }   // the one just dropped
@@ -512,7 +558,7 @@ final class Test {
         finish()
     }
 
-    func run() {
+    func run(_ isPanel: Bool) {
         do {
             try save(0, ["kind": "file", "title": "Letter.txt"], file: "Letter.txt", "Dear Bin")
             try save(1, ["kind": "text", "title": "A quote", "snippet": "A quote"], file: "Text.txt", "A quote")
@@ -538,6 +584,15 @@ final class Test {
         check(true, "Bin opens (\(bin))")
         self.process = pid() ?? 0
         shot("opened", bin)
+        if isPanel {
+            press(45, [.maskCommand, .maskShift])   // ⇧⌘N, for the panel to offer
+            pause(1)
+            press(36, [])
+            check(until { records("\"kind\":\"folder\"").count == 1 }, "⇧⌘N: a folder")
+            capture(self.process)
+            check(kill(self.process, 0) == 0, "Bin is still running")
+            finish()
+        }
         press(1, [.maskCommand, .maskControl])   // ⌃⌘S: without the sidebar there are four tiles beside each other
         pause(1.5)
 
@@ -723,11 +778,6 @@ final class Test {
         folders()
         click(tile(3), times: 2)
         check(until(30) { running("com.apple.TextEdit") }, "double-click a file: TextEdit opens")
-        click(CGPoint(x: bin.midX, y: bin.minY + 20))
-        press(45, [.maskCommand, .maskShift])   // ⇧⌘N, for the panel to offer
-        pause(1)
-        press(36, [])
-        capture(pid() ?? 0)
         check(pid().map { kill($0, 0) == 0 } == true, "Bin is still running")
         finish()
     }

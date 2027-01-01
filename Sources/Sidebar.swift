@@ -49,6 +49,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         view = scroll
         reload()

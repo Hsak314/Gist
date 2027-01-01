@@ -13,7 +13,7 @@ Code is written and tested in the cloud, here. The owner's Mac only does the fin
    height, looks, and what Reader keeps. GitHub runs it by itself (workflow Sites; its log names each page and why it needs a look). What
    you fix there also gets a small made-up page in `tests/page.mjs`.
 3. Update **State** below, and **Decisions** for big ones. Commit code and notes together.
-4. `bash send.sh` pushes the branch. GitHub's Mac compiles it, runs `tests/run.sh` and, if all passes, moves `main` to it.
+4. `bash send.sh` pushes the branch. Two of GitHub's Macs compile it, each run half of `tests/run.sh` (`checks`, `window`) and, if all passes, moves `main` to it.
    No pull request needed. `bash send.sh wait` says how it went. It failed: fix, commit, send again.
    No Mac free there and the owner wants it now: `bash send.sh here` on their Mac compiles it, runs nothing, and moves `main`.
 5. Tell the owner what to try, what wasn't tested, and the line that puts the dev version on their Mac: in the private repository

@@ -1,10 +1,12 @@
 #!/bin/zsh
 # Uses Bin as a person would: its self-test, then a simulated mouse on the real app (mouse.swift).
+#   run.sh checks   the extension, the self-test, and adding from other apps with the keys
+#   run.sh window   everything else a mouse does. Both at once, each on a Mac of its own, take half as long
 # Only on GitHub's throwaway Macs: it fills the app's library, moves the mouse and opens other apps.
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
 [[ ${GITHUB_ACTIONS:-} == true ]] || { print -u2 'Only for GitHub: it takes over the mouse and the library.'; exit 2 }
-bin=${0:A:h:h}
+bin=${0:A:h:h} part=${1:?checks or window}
 # As in the signed build, except for optimizing.
 APP_NAME=Gist EXECUTABLE=Gist IDENTIFIER=local.gist.mac MIN_MACOS=27.0
 flags=( -parse-as-library -swift-version 5 -module-name Gist -Onone )
@@ -34,6 +36,7 @@ node "$bin/tests/pages/serve.mjs" "$tmp/pages" "$tmp/key" "$tmp/cert" & server=$
 codesign -s - --force "$app"
 
 good=1
+if [[ $part == checks ]]; then
 print '== Extension'
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/page.mjs" > "$tmp/page.txt" 2>&1 & page=$!   # at the same time as the other
 NODE_PATH="$tmp/npm/node_modules" node "$bin/tests/extension.mjs" || good=
@@ -49,15 +52,19 @@ kill $self 2> /dev/null || true
 cat "$tmp/self/result.txt"; print
 tail -1 "$tmp/self/result.txt" | grep -q '^ALL PASS' || good=
 
+fi
+
 defaults write $IDENTIFIER ToldAboutCapture -bool YES
 mouse=( "$tmp/mouse" "$app" "$HOME/Library/Application Support/$IDENTIFIER" "$(<$tmp/browser)" "$bin/extension" "$tmp" )
-print '== The keys without Accessibility'
-$mouse blocked || good=
-pkill -x $EXECUTABLE || true
-for _ in {1..50}; do pgrep -x $EXECUTABLE > /dev/null || break; sleep 0.1; done
+if [[ $part == checks ]]; then
+  print '== The keys without Accessibility'
+  $mouse blocked || good=
+  pkill -x $EXECUTABLE || true
+  for _ in {1..50}; do pgrep -x $EXECUTABLE > /dev/null || break; sleep 0.1; done
+fi
 
 # As the owner does in System Settings: the app may read what is selected in others. These Macs let their own list be changed.
 sudo -n sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier) values ('kTCCServiceAccessibility', '$IDENTIFIER', 0, 2, 4, 1, 'UNUSED')" || print 'Accessibility could not be turned on'
-print '== Mouse'
-$mouse || good=
+print "== Mouse, $part"
+if [[ $part == checks ]]; then $mouse panel || good=; else $mouse window || good=; fi
 [[ -n $good ]]

@@ -9,12 +9,16 @@ concurrency:
   cancel-in-progress: true
 jobs:
   mac:
-    name: On a Mac
+    name: On a Mac (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, window]
     runs-on: xcode-27
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
-      - run: zsh tests/run.sh
+      - run: zsh tests/run.sh ${{ matrix.part }}
   finish:
     name: Say how it went
     needs: mac
@@ -35,13 +39,13 @@ jobs:
           fetch-depth: 0
       - run: |
           git config user.name GitHub; git config user.email actions@users.noreply.github.com
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "On a Mac") | .steps | length' > steps.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '[.jobs[] | select(.name | startswith("On a Mac")) | .steps | length] | min' > steps.txt
           if [ "$GOOD" != true ] && [ "$(cat steps.txt)" = 0 ]; then
             echo "NO MAC. GitHub had none free, so nothing was tested; no test failed. Send it again: git commit --allow-empty -m Again && bash send.sh" > said.txt
           elif [ "$GOOD" != true ]; then
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' | head -1)
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id')
             { echo "FAILED. main stays as it was."; echo
-              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //' | grep -v sandbox_extension | grep -E ' error: |^FAIL|FAILED|^ok ' | tail -c 6000; } > said.txt
+              for id in $ids; do gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //' | grep -v sandbox_extension | grep -E ' error: |^FAIL|FAILED|^ok ' | tail -c 6000; done; } > said.txt
           elif [ "$REF" = refs/heads/main ]; then echo "PASSED. This is main." > said.txt
           elif git push -q origin "$SHA:refs/heads/main"; then echo "PASSED, and main is this now." > said.txt
           else echo "FAILED. The tests passed, but main changed meanwhile. Run send.sh again." > said.txt; fi

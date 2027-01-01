@@ -500,7 +500,7 @@ final class CardView: NSView {
         clip.contents = nil
         picture.isHidden = isVeiled
         if isVeiled, bounds.width > 1 {
-            clip.contents = Blur.picture(bounds.size, strength: max(bounds.width, bounds.height) * 0.3, fill: fill, isClosed: true, film: .systemGray.withAlphaComponent(0.25)) { drawContent() }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            clip.contents = Blur.picture(bounds.size, strength: max(bounds.width, bounds.height) * 0.45, fill: fill, isClosed: true, film: .systemGray.withAlphaComponent(0.35)) { drawContent() }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         outline.borderColor = (isSelected ? NSColor.controlAccentColor : .separatorColor).cgColor
         outline.borderWidth = isSelected ? 3 : 1
@@ -536,7 +536,7 @@ final class CardView: NSView {
 }
 
 /// Makes things unrecognisable: only a soft mix of their colours is left. Drawn at a quarter of the size first, which alone loses every letter
-/// and face, and then blurred over a third of its width, so that no shape and no line of a text is left either.
+/// and face, and then blurred over half of its width, so that no shape and no line of a text is left either.
 enum Blur {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
