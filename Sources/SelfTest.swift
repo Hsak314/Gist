@@ -562,23 +562,49 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(places.count == 4 && zip(places, places.dropFirst()).allSatisfy { $0.maxY < $1.minY } && places.allSatisfy { $0.height > 200 && $0.height <= 560 }, "post with several pictures: below each other, each fits the window (\(places.map { Int($0.height) }))")
         try draw("post", dark: false, in: inside, size: nil)
         // As a fast hand scrolls, 60 times a second. What counts is how long the app is busy each time: over 16 ms can be seen.
-        var busy: [Double] = [], late: [Double] = [], top: CGFloat = 0
+        /// Each step's milliseconds, and how long the app was held up after one at most.
+        func scroll(_ view: NSScrollView, in window: NSWindow, _ step: () -> Void = {}) async throws -> (middle: Double, most: Double, late: Double) {
+            var busy: [Double] = [], late = 0.0, top: CGFloat = 0
+            while top < (view.documentView?.frame.height ?? 0) - view.contentSize.height {
+                top += 40
+                let start = CACurrentMediaTime()
+                view.contentView.scroll(to: CGPoint(x: 0, y: min(top, view.documentView!.frame.height - view.contentSize.height)))
+                view.reflectScrolledClipView(view.contentView)
+                window.displayIfNeeded()
+                CATransaction.flush()
+                let end = CACurrentMediaTime()
+                busy.append((end - start) * 1000)
+                try await Task.sleep(for: .milliseconds(12))
+                late = max(late, (CACurrentMediaTime() - end) * 1000 - 12)
+                step()
+            }
+            return (busy.sorted()[busy.count / 2], busy.max()!, late)
+        }
+        // GitHub's Macs aren't equally fast. So first the least there can be: as many pictures and labels, and nothing else.
+        let plainWindow = NSWindow(contentRect: inside.frame, styleMask: [.titled], backing: .buffered, defer: false), plain = NSScrollView(frame: view.bounds), paper = Paper()
+        plainWindow.isReleasedWhenClosed = false
+        plain.hasVerticalScroller = true
+        paper.frame = CGRect(x: 0, y: 0, width: view.contentSize.width, height: view.paper.frame.height)
+        for place in places {
+            let one = NSImageView(frame: place), image = NSImage(size: CGSize(width: place.width, height: place.height), flipped: false) { NSColor.systemTeal.setFill(); $0.fill(); return true }
+            image.cacheMode = .always
+            one.image = image
+            paper.addSubview(one)
+        }
+        for n in 0..<80 { let label = NSTextField(labelWithString: "Label \(n)"); label.setFrameOrigin(CGPoint(x: 20 + 200 * CGFloat(n % 2), y: places[3].maxY + 40 * CGFloat(n / 2))); paper.addSubview(label) }
+        plain.documentView = paper
+        plainWindow.contentView = plain
+        plainWindow.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        let least = try await scroll(plain, in: plainWindow)
+        plainWindow.close()
         var seenPictures = Set<Int>()
-        while top < view.paper.frame.height - view.contentSize.height {
-            top += 40
-            let start = CACurrentMediaTime()
-            view.scroll(to: top)
-            inside.displayIfNeeded()
-            CATransaction.flush()
-            let end = CACurrentMediaTime()
-            busy.append((end - start) * 1000)
-            try await Task.sleep(for: .milliseconds(12))
-            late.append((CACurrentMediaTime() - end) * 1000 - 12)
+        let times = try await scroll(view, in: inside) {
             for (n, picture) in view.pictures.enumerated() where picture.isLoaded && view.contentView.bounds.contains(CGPoint(x: 100, y: places[n].midY)) { seenPictures.insert(n) }
         }
-        let middle = busy.sorted()[busy.count / 2]
         check(view.contentView.bounds.maxY >= view.paper.frame.height - 1 && seenPictures == [0, 1, 2], "post with several pictures: scrolls to its end, and every picture is there in time (\(seenPictures.count) of 3)")
-        check(middle < 8 && busy.max()! < 100, "post with several pictures: scrolling is smooth (\(busy.count) steps, mostly \(String(format: "%.1f", middle)) ms, at most \(Int(busy.max()!)) ms; the app then held up for at most \(Int(late.max()!)) ms)")
+        func ms(_ value: Double) -> String { String(format: "%.1f", value) }
+        check(times.middle < max(8, least.middle * 1.5 + 2) && times.most < 100, "post with several pictures: scrolling is smooth (mostly \(ms(times.middle)) ms a step, at most \(Int(times.most)); the app then held up for at most \(Int(times.late)) ms. With nothing but pictures and labels, this Mac takes \(ms(least.middle)), at most \(Int(least.most)))")
         view.scroll(to: places[3].minY - 60)
         try await Task.sleep(for: .milliseconds(800))
         try draw("post-film", dark: true, in: inside, size: nil)
