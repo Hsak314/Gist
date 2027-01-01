@@ -1,17 +1,18 @@
 import AVKit
 
 /// A saved post, from its saved copy only, in one of two looks: PostView, or X's own. Links open in the browser.
-final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, CutButtons {
     private var post: Post
     private let folder: URL
     private let complete: (@escaping (Post?) -> Void) -> Progress
     private let onClose: () -> Void
     private(set) var reader: PostView?
-    private(set) lazy var own = OriginalLook(folder)
+    private(set) lazy var own = OriginalLook(folder, without: cutter.cut)
+    private(set) var cutter: Cutter!
     private(set) var isOriginal = false
     private var isClosed = false
 
-    init(_ post: Post, folder: URL, complete: @escaping (@escaping (Post?) -> Void) -> Progress, onClose: @escaping () -> Void) {
+    init(_ post: Post, folder: URL, cut: [[String]]? = nil, keep: @escaping ([[String]]) -> Void = { _ in }, complete: @escaping (@escaping (Post?) -> Void) -> Progress, onClose: @escaping () -> Void) {
         self.post = post
         self.folder = folder
         self.complete = complete
@@ -24,13 +25,22 @@ final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window.center()
         super.init(window: window)
         window.delegate = self
-        if post.originalWidth != nil {
-            let toolbar = NSToolbar(identifier: "Post")
-            toolbar.displayMode = .iconOnly
-            toolbar.delegate = self
-            window.toolbar = toolbar
-            window.toolbarStyle = .unified
+        cutter = Cutter(cut, in: window, keep: keep)
+        cutter.view = { [weak self] in self.flatMap { $0.reader ?? ($0.isOriginal ? $0.own.web : nil) } }
+        cutter.show = { [weak self] in
+            self?.reader?.show(without: $0, closing: $1)
+            if self?.isOriginal == true { self?.own.show(without: $0, closing: $1) }
         }
+        cutter.changed = { [weak self] in
+            guard let self, let window = self.window else { return }
+            Cutter.arrange(window.toolbar, isOn: cutter.isOn, hasCut: !cutter.cut.isEmpty)
+            window.subtitle = cutter.isOn ? Cutter.says : ""
+        }
+        let toolbar = NSToolbar(identifier: post.originalWidth == nil ? "Post" : "Post in Two Looks")
+        toolbar.displayMode = .iconOnly
+        toolbar.delegate = self
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         show(original: UserDefaults.standard.bool(forKey: Self.choice))
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -47,20 +57,23 @@ final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolba
             window?.contentView = own.web
             own.load()
         } else {
-            let view = PostView(post, folder: folder) { [weak self] in self?.tryAgain() }
+            let view = PostView(post, without: cutter.cut, folder: folder) { [weak self] in self?.tryAgain() }
             reader = view
             window?.contentView = view
         }
         window?.makeFirstResponder(window?.contentView)
+        cutter.place()
     }
+    @objc func removeParts(_ sender: Any?) { cutter.turn(on: !cutter.isOn) }
+    @objc func restoreParts(_ sender: Any?) { cutter.restoreAll() }
     @objc private func look(_ sender: NSToolbarItemGroup) {
         UserDefaults.standard.set(sender.selectedIndex == 1, forKey: Self.choice)
         show(original: sender.selectedIndex == 1)
     }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, OriginalLook.item] }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, OriginalLook.item] }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace] + (post.originalWidth == nil ? [] : [OriginalLook.item]) + [Cutter.restore, Cutter.button] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, OriginalLook.item, Cutter.restore, Cutter.button] }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
-        OriginalLook.choice(isOriginal, self, #selector(look))
+        id == OriginalLook.item ? OriginalLook.choice(isOriginal, self, #selector(look)) : Cutter.item(id, self)
     }
 
     private func tryAgain() {

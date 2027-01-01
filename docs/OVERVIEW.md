@@ -32,6 +32,8 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Parts.swift` | What Reader and the view of a post are drawn with (AppKit): text, pictures, videos, in a column that scrolls. Opens pictures off the main thread and makes players only when it rests. |
 | `PageView.swift` | Reader: puts a page together from them. Also only a comic's pages, opened from a miniature in its site's own look. |
 | `OriginalLook.swift` | Shows a page or post in its site's own look, and the switch for it. |
+| `Cut.swift` | Taking parts out of pages and posts: what they're called, choosing them with the pointer, closing the gap, and both looks without them. |
+| `Dust.swift` | The part that is taken out turns to dust (Metal, compiled when first used). |
 | `FileDrag.swift` | Dragging one picture or video out of an open page or post. |
 | `PageWindow.swift` | Shows a saved page. |
 | `Downloads.swift` | Downloads files, for posts and pages; asks Redgifs for theirs. |
@@ -71,6 +73,9 @@ Aliases and symbolic links save the real thing.
 **What is kept besides:** in `item.json` `note` and `from` (app, window, address); `Screenshot.heic`; `Raw/` with every type the other app put on the clipboard, a page's source
 (`Page source.txt`, without scripts) and a post's data as the site sent it (`Post data.json`, `Post source.txt`). Nothing reads `Raw/` yet: it's for what may be made of it. Since extension 2.8 every part
 of a page has the same number in both looks: `k` in `page.json`, `data-gist` in `Original.html`.
+
+**Parts taken out:** `cut` in `item.json`, one list of names per step (`Cut.swift` says which). `page.json`, `post.json` and `Original.html` stay whole; the looks leave these parts out.
+A text is changed itself, so that other apps get it as it is now; how it was is in `Whole/` beside `Content/` until it's restored, and `cut` only says so. An older version shows everything.
 
 **Search:** `Search/<id>.json` beside `Staging/`, always on this Mac: the words of an item and what its first pictures show. Read again when the item's main
 file changed or `Search.version` went up; can be deleted at any time.

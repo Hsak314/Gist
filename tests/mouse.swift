@@ -180,6 +180,30 @@ final class Test {
     }
 
     /// Prints a picture of part of the screen, for whoever reads the log to look at (base64, between SHOT and ENDSHOT).
+    /// A part of an app's windows, as macOS describes it to those who can't see: its place, once it's there.
+    func part(_ pid: pid_t, _ seconds: Double = 10, _ fits: @escaping (_ role: String, _ words: [String]) -> Bool) -> CGRect? {
+        func value(_ element: AXUIElement, _ name: String) -> AnyObject? {
+            var value: AnyObject?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        func look(_ element: AXUIElement, _ depth: Int) -> AXUIElement? {
+            guard depth < 40 else { return nil }
+            if fits(value(element, kAXRoleAttribute) as? String ?? "", [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { value(element, $0) as? String }) { return element }
+            for one in value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { if let found = look(one, depth + 1) { return found } }
+            return nil
+        }
+        var found: CGRect?
+        _ = until(seconds) {
+            guard let windows = value(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement], let one = windows.lazy.compactMap({ look($0, 0) }).first else { return false }
+            var place = CGPoint.zero, size = CGSize.zero
+            guard let at = value(one, kAXPositionAttribute), let large = value(one, kAXSizeAttribute) else { return false }
+            AXValueGetValue(at as! AXValue, .cgPoint, &place)
+            AXValueGetValue(large as! AXValue, .cgSize, &size)
+            found = CGRect(origin: place, size: size)
+            return true
+        }
+        return found
+    }
     @discardableResult func shot(_ name: String, _ area: CGRect) -> Data? {
         let file = CommandLine.arguments[5] + "/\(name).jpg", capture = Process()
         capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
@@ -249,7 +273,11 @@ final class Test {
         NSGraphicsContext.current = nil
         try picture.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "tree.png"))
         let words = "Many words follow here, and they say something about the walk. "
-        let page = #"{"version":1,"url":"https://site.example/walk","title":"A walk","site":"The Site","author":"Ada","published":1798452000000,"content":[{"t":"media","m":0,"a":"A tree"},{"t":"p","c":["\#(words)\#(words)See ",{"t":"a","h":"https://site.example/more","c":["another page"]}," and ",{"t":"strong","c":["bold"]}," or ",{"t":"em","c":["slanted"]}," words, or ",{"t":"code","c":["code()"]},"."]},{"t":"h2","c":["What to bring"]},{"t":"ul","c":[{"t":"li","c":["Shoes. \#(words)\#(words)"]},{"t":"li","c":["Water",{"t":"ol","c":[{"t":"li","c":["Cold"]},{"t":"li","c":["Warm"]}]}]}]},{"t":"blockquote","c":[{"t":"p","c":["\#(words)\#(words)"]}]},{"t":"pre","c":["let a = 1\nlet b = 2"]},{"t":"table","c":[{"t":"tr","c":[{"t":"th","c":["Day"]},{"t":"th","c":["Distance"]}]},{"t":"tr","c":[{"t":"td","c":["Monday"]},{"t":"td","c":["12 km"]}]}]},{"t":"div","s":"person","c":[{"t":"media","m":0},{"t":"div","s":"name","c":[{"t":"strong","c":["Bob"]},{"t":"p","c":["A comment. \#(words)"]}]},{"t":"div","s":"button","c":[{"t":"a","h":"https://site.example/bob","c":["Subscribe"]}]}]},{"t":"media","m":1}],"media":[{"kind":"photo","url":"https://site.example/tree.png","file":"tree.png"},{"kind":"photo","url":"https://site.example/gone.png","problem":"site.example answered 404"}]}"#
+        let page = #"{"version":1,"url":"https://site.example/walk","title":"A walk","site":"The Site","author":"Ada","published":1798452000000,"content":[{"t":"media","m":0,"a":"A tree"},{"t":"p","c":["\#(words)\#(words)See ",{"t":"a","h":"https://site.example/more","c":["another page"]}," and ",{"t":"strong","c":["bold"]}," or ",{"t":"em","c":["slanted"]}," words, or ",{"t":"code","c":["code()"]},"."]},{"t":"h2","c":["What to bring"]},{"t":"ul","c":[{"t":"li","c":["Shoes. \#(words)\#(words)"]},{"t":"li","c":["Water",{"t":"ol","c":[{"t":"li","c":["Cold"]},{"t":"li","c":["Warm"]}]}]}]},{"t":"blockquote","c":[{"t":"p","c":["\#(words)\#(words)"]}]},{"t":"pre","c":["let a = 1\nlet b = 2"]},{"t":"table","c":[{"t":"tr","c":[{"t":"th","c":["Day"]},{"t":"th","c":["Distance"]}]},{"t":"tr","c":[{"t":"td","c":["Monday"]},{"t":"td","c":["12 km"]}]}]},{"t":"div","s":"person","c":[{"t":"media","m":0},{"t":"div","s":"name","c":[{"t":"strong","c":["Bob"]},{"t":"p","c":["A comment. \#(words)"]}]},{"t":"div","s":"button","c":[{"t":"a","h":"https://site.example/bob","c":["Subscribe"]}]}]},{"t":"media","m":1}],"media":[{"kind":"photo","url":"https://site.example/tree.png","file":"tree.png"},{"kind":"photo","url":"https://site.example/gone.png","problem":"site.example answered 404"}],"originalWidth":820}"#
+        try Data("""
+        <!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body { margin: 0; font: 20px Georgia; background: #f4efe4 } div { margin: 20px; padding: 20px; height: 140px; background: #b3422f; color: #fff } p { margin: 20px }</style></head>
+        <body><main data-gist="1"><h1 data-gist="5" style="margin: 20px; font-size: 24px; height: 30px">A walk</h1><div data-gist="7"><b data-gist="8">Subscribe to our newsletter!</b> You will not regret it.</div><p data-gist="9">Here the walk begins.</p><p data-gist="10">And here it ends.</p></main></body></html>
+        """.utf8).write(to: folder.appending(path: "Original.html"))
         try Data(page.utf8).write(to: folder.appending(path: "page.json"))
     }
     func film(_ file: URL) throws {
@@ -481,7 +509,9 @@ final class Test {
             one.waitUntilExit()
         }
         check(front("local.gist.letters"), "an app for mail is in front")
-        pause(2)
+        let letters = DispatchQueue.main.sync { NSRunningApplication.runningApplications(withBundleIdentifier: "local.gist.letters").first?.processIdentifier ?? 0 }
+        check(part(letters, 40) { $1.contains("Ada") } != nil, "its message is there to read")
+        pause(0.5)
         ask("email")
         press(36, [])
         check(until { !records("Plums on Friday").isEmpty }, "the keys in an app for mail, nothing selected: the open message is added")
@@ -755,7 +785,7 @@ final class Test {
             shot("post", view)
             func front() -> String? { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
             let before = front()
-            click(CGPoint(x: view.minX + 80, y: view.minY + 65))
+            click(CGPoint(x: view.minX + 80, y: view.minY + 92))
             check(until(20) { front() != before }, "click the author's name: a browser opens (\(front() ?? "none"))")
             pause(2)
             DispatchQueue.main.sync { _ = process?.activate(); NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
@@ -783,7 +813,8 @@ final class Test {
             func brightness() -> CGFloat {   // of the middle of the film
                 shot("film", view).flatMap(NSBitmapImageRep.init(data:)).flatMap { $0.colorAt(x: $0.pixelsWide / 2, y: $0.pixelsHigh * 220 / Int(view.height))?.usingColorSpace(.deviceRGB)?.redComponent } ?? 0
             }
-            let line = view.minY + 100 + 315 - 24, from = CGPoint(x: view.minX + 132, y: line)
+            let top = part(self.process, 5) { role, _ in role == kAXScrollAreaRole }?.minY ?? view.minY + 32   // below the buttons
+            let line = top + 68 + 315 - 24, from = CGPoint(x: view.minX + 132, y: line)
             move(to: CGPoint(x: view.midX, y: view.minY + 220))
             let before = brightness()
             move(to: from)
@@ -821,6 +852,38 @@ final class Test {
             for _ in 0..<12 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
             pause(1)
             shot("page-end", view)
+            click(CGPoint(x: view.midX, y: view.minY + 20))
+            for _ in 0..<14 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 300, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); pause(0.03) }
+            pause(1)
+
+            // Taking parts out of it, in both looks
+            func button(_ name: String) -> CGPoint? { part(self.process, 5) { role, words in [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) && words.contains(name) }.map { CGPoint(x: $0.midX, y: $0.midY) } }
+            func cuts() -> Int { (records("A walk").first?.item["cut"] as? [Any])?.count ?? 0 }
+            if let eraser = button("Remove Parts") { click(eraser) } else { check(false, "a page: a button to remove parts") }
+            pause(0.7)
+            let words = CGPoint(x: view.midX - 100, y: view.minY + 470)
+            move(to: CGPoint(x: words.x, y: words.y - 6)); move(to: words)
+            pause(0.5)
+            shot("cut-hover", view)
+            let frames = film("dust", CGRect(x: view.minX, y: view.minY, width: view.width, height: min(view.height, 700))) { click(words) }
+            check(until(5) { cuts() == 1 }, "a page: a click takes a part out (\(cuts()))")
+            check(frames > 12, "a page: it turns to dust, and the gap closes (\(frames) frames)")
+            press(6, .maskCommand)   // ⌘Z
+            check(until(5) { records("A walk").first?.item["cut"] == nil }, "a page: ⌘Z puts it back")
+            if let original = button("Original") { click(original) } else { check(false, "a page: the site's own look") }
+            pause(2)
+            move(to: CGPoint(x: words.x, y: view.minY + 190)); move(to: CGPoint(x: words.x, y: view.minY + 200))
+            pause(0.7)
+            shot("cut-hover-original", view)
+            let more = film("dust-original", CGRect(x: view.minX, y: view.minY, width: view.width, height: min(view.height, 500))) { click(CGPoint(x: words.x, y: view.minY + 200)) }
+            check(until(5) { (records("A walk").first?.item["cut"] as? [[String]])?.first?.first == "7" }, "a page in its site's own look: a click takes a part out (\(records("A walk").first?.item["cut"] ?? "nothing"))")
+            check(more > 8, "a page in its site's own look: dust there too (\(more) frames)")
+            shot("cut-original", view)
+            if let restore = button("Restore All") { click(restore) } else { check(false, "a page: Restore All") }
+            check(until(5) { records("A walk").first?.item["cut"] == nil }, "a page: Restore All puts everything back")
+            press(53, [])
+            if let reader = button("Reader") { click(reader) }
+            pause(0.5)
             click(CGPoint(x: view.midX, y: view.minY + 20))
         }
         press(13, .maskCommand)

@@ -527,6 +527,63 @@ final class Library {
         onChange()
     }
 
+    /// What isn't shown of a page or post from now on. All of it stays there.
+    func cut(_ parts: [[String]], of id: UUID) {
+        change(id) { $0.cut = parts.isEmpty ? nil : parts }
+        onChange()
+    }
+    private static let richTexts = ["Text.rtfd", "Text.rtf", "Text.html"]
+    /// A saved text is now this. How it was stays beside it, in Whole/, until `restoreText`. `isRich`: with its formatting.
+    func cut(to text: NSAttributedString, isRich: Bool, of id: UUID) {
+        guard let item = items.first(where: { $0.id == id }), item.kind == .text, let name = item.file else { return }
+        let content = content(of: item), whole = folder(of: item).appending(path: "Whole", directoryHint: .isDirectory)
+        do {
+            if !fm.fileExists(atPath: whole.path) {   // in one step, so that it's all of it or nothing
+                let draft = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+                defer { try? fm.removeItem(at: draft) }
+                try fm.createDirectory(at: draft, withIntermediateDirectories: true)
+                for one in [name] + Self.richTexts where fm.fileExists(atPath: content.appending(path: one).path) { try fm.copyItem(at: content.appending(path: one), to: draft.appending(path: one)) }
+                try fm.moveItem(at: draft, to: whole)
+            }
+            let all = NSRange(location: 0, length: text.length), plain = text.string.replacingOccurrences(of: "\u{fffc}", with: "")
+            for one in Self.richTexts { try? fm.removeItem(at: content.appending(path: one)) }
+            if isRich {
+                if text.containsAttachments { try text.rtfdFileWrapper(from: all)?.write(to: content.appending(path: "Text.rtfd"), originalContentsURL: nil) }
+                else { try text.rtf(from: all)?.write(to: content.appending(path: "Text.rtf")) }
+            }
+            try Data(plain.utf8).write(to: content.appending(path: name), options: .atomic)
+            settle(id, plain, isCut: true)
+        } catch { onFailures([(item.title, error)]) }
+    }
+    func restoreText(of id: UUID) {
+        guard let item = items.first(where: { $0.id == id }), item.kind == .text, let name = item.file else { return }
+        let content = content(of: item), whole = folder(of: item).appending(path: "Whole", directoryHint: .isDirectory)
+        do {
+            guard fm.fileExists(atPath: whole.appending(path: name).path) else { return }
+            for one in Self.richTexts { try? fm.removeItem(at: content.appending(path: one)) }
+            for one in Self.richTexts where fm.fileExists(atPath: whole.appending(path: one).path) { try fm.copyItem(at: whole.appending(path: one), to: content.appending(path: one)) }
+            let data = try Data(contentsOf: whole.appending(path: name))
+            try data.write(to: content.appending(path: name), options: .atomic)
+            settle(id, String(decoding: data, as: UTF8.self), isCut: false)
+            try fm.removeItem(at: whole)
+        } catch { onFailures([(item.title, error)]) }
+    }
+    /// Its tile, after its words changed. A name that was the first line still is.
+    private func settle(_ id: UUID, _ text: String, isCut: Bool) {
+        guard let item = items.first(where: { $0.id == id }), let name = item.file else { return }
+        let old = item.snippet.flatMap(Dropped.firstLine) ?? "Text"
+        change(id) {
+            if $0.title == old { $0.title = Dropped.firstLine(of: text) ?? "Text" }
+            $0.snippet = String(text.prefix(600))
+            $0.bytes = Int64(text.utf8.count)
+            $0.cut = isCut ? [["text"]] : nil
+        }
+        // Older than the record: it wasn't edited in another app (ItemWriter).
+        let record = (try? fm.attributesOfItem(atPath: folder(of: item).appending(path: "item.json").path))?[.modificationDate] as? Date
+        if let record { try? fm.setAttributes([.modificationDate: record.addingTimeInterval(-0.01)], ofItemAtPath: content(of: item).appending(path: name).path) }
+        onChange()
+    }
+
     /// Writes an item's record anew, in one step.
     @discardableResult private func change(_ id: UUID, _ edit: (inout Item) -> Void) -> Bool {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return false }

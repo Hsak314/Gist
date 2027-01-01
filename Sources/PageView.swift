@@ -4,13 +4,16 @@ import AppKit
 
 /// The whole page, scrolling; or only a comic's pages, opened from its site's own look.
 final class PageView: PartsView {
-    private let page: Page
+    private let all: Page
+    /// Without what was taken out.
+    private var page: Page
     private(set) var texts: [Words] = [], comicPages: [SavedPicture] = []
     private let onBack: (() -> Void)?
 
     /// `onBack`: only its pages, and where esc or ⌘[ leads from them.
-    init(_ page: Page, folder: URL, onBack: (() -> Void)? = nil) {
-        self.page = page
+    init(_ page: Page, without cut: [[String]] = [], folder: URL, onBack: (() -> Void)? = nil) {
+        all = page
+        self.page = page.without(cut)
         self.onBack = onBack
         super.init(folder: folder, size: CGSize(width: 820, height: 760))
         build()
@@ -19,6 +22,11 @@ final class PageView: PartsView {
 
     // MARK: Its parts
 
+    override func rebuild(without cut: [[String]]) {
+        page = all.without(cut)
+        (texts, comicPages) = ([], [])
+        build()
+    }
     private func build() {
         show((onBack == nil ? self.parts() : []) + leaves(), gap: 16)
         if page.kind == .comic, page.leaves.isEmpty { comicPages = pictures }
@@ -46,6 +54,7 @@ final class PageView: PartsView {
                 continue
             }
             let place = comicPages.count, one = self.picture(picture, "Page \(index + 1)", corner: 0)
+            name(one, "page:\(leaf.page)")
             one.action = { [weak self] in self?.turn(to: place + 1) }
             comicPages.append(one)
             parts.append(one)
@@ -72,16 +81,16 @@ final class PageView: PartsView {
                 if isQuote { flush() }
                 isQuote = false
                 text.append(block)
-            case .divider: flush(); parts.append(Line())
-            case .box(let inner): flush(); parts.append(Box(self.parts(inner)))
+            case .divider(let part): flush(); parts.append(name(Line(), part))
+            case .box(let inner, let part): flush(); parts.append(name(Box(self.parts(inner)), part))
             case .miniatures: flush(); parts.append(miniatures())
-            case .media(let index, let description, let link): flush(); parts.append(media(page.media[index], description, link))
-            case .person(let picture, let link, let about, let button):
+            case .media(let index, let description, let link, let part): flush(); parts.append(name(media(page.media[index], description, link), part))
+            case .person(let picture, let link, let about, let button, let part):
                 flush()
                 let face = picture.map { page.media[$0] }.flatMap { $0.file == nil ? nil : self.picture($0, nil, corner: 20) }
                 face?.fills = true
                 if let face, let link { face.action = { Self.open(link) } }
-                parts.append(Person(face, self.parts(about), button))
+                parts.append(name(Person(face, self.parts(about), button), part))
             }
         }
         flush()
@@ -117,6 +126,7 @@ final class PageView: PartsView {
             if leaf.picture?.file != nil { place += 1 }
             guard let small else { return words([Page.Paragraph(kind: .heading(3), pieces: [Page.Piece(text: "\(index + 1)")])]) }
             let part = picture(small, "Page \(index + 1)", corner: 4)
+            name(part, "page:\(leaf.page)")
             if leaf.picture?.file != nil { part.action = { [weak self] in self?.turn(to: at) } }
             return part
         })
@@ -230,14 +240,19 @@ private enum Styled {
         for (index, block) in blocks.enumerated() {
             switch block {
             case .paragraph(let one):
+                let start = text.length
                 text.append(paragraph(one, isRightToLeft))
+                if let part = one.part { text.addAttribute(.cutPart, value: part, range: NSRange(location: start, length: text.length - start)) }
                 if index < blocks.count - 1, text.length > 0 {
                     let facts = text.attributes(at: text.length - 1, effectiveRange: nil)
                     var kept: [NSAttributedString.Key: Any] = [:]
                     for key in [NSAttributedString.Key.paragraphStyle, .font] { kept[key] = facts[key] }
                     text.append(NSAttributedString(string: "\n", attributes: kept))
                 }
-            case .table(let rows): text.append(table(rows, isRightToLeft))
+            case .table(let rows, let part):
+                let start = text.length
+                text.append(table(rows, isRightToLeft))
+                if let part { text.addAttribute(.cutPart, value: part, range: NSRange(location: start, length: text.length - start)) }
             default: break
             }
         }

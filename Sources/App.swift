@@ -103,11 +103,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             $0.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         }
         _ = add("Edit") {
+            $0.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+            $0.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+            $0.addItem(.separator())
             for (title, action, key) in [("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v")] {   // for the search field
                 $0.addItem(withTitle: title, action: action, keyEquivalent: key)
             }
             $0.addItem(withTitle: "Delete", action: #selector(ItemsViewController.delete(_:)), keyEquivalent: "\u{8}")
             $0.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
+            $0.addItem(.separator())
+            $0.addItem(withTitle: "Remove Parts", action: #selector(CutButtons.removeParts(_:)), keyEquivalent: "")
+            $0.addItem(withTitle: "Restore All Parts", action: #selector(CutButtons.restoreParts(_:)), keyEquivalent: "")
             $0.addItem(.separator())
             $0.addItem(withTitle: "Find", action: #selector(ItemsWindowController.find(_:)), keyEquivalent: "f")
         }

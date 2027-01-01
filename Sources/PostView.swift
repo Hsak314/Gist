@@ -4,13 +4,16 @@ import AppKit
 /// Everything in it comes from the saved copy, so it needs no network.
 final class PostView: PartsView {
     private var post: Post
+    /// What was taken out.
+    private var gone: Set<String>
     private let retry: () -> Void
     private var missing: [Missing] = []
     override var above: CGFloat { 20 }
     private static let tallest: CGFloat = 560
 
-    init(_ post: Post, folder: URL, retry: @escaping () -> Void) {
+    init(_ post: Post, without cut: [[String]] = [], folder: URL, retry: @escaping () -> Void) {
         self.post = post
+        gone = Set(cut.joined())
         self.retry = retry
         super.init(folder: folder, size: CGSize(width: 600, height: 760))
         build()
@@ -22,22 +25,27 @@ final class PostView: PartsView {
         let top = contentView.bounds.minY
         self.post = post
         forget()
-        missing = []
         build()
         scroll(to: top)
     }
     func show(trying progress: Progress) { missing.forEach { $0.running = progress } }
 
+    override func rebuild(without cut: [[String]]) {
+        gone = Set(cut.joined())
+        build()
+    }
     private func build() {
         var parts: [Part] = []
+        missing = []
+        func isGone(_ entry: Post.Entry) -> Bool { Post.key(entry.url).map { gone.contains("post:\($0)") } ?? false }
         if let place = post.place { parts.append(text(NSAttributedString(string: place, attributes: [.link: Post.reddit(place) as Any]), .body, .semibold)) }
         parts.append(entry(post.main, title: post.title, page: post.url, isMain: true))
-        if let quote = post.quote { parts.append(Quote(entry(quote, page: quote.url, isQuote: true), quote.url.flatMap(URL.init))) }
+        if let quote = post.quote, !isGone(quote) { parts.append(name(Quote(entry(quote, page: quote.url, isQuote: true), quote.url.flatMap(URL.init)), Post.key(quote.url).map { "post:\($0)" })) }
         let button = URL(string: post.url).map { url in Press("Open Original") { NSWorkspace.shared.open(url) } }
         parts.append(Row(counts(likes: post.main.likes, reposts: post.reposts, replies: post.replyCount, views: post.main.views), gap: 18, right: button))
         parts.append(Line())
-        for reply in post.replies {
-            parts.append(entry(reply, page: reply.url, hasCounts: true))
+        for reply in post.replies where !isGone(reply) {
+            parts.append(name(entry(reply, page: reply.url, hasCounts: true), Post.key(reply.url).map { "post:\($0)" }))
             parts.append(Line())
         }
         if post.replies.isEmpty { parts.append(text(NSAttributedString(string: post.site == .x ? "No replies were saved." : "No comments were saved."), .body, color: .secondaryLabelColor)) }
@@ -52,12 +60,16 @@ final class PostView: PartsView {
         let date = entry.created.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: isMain ? .shortened : .omitted) }
         var parts: [Part] = [Header(entry.author, face, side: side, date, page.flatMap(URL.init))]
         if let title { parts.append(text(NSAttributedString(string: title), .title2, .bold)) }
-        if !entry.shownText.isEmpty {
+        let key = Post.key(entry.url ?? (isMain ? post.url : nil))
+        if !entry.shownText.isEmpty, key.map({ !gone.contains("text:\($0)") }) ?? true {
             let words = text(Post.linked(entry.shownText, post.site), isMain ? .title3 : .body)
             words.givesWay = isQuote   // selectable text would keep the click that opens the quoted post
-            parts.append(words)
+            parts.append(name(words, key.map { "text:\($0)" }))
         }
-        parts += entry.media.map(media)
+        for (index, one) in entry.media.enumerated() {
+            let called = key.map { "media:\($0):\(index + 1)" }
+            if called.map({ !gone.contains($0) }) ?? true { parts.append(name(media(one), called)) }
+        }
         if hasCounts {
             let counts = counts(likes: entry.likes, reposts: entry.reposts, replies: entry.replyCount, views: entry.views)
             if !counts.isEmpty { parts.append(Row(counts, gap: 14)) }

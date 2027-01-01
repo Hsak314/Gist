@@ -14,14 +14,16 @@ extension Page {
         var kind = Kind.body, pieces: [Piece] = []
         /// How deep in lists and quotes; what stands before it in a list.
         var indent = 0, quotes = 0, marker: String?
+        /// What it's called when it's taken out (Cut.swift).
+        var part: String?
         var text: String { pieces.map(\.text).joined() }
     }
     struct Cell { var isHeading: Bool, paragraphs: [Paragraph] }
     enum Block {
-        case paragraph(Paragraph), table([[Cell]]), divider, miniatures
-        case media(Int, description: String?, link: String?)
-        case person(picture: Int?, link: String?, about: [Block], button: Piece?)
-        case box([Block])
+        case paragraph(Paragraph), table([[Cell]], part: String?), divider(part: String?), miniatures
+        case media(Int, description: String?, link: String?, part: String?)
+        case person(picture: Int?, link: String?, about: [Block], button: Piece?, part: String?)
+        case box([Block], part: String?)
     }
 
     var blocks: [Block] { Blocks.read(content, media) }
@@ -33,7 +35,7 @@ extension Page {
     }
 
     private struct Blocks {
-        struct Place { var piece = Piece(text: ""), kind = Paragraph.Kind.body, indent = 0, quotes = 0 }
+        struct Place { var piece = Piece(text: ""), kind = Paragraph.Kind.body, indent = 0, quotes = 0, part: String? }
         let media: [Post.Media]
         var done: [Block] = [], now = Paragraph(), marker: String?
 
@@ -54,6 +56,7 @@ extension Page {
             }
             guard now.pieces.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { return }
             now.marker = marker
+            if let part = now.part, part.hasPrefix("words:") { now.part = part + Page.start(now.text) }
             marker = nil
             done.append(.paragraph(now))
         }
@@ -67,7 +70,7 @@ extension Page {
                 if text.hasPrefix(" "), now.pieces.last.map({ $0.text.last?.isWhitespace == true }) ?? true { text.removeFirst() }
             }
             guard !text.isEmpty else { return }
-            if now.pieces.isEmpty { (now.kind, now.indent, now.quotes) = (place.kind, place.indent, place.quotes) }
+            if now.pieces.isEmpty { (now.kind, now.indent, now.quotes, now.part) = (place.kind, place.indent, place.quotes, place.part) }
             var piece = place.piece
             piece.text = text
             if var last = now.pieces.last, { last.text = text; return last == piece }() { now.pieces[now.pieces.count - 1].text += text } else { now.pieces.append(piece) }
@@ -80,9 +83,12 @@ extension Page {
                 let inside = node.c ?? []
                 var next = place
                 if node.s == "small" { next.piece.isSmall = true }
+                let part = node.k.map(String.init)
+                // Words beside other parts are only those words.
+                if let part, !Page.inline.contains(node.t) { next.part = inside.contains { $0.text == nil && !Page.inline.contains($0.t) } ? "words:\(part):" : part }
                 switch node.t {
                 case "br": if !now.pieces.isEmpty { now.pieces.append(Piece(text: "\n")) }
-                case "hr": end(); done.append(.divider)
+                case "hr": end(); done.append(.divider(part: part))
                 case "a": next.piece.link = Page.opens(node.h) ?? place.piece.link; read(inside, next)
                 case "strong": next.piece.isBold = true; read(inside, next)
                 case "em": next.piece.isItalic = true; read(inside, next)
@@ -91,7 +97,7 @@ extension Page {
                 case "media":
                     guard let m = node.m, media.indices.contains(m) else { continue }
                     end()
-                    done.append(.media(m, description: node.a, link: place.piece.link))
+                    done.append(.media(m, description: node.a, link: place.piece.link, part: part))
                 case "gallery": end(); done.append(.miniatures)
                 case "table":
                     end()
@@ -125,21 +131,21 @@ extension Page {
                     case "dd": next.indent += 1
                     default: break
                     }
-                    if node.s == "person" { person(inside, next) } else if node.s == "box" { done.append(.box(Self.read(inside, media))) } else { read(inside, next) }
+                    if node.s == "person" { person(inside, next, part) } else if node.s == "box" { done.append(.box(Self.read(inside, media), part: part)) } else { read(inside, next) }
                     if !isInline { end() }
                 }
             }
         }
 
-        mutating func person(_ nodes: [Node], _ place: Place) {
+        mutating func person(_ nodes: [Node], _ place: Place, _ part: String?) {
             var picture: Int?, link: String?, about: [Block] = [], button: Piece?
             for node in nodes {
                 let blocks = Self.read([node], media, place)
-                if picture == nil, about.isEmpty, case .media(let m, _, let address)? = blocks.first { (picture, link) = (m, address) }
+                if picture == nil, about.isEmpty, case .media(let m, _, let address, _)? = blocks.first { (picture, link) = (m, address) }
                 else if node.s == "button", case .paragraph(let words)? = blocks.first { button = words.pieces.first }
                 else { about += blocks }
             }
-            done.append(.person(picture: picture, link: link, about: about, button: button))
+            done.append(.person(picture: picture, link: link, about: about, button: button, part: part))
         }
 
         mutating func table(_ node: Node, _ place: Place) {
@@ -158,8 +164,8 @@ extension Page {
                             switch block {
                             case .paragraph(let one): paragraphs.append(one)
                             case .media: pictures.append(block)
-                            case .person(_, _, let about, _): take(about)
-                            case .box(let inner): take(inner)
+                            case .person(_, _, let about, _, _): take(about)
+                            case .box(let inner, _): take(inner)
                             default: break
                             }
                         }
@@ -174,7 +180,7 @@ extension Page {
                 for cell in rows.joined() { read(cell.c ?? [], place); end() }
             } else {
                 done += pictures
-                if cells.contains(where: { $0.contains { !$0.paragraphs.isEmpty } }) { done.append(.table(cells)) }
+                if cells.contains(where: { $0.contains { !$0.paragraphs.isEmpty } }) { done.append(.table(cells, part: node.k.map(String.init))) }
             }
         }
     }

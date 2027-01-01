@@ -11,8 +11,12 @@ final class OriginalLook: NSObject, WKNavigationDelegate {
     /// Opens what a link leads to from the saved copy, if it's there. Otherwise the link opens in the browser.
     var opensSaved: ((URL) -> Bool)?
 
-    init(_ folder: URL) {
+    /// What was taken out.
+    private var cut: [[String]]
+
+    init(_ folder: URL, without cut: [[String]] = []) {
         self.folder = folder
+        self.cut = cut
         let settings = WKWebViewConfiguration()
         settings.defaultWebpagePreferences.allowsContentJavaScript = false
         settings.websiteDataStore = .nonPersistent()
@@ -22,7 +26,14 @@ final class OriginalLook: NSObject, WKNavigationDelegate {
     }
     func load() {
         isShown = false
+        web.configuration.userContentController.removeAllUserScripts()
+        if !cut.isEmpty { web.configuration.userContentController.addUserScript(WKWebView.cutting(cut)) }
         web.loadFileURL(file, allowingReadAccessTo: folder)
+    }
+
+    func show(without cut: [[String]], closing part: CutPart? = nil) {
+        self.cut = cut
+        web.show(cut, closing: part?.names)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

@@ -39,7 +39,32 @@ class PartsView: NSScrollView {
     }
     func forget() {
         stop()
-        (pictures, films) = ([], [])
+        (pictures, films, named) = ([], [], [])
+    }
+
+    // MARK: Taking parts out (Cut.swift)
+
+    private var named: [(part: Part, name: String)] = []
+    /// What it's called when it's taken out.
+    @discardableResult func name(_ part: Part, _ name: String?) -> Part {
+        if let name { named.append((part, name)) }
+        return part
+    }
+    /// Puts its parts together again, without these.
+    func rebuild(without cut: [[String]]) {}
+    /// `closing`: the part that was just taken out, before.
+    func show(without cut: [[String]], closing part: CutPart? = nil) {
+        let top = contentView.bounds.minY, height = whole.frame.height
+        let open = Dictionary(pictures.compactMap { one in one.dragPicture.map { (one.file, $0) } } + films.compactMap { one in one.dragPicture.map { (one.file, $0) } }, uniquingKeysWith: { first, _ in first })
+        forget()
+        rebuild(without: cut)
+        pictures.forEach { one in open[one.file].map(one.show) }   // at once, without opening them again
+        films.forEach { one in open[one.file].map(one.show) }
+        if top > 0 { scroll(to: top) }
+        layoutSubtreeIfNeeded()
+        guard let part, contentView.bounds.minY == top else { return }   // at the end, what is above comes down instead
+        let rect = CGRect(x: 0, y: max(part.rect.minY, 0), width: contentView.frame.width, height: bounds.height - max(part.rect.minY, 0))
+        Closing(picture(at: rect), over: rect, by: height - whole.frame.height, in: self, above: contentView, backgroundColor)
     }
 
     func picture(_ media: Post.Media, _ description: String?, corner: CGFloat, tallest: CGFloat = .infinity) -> SavedPicture {
@@ -111,6 +136,27 @@ class PartsView: NSScrollView {
         if event.modifierFlags.contains(.shift) { pageUp(nil) } else { pageDown(nil) }
     }
 }
+
+extension PartsView: Cuttable {
+    /// The smallest there.
+    func part(at point: CGPoint, then: @escaping (CutPart?) -> Void) {
+        var best: CutPart?
+        func look(_ rect: CGRect, _ name: String) {
+            guard rect.contains(point), best.map({ rect.width * rect.height < $0.rect.width * $0.rect.height }) ?? true else { return }
+            best = CutPart(rect: rect, names: [name])
+        }
+        for (part, name) in named { look(convert(part.bounds, from: part), name) }
+        func words(_ view: NSView) {
+            for one in view.subviews where convert(one.bounds, from: one).contains(point) {
+                if let text = one as? Words { if let (rect, name) = text.part(at: text.convert(point, from: self)) { look(convert(rect, from: text), name) } } else { words(one) }
+            }
+        }
+        words(whole)
+        then(best)
+    }
+    func picture(of rect: CGRect, then: @escaping (CGImage?) -> Void) { then(picture(at: rect)) }
+}
+extension NSAttributedString.Key { static let cutPart = NSAttributedString.Key("GistPart") }
 
 /// A scroll view never takes the keys itself, it gives them to what it shows. From here they come back up to it.
 final class Paper: NSView {
@@ -249,6 +295,11 @@ final class SavedPicture: NSView, Part, HoldsFile {
             }
         }
     }
+    func show(_ image: NSImage) {
+        isOpen = true
+        count += 1
+        view.image = image
+    }
     func unload() {
         guard isOpen else { return }
         isOpen = false
@@ -285,6 +336,7 @@ final class Film: NSView, Part, HoldsFile {
     }
     required init?(coder: NSCoder) { fatalError() }
     func height(for width: CGFloat) -> CGFloat { media.kind == .audio ? 54 : min(tallest, (width * CGFloat((media.height ?? 9) / max(media.width ?? 16, 1))).rounded()) }
+    func show(_ image: NSImage) { still.image = image }
     /// Its first picture, until the player is there.
     func loadStill() {
         guard stills == nil, player == nil, media.kind == .video else { return }
@@ -358,6 +410,16 @@ final class Words: NSTextView, Part, NSTextViewDelegate {
         height = max(1, height.rounded(.up))
         known = (width, height)
         return height
+    }
+    /// The paragraph or table there, and what it's called when it's taken out.
+    func part(at point: CGPoint) -> (rect: CGRect, name: String)? {
+        guard let container = textContainer, let manager = layoutManager, let storage = textStorage, storage.length > 0 else { return nil }
+        let at = min(manager.characterIndexForGlyph(at: manager.glyphIndex(for: point, in: container)), storage.length - 1)
+        var range = NSRange()
+        guard let name = storage.attribute(.cutPart, at: at, longestEffectiveRange: &range, in: NSRange(location: 0, length: storage.length)) as? String else { return nil }
+        var rect = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: container)
+        (rect.origin.x, rect.size.width) = (0, bounds.width)
+        return rect.insetBy(dx: 0, dy: -3).contains(point) ? (rect, name) : nil
     }
     private func link(at point: NSPoint) -> Any? {
         guard let container = textContainer, let manager = layoutManager, manager.numberOfGlyphs > 0 else { return nil }

@@ -556,7 +556,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         library.delete([gone.id])
         let afterDelete = try Library(root: folder.appending(path: "After"), folder: library.itemsFolder)
         check(!library.items.contains(gone) && afterDelete.items == library.items, "delete: gone, the rest intact")
-        if let items = controller?.items { try await folderChecks(library, items); try await previewChecks(library, items) }
+        if let items = controller?.items { try await folderChecks(library, items); try await previewChecks(library, items); try await cutChecks(library) }
     }
 
     // MARK: A post's window
@@ -593,7 +593,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         long.replies = (0..<20).map { _ in saved.replies[0] }
         let many = open(long, folder)
         guard let view = many.reader, let inside = many.window else { return check(false, "post with several pictures: opens") }
-        check(inside.toolbar == nil, "post without X's own look: no switch")
+        check(inside.toolbar?.items.contains { $0.itemIdentifier == OriginalLook.item } == false, "post without X's own look: no switch")
         try await Task.sleep(for: .milliseconds(600))
         let places = (view.pictures as [NSView] + view.films as [NSView]).map { $0.convert($0.bounds, to: view.paper) }
         check(places.count == 4 && zip(places, places.dropFirst()).allSatisfy { $0.maxY < $1.minY } && places.allSatisfy { $0.height > 200 && $0.height <= 560 }, "post with several pictures: below each other, each fits the window (\(places.map { Int($0.height) }))")
@@ -819,6 +819,196 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
     }
 
     // MARK: Notes, what is added at once, and the preview
+
+    /// Taking parts out of pages, posts, texts and things added at once, and putting them back.
+    @MainActor private func cutChecks(_ library: Library) async throws {
+        func settle(_ ms: Int = 500) async { try? await Task.sleep(for: .milliseconds(ms)) }
+        func now(_ id: UUID) -> Item? { library.items.first { $0.id == id } }
+        func add(_ things: [Dropped]) async -> [Item] {
+            let before = Set(library.items.map(\.id))
+            library.save(things, together: Extras())
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            return library.items.filter { !before.contains($0.id) }
+        }
+        let content = #"[{"t":"div","k":2,"c":["Loose words ",{"t":"strong","k":9,"c":["here"]},{"t":"p","k":3,"c":["One"]},{"t":"p","k":4,"c":["Two and more"]},{"t":"ul","k":10,"c":[{"t":"li","k":11,"c":["Apples"]},{"t":"li","k":12,"c":["Pears"]}]},{"t":"div","k":5,"c":[{"t":"p","k":6,"c":["Deep"]}]},{"t":"p","k":7,"c":["Last"]}]}]"#
+        let html = #"<main data-gist="1"><div data-gist="2">Loose words <strong data-gist="9">here</strong><p data-gist="3" style="height:60px">One</p><p data-gist="4">Two and more</p><ul data-gist="10"><li data-gist="11">Apples</li><li data-gist="12">Pears</li></ul><div data-gist="5" style="border:1px solid red"><p data-gist="6" style="height:60px">Deep</p></div><p data-gist="7">Last</p></div></main>"#
+        func page(_ content: String, _ html: String, _ name: String) throws -> Page {
+            let original = String(decoding: try JSONEncoder().encode(html), as: UTF8.self)
+            return try JSONDecoder().decode(Page.self, from: Data(#"{"version":1,"url":"https://site.example/\#(name)","title":"\#(name)","site":"S","titleInside":true,"content":\#(content),"media":[],"original":{"html":\#(original),"root":[],"body":[],"sheets":[],"shadows":[],"files":[],"sprites":[],"fonts":[],"loaded":[],"width":700}}"#.utf8))
+        }
+        guard let saved = await add([.page(try page(content, html, "Cut"))]).first, let whole = library.page(of: saved) else { return check(false, "parts: a page to take them out of") }
+        let window = PageWindowController(whole, folder: library.content(of: saved), cut: nil, keep: { library.cut($0, of: saved.id) }, complete: { $0(nil); return Progress() }, onClose: {})
+        window.show(original: false)
+        window.showWindow(nil)
+        await settle()
+        func words() -> String { window.reader?.texts.map(\.string).joined(separator: "\n") ?? "none" }
+        /// Where these words are, in the reader.
+        func place(_ part: String, in view: PartsView? = nil) -> CGPoint? {
+            guard let view = view ?? window.reader else { return nil }
+            func all(_ one: NSView) -> [Words] { (one as? Words).map { [$0] } ?? one.subviews.flatMap(all) }
+            for text in all(view.whole) {
+                let range = (text.string as NSString).range(of: part)
+                guard range.length > 0, let manager = text.layoutManager, let container = text.textContainer else { continue }
+                let rect = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: container)
+                return view.convert(CGPoint(x: rect.midX, y: rect.midY), from: text)
+            }
+            return nil
+        }
+        check(window.window?.toolbar?.items.contains { $0.itemIdentifier == Cutter.button } == true, "parts: a button for it")
+        window.removeParts(nil)
+        check(window.cutter.isOn && window.window?.subtitle == Cutter.says && window.window?.firstResponder === window.cutter.layer, "parts: the window says what to do")
+        let height = window.reader?.whole.frame.height ?? 0
+        if let point = place("One"), let layer = window.cutter.layer {
+            layer.take(at: point)
+            await settle(100)
+            let dust = Dust.last
+            check(dust != nil && dust?.superview === layer, "Reader: the part turns to dust")
+            try draw("cut-closing", dark: false, in: window.window, size: nil)
+            await settle(1500)
+            check((dust?.drawn ?? 0) > 5 && dust?.superview == nil && layer.subviews.count == 1 && window.reader?.subviews.contains { $0 is Closing } == false, "Reader: then it's gone, and so is the dust (\(dust?.drawn ?? 0) pictures)")
+        }
+        check(!words().contains("One") && words().contains("Two and more") && (window.reader?.whole.frame.height ?? 0) < height, "Reader: a paragraph taken out, and the page is shorter (\(height), \(window.reader?.whole.frame.height ?? 0))")
+        check(now(saved.id)?.cut == [["3"]] && library.page(of: saved)?.plainText.contains("One") == true, "Reader: remembered, and nothing is deleted (\(now(saved.id)?.cut ?? []))")
+        if let point = place("Loose"), let layer = window.cutter.layer { layer.take(at: point); await settle(300) }
+        check(now(saved.id)?.cut?.last == ["words:2:Loose words here"] && !words().contains("Loose") && words().contains("Two and more"), "Reader: words that stand between other parts (\(now(saved.id)?.cut?.last ?? []))")
+        if let point = place("Apples"), let layer = window.cutter.layer { layer.take(at: point); await settle(300) }
+        check(!words().contains("Apples") && words().contains("•\tPears"), "Reader: one line of a list (\(words()))")
+
+        // The same in the site's own look, and the other way round
+        func ask(_ script: String) async -> String { (try? await window.web.evaluateJavaScript(script)).map { "\($0)" } ?? "nothing" }
+        func tall(_ part: Int) async -> Double { Double(await ask("document.querySelector('[data-gist=\"\(part)\"]').getBoundingClientRect().height")) ?? -1 }
+        window.show(original: true)
+        for _ in 0..<200 where !window.isShown { try await Task.sleep(for: .milliseconds(50)) }
+        await settle()
+        let gone = (await tall(3), await tall(11), await tall(9), await tall(4), await tall(12))
+        check(gone.0 == 0 && gone.1 == 0 && gone.2 == 0 && gone.3 > 5 && gone.4 > 5, "own look: the same parts are gone (\(gone))")
+        check(window.cutter.isOn && window.cutter.layer?.superview === window.web, "own look: still choosing")
+        let long = Double(await ask("document.querySelector('main').getBoundingClientRect().height")) ?? 0
+        let deep = (await ask("(r => r.left + r.width / 2 + ' ' + (r.top + r.height / 2))(document.querySelector('[data-gist=\"6\"]').getBoundingClientRect())")).split(separator: " ").compactMap { Double($0) }
+        if deep.count == 2, let layer = window.cutter.layer {
+            layer.take(at: CGPoint(x: deep[0] * window.web.pageZoom, y: deep[1] * window.web.pageZoom))
+            await settle(1800)
+        }
+        let short = Double(await ask("document.querySelector('main').getBoundingClientRect().height")) ?? 0
+        check(now(saved.id)?.cut?.count == 4 && now(saved.id)?.cut?.last?.contains("6") == true, "own look: a part taken out (\(now(saved.id)?.cut?.last ?? []))")
+        check(short <= long - 60 && short > 0, "own look: the page closes up (\(long), \(short))")
+        window.show(original: false)
+        await settle()
+        check(!words().contains("Deep") && words().contains("Last"), "Reader: that part is gone there too (\(words()))")
+        window.window?.undoManager?.undo()
+        await settle(200)
+        check(words().contains("Deep") && !words().contains("Apples") && now(saved.id)?.cut?.count == 3, "⌘Z puts the last one back")
+        window.window?.undoManager?.redo()
+        await settle(200)
+        check(!words().contains("Deep"), "⇧⌘Z takes it out again")
+        window.restoreParts(nil)
+        await settle(200)
+        check(["Loose words here", "One", "Apples", "Deep"].allSatisfy(words().contains) && now(saved.id)?.cut == nil, "Restore All puts everything back")
+        window.cutter.layer?.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+        check(!window.cutter.isOn && window.cutter.layer == nil && window.window?.subtitle == "S", "esc: done")
+        window.close()
+
+        // Saved before every part had a number: each look by itself
+        func bare(_ text: String, _ pattern: String) -> String { text.replacingOccurrences(of: pattern, with: "", options: .regularExpression) }
+        if let old = await add([.page(try page(bare(content, #","k":\d+"#), bare(html, #" data-gist="\d+""#), "Old"))]).first, let whole = library.page(of: old) {
+            let view = PageView(whole, folder: library.content(of: old))
+            view.layoutSubtreeIfNeeded()
+            var found: CutPart?
+            if let point = place("Two and", in: view) { view.part(at: point) { found = $0 } }
+            view.show(without: [found?.names ?? []])
+            let text = view.texts.map(\.string).joined()
+            check(found != nil && !text.contains("Two and") && text.contains("One") && text.contains("Deep"), "a page saved before parts had numbers: they can be taken out too (\(found?.names ?? []))")
+        } else { check(false, "a page saved before parts had numbers") }
+
+        // A comic's pages, in both looks
+        func leaf(_ n: Int) -> Page.Leaf { Page.Leaf(page: "https://site.example/c/\(n)/", small: nil, picture: Post.Media(kind: .photo, url: "", file: "x.png"), miniature: nil) }
+        var comic = whole
+        comic.content = (try? JSONDecoder().decode([Page.Node].self, from: Data(#"[{"t":"p","k":1,"c":["By Ada"]},{"t":"gallery","items":[]}]"#.utf8))) ?? []
+        comic.leaves = (1...4).map(leaf)
+        let pages = PageView(comic, without: [["page:https://site.example/c/2/"]], folder: library.content(of: saved))
+        check(pages.comicPages.count == 3 && pages.pictures.count == 6, "a comic: a page taken out, and its miniature (\(pages.comicPages.count), \(pages.pictures.count))")
+
+        // A post
+        func entry(_ n: Int, _ text: String, _ media: [Post.Media] = []) -> Post.Entry { Post.Entry(author: .init(name: "Ada", handle: "@ada"), text: text, media: media, url: "https://x.com/ada/status/\(n)") }
+        let photo = Post.Media(kind: .photo, url: "https://site.example/a.png", width: 200, height: 100)
+        let post = Post(site: .x, url: "https://x.com/ada/status/1", main: entry(1, "The post", [photo, photo]), quote: entry(2, "The quoted one"), replies: [entry(3, "First answer"), entry(4, "Second answer")])
+        let view = PostView(post, folder: library.content(of: saved)) {}
+        func said() -> String { func all(_ one: NSView) -> [String] { (one as? Words).map { [$0.string] } ?? one.subviews.flatMap(all) }; return all(view.whole).joined(separator: "|") }
+        view.layoutSubtreeIfNeeded()
+        var names: [String] = []
+        if let point = place("First answer", in: view) {
+            view.part(at: point) { names += $0?.names ?? [] }
+            view.part(at: CGPoint(x: point.x, y: point.y - 30)) { names += $0?.names ?? [] }
+        }
+        check(names == ["text:3", "post:3"], "a post: an answer's words, or the whole answer (\(names))")
+        let before = said()
+        view.show(without: [["post:3"], ["media:1:2"], ["post:2"]])
+        let after = said()
+        check(before.contains("First answer") && !after.contains("First answer") && !after.contains("quoted") && after.contains("Second answer") && after.contains("The post"), "a post: an answer and the quoted one taken out (\(after))")
+        check(after.components(separatedBy: "couldn").count == before.components(separatedBy: "couldn").count, "a post: nothing said that isn't so")
+        view.show(without: [["text:1"]])
+        check(!said().contains("The post") && said().contains("First answer"), "a post: only its words")
+
+        // A text: passages
+        let rich = NSMutableAttributedString(string: "Apples are red. Pears are green. Plums are blue.", attributes: [.font: NSFont.systemFont(ofSize: 13)])
+        rich.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 13), range: NSRange(location: 0, length: 6))
+        let wrapper = FileWrapper(regularFileWithContents: rich.rtf(from: NSRange(location: 0, length: rich.length)) ?? Data())
+        wrapper.preferredFilename = "Text.rtf"
+        guard let text = await add([.text(rich.string, rich: wrapper)]).first, let controller else { return check(false, "a text to take a passage out of") }
+        let main = library.content(of: text), file = main.appending(path: "Text.txt")
+        func plain() -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "none" }
+        let preview = PreviewWindowController(library: library)
+        let onChange = library.onChange
+        library.onChange = { onChange(); preview.refresh() }
+        defer { library.onChange = onChange; preview.window?.close() }
+        _ = controller
+        preview.show(text.id, among: [text.id])
+        await settle()
+        func shown() -> PreviewText? {
+            func look(_ view: NSView) -> PreviewText? { view as? PreviewText ?? view.subviews.lazy.compactMap(look).first }
+            return preview.window?.contentView.flatMap(look)
+        }
+        preview.removeParts(nil)
+        shown()?.setSelectedRange((rich.string as NSString).range(of: "Apples are red. "))
+        if let delete = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: preview.window?.windowNumber ?? 0, context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) { preview.window?.sendEvent(delete) }
+        await settle(200)
+        let bold = (try? NSAttributedString(url: main.appending(path: "Text.rtf"), options: [:], documentAttributes: nil))?.string
+        check(plain() == "Pears are green. Plums are blue." && bold == plain() && shown()?.string == plain(), "a text: a passage taken out, in both its versions (\(plain()))")
+        check(now(text.id)?.title == "Pears are green. Plums are blue." && now(text.id)?.cut != nil && fm.fileExists(atPath: main.deletingLastPathComponent().appending(path: "Whole/Text.txt").path), "a text: its tile follows, and how it was is kept")
+        let board = now(text.id).flatMap(library.pasteboardWriter) as? NSPasteboardItem
+        check(board?.types.contains(.rtf) == true && board?.string(forType: .string) == plain(), "a text: dragged out as it is now, still formatted")
+        shown()?.setSelectedRange((plain() as NSString).range(of: " Plums are blue."))
+        shown()?.cutSelection()
+        check(plain() == "Pears are green.", "a text: and another one")
+        preview.window?.undoManager?.undo()
+        check(plain() == "Pears are green. Plums are blue." && shown()?.string == plain(), "a text: ⌘Z puts it back (\(plain()))")
+        preview.window?.undoManager?.undo()
+        check(plain() == rich.string && now(text.id)?.cut == nil && now(text.id)?.title == text.title && !fm.fileExists(atPath: main.deletingLastPathComponent().appending(path: "Whole").path), "a text: and then it's whole again (\(plain()))")
+        preview.window?.undoManager?.redo()
+        check(plain() == "Pears are green. Plums are blue.", "a text: ⇧⌘Z")
+        preview.restoreParts(nil)
+        check(plain() == rich.string && shown()?.string == rich.string, "a text: Restore All")
+        try draw("cut-text", dark: false, in: preview.window, size: nil)
+
+        // Things added at once
+        let some = await add([.text("Keep me", rich: nil), .text("Not me", rich: nil), .text("Me neither", rich: nil)])
+        if let group = some.first(where: \.isGroup), let unwanted = some.first(where: { $0.title == "Not me" }) {
+            preview.show(group.id, among: [group.id])
+            await settle()
+            func grid(_ view: NSView) -> ItemsGrid? { view as? ItemsGrid ?? view.subviews.lazy.compactMap(grid).first }
+            let order = library.entries(of: group.id).reversed().map(\.id), at = order.firstIndex(of: unwanted.id)
+            if let at { preview.window?.contentView.flatMap(grid)?.selectItems(at: [IndexPath(item: at, section: 0)], scrollPosition: []) }
+            preview.removeParts(nil)
+            await settle(200)
+            check(now(unwanted.id) == nil && library.entries(of: group.id).count == 2 && preview.window?.contentView.flatMap(grid)?.numberOfItems(inSection: 0) == 2, "several at once: one of them deleted, the others stay together")
+        } else { check(false, "several at once: to delete one of them") }
+
+        // In the preview, a page's parts too
+        preview.show(saved.id, among: [saved.id])
+        await settle()
+        preview.removeParts(nil)
+        check(preview.cutter?.isOn == true && preview.cutter?.layer != nil, "the preview: parts can be taken out there as well")
+    }
 
     @MainActor private func previewChecks(_ library: Library, _ items: ItemsViewController) async throws {
         func settle(_ ms: Int = 400) async { try? await Task.sleep(for: .milliseconds(ms)) }

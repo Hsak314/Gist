@@ -58,6 +58,9 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   What 17 apps put on the clipboard was recorded on GitHub's Mac (2026-12-31); `kindChecks` in `SelfTest.swift` repeats it, about 60 kinds. When an app's copies come out wrong, record
   its types and add them there. Apple's limits: Contacts copies only a name (a drag gives the card), Photos its own version, perhaps smaller. Never tried: Notes with pictures,
   Mail, Reminders, Numbers, Pages, Keynote, and other makers' apps (WhatsApp, Telegram, Discord, Obsidian, Things).
+- **Removing parts** (the eraser in a page's, post's or text's window): click what isn't needed, in either look; it turns to dust, the page closes up, and it's gone from the other look too.
+  In a text: select, then ⌫. Of things added at once, the eraser or ⌫ deletes the selected ones (to the Trash). ⌘Z, or Restore All. Nothing of a page is deleted. Pages saved before extension 2.8 have no numbers that
+  both looks share: there each look has its own. Search still finds what was taken out of a page, and its tile keeps its picture.
 - **Library folder** (⌘,): can be moved, for example to iCloud Drive. Tested with ordinary folders; never with real iCloud.
 - When X or Reddit change their pages, posts arrive as plain links and the handle says "Only the link"; then fix `extension/post.js`.
 - Never tested by itself: drags from and to particular apps (Photos, Mail, browsers), how the dragged picture looks.
@@ -71,6 +74,8 @@ Older ones: `DECISIONS.md`.
   Of a page's source, scripts and what was typed or is secret are left out.
 - 2027-01-01 (the owner): files stay linked; the alias finds them after they were moved. Screenshots not chosen are never written.
 - 2027-01-01: things added at once are a folder inside, so older versions and other Macs can read them; double-clicking them shows them, and never leads to Finder (the owner).
+- 2027-01-01 (the owner): parts that are taken out can always be put back, so a page is never changed, only what is shown of it.
+- 2027-01-01 (the owner): as Safari does when it hides something distracting. Apple keeps that effect to itself, so `Dust.swift` draws one of its own; with Reduce Motion it only fades.
 - 2026-12-31: what is in a folder is written in the folder's record only: one file changes, and nothing of the items themselves. Deleting one asks
   whether its items go too; without them, they're in the folder around it.
 - 2027-01-01 (the owner): a sidebar with All and folders in folders. Should two Macs put two folders into each other, one of them is shown at the top; the files stay as they are.

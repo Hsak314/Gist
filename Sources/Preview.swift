@@ -4,7 +4,7 @@ import WebKit
 
 /// Like Quick Look, in Gist: the saved thing itself, and beside it the owner's notes and where it's from. Things added at once are shown
 /// together first, and then one by one. Space or esc closes it, the arrows go on to the next one.
-final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, CutButtons {
     private let library: Library
     /// Opens it in its own app, and shows it in Finder.
     var onOpen: (Item) -> Void = { _ in }, onFinder: (Item) -> Void = { _ in }
@@ -12,6 +12,10 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
     private(set) var item: Item?
     /// The screenshot instead of the thing.
     private(set) var isScreen = false
+    /// Of the page or post that is shown.
+    private(set) var cutter: Cutter?
+    /// It's from here that the item just changed.
+    private var isCutting = false
     private let split = NSSplitViewController(), main = PreviewMain(), side = PreviewSide()
 
     init(library: Library) {
@@ -67,7 +71,7 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
     /// The saved things may have changed: deleted, or a note written.
     func refresh() {
-        guard let old = item, window?.isVisible == true else { return }
+        guard let old = item, window?.isVisible == true, !isCutting else { return }
         guard let now = find(old.id) else {
             if let group = all.first(where: { find($0)?.entries?.contains(old.id) == true }) { return go(to: group) }
             window?.close()
@@ -80,13 +84,81 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private func fill() {
         guard let item, let window else { return }
+        cutter?.end()
+        cutter = nil
+        window.undoManager?.removeAllActions(withTarget: self)
+        main.isCutting = false
         let group = library.group(of: item.id).flatMap(find), whole = group ?? item
         window.title = item.title
         let row = steps, place = row.firstIndex(of: item.id)
-        window.subtitle = item.isGroup ? "\(library.entries(of: item.id).count) items" : group != nil ? "\((place ?? 0) + 1) of \(row.count)" : ""
+        plainSubtitle = item.isGroup ? "\(library.entries(of: item.id).count) items" : group != nil ? "\((place ?? 0) + 1) of \(row.count)" : ""
+        window.subtitle = plainSubtitle
+        main.onCut = { [weak self] in self?.cut(to: $0, from: $1) }
         main.show(isScreen ? library.screenshot(of: item) ?? library.screenshot(of: whole) : nil, item, library, entries: item.isGroup ? together(item.id) : []) { [weak self] in self?.go(to: $0); self?.focus() }
         side.show(item, in: group, count: group.map { library.entries(of: $0.id).count } ?? 0, file: library.place(of: item), screenshot: library.screenshot(of: item) ?? library.screenshot(of: whole), isScreen: isScreen)
+        if main.cuttable != nil {
+            let new = Cutter(item.cut, in: window) { [weak self] parts in self?.change { $0.cut(parts, of: item.id) } }
+            new.view = { [weak self] in self?.main.cuttable }
+            new.show = { [weak self] in self?.main.show(without: $0, closing: $1) }
+            new.changed = { [weak self] in self?.arrange() }
+            cutter = new
+        }
         arrange()
+    }
+    private var plainSubtitle = ""
+    private func change(_ edit: (Library) -> Void) {
+        isCutting = true
+        defer { isCutting = false }
+        edit(library)
+        item = item.flatMap { find($0.id) }
+    }
+
+    // MARK: Taking parts out
+
+    @objc func removeParts(_ sender: Any?) {
+        if item?.isGroup == true { return delete(sender) }
+        if let cutter { return cutter.turn(on: !cutter.isOn) }
+        guard let words = main.words else { return }
+        if words.selectedRange().length > 0 { main.isCutting = true; words.cutSelection() } else { main.isCutting.toggle() }
+        arrange()
+        focus()
+    }
+    @objc func restoreParts(_ sender: Any?) {
+        if let cutter { return cutter.restoreAll() }
+        guard let words = main.words, item?.cut != nil else { return }
+        let before = words.attributedString().copy() as! NSAttributedString
+        restoreText(before)
+    }
+    /// Passages of a saved text. ⌘Z puts them back one by one.
+    private func cut(to text: NSAttributedString, from old: NSAttributedString) {
+        guard let item, let words = main.words else { return }
+        let wasWhole = item.cut == nil
+        change { $0.cut(to: text, isRich: words.isRich, of: item.id) }
+        window?.undoManager?.registerUndo(withTarget: self) { me in
+            if wasWhole { me.restoreText(text) } else { me.main.words?.show(old); me.cut(to: old, from: text) }
+        }
+        window?.undoManager?.setActionName("Remove Passage")
+        window?.title = self.item?.title ?? item.title
+        arrange()
+    }
+    private func restoreText(_ before: NSAttributedString) {
+        guard let item else { return }
+        change { $0.restoreText(of: item.id) }
+        if let file = library.existingFile(of: item) { main.words?.load(file) }
+        window?.undoManager?.registerUndo(withTarget: self) { me in
+            guard let now = me.main.words?.attributedString().copy() as? NSAttributedString else { return }
+            me.main.words?.show(before)
+            me.cut(to: before, from: now)
+        }
+        window?.undoManager?.setActionName("Restore Parts")
+        window?.title = self.item?.title ?? item.title
+        arrange()
+    }
+    /// Of things added at once: the selected ones go to the Trash.
+    @objc func delete(_ sender: Any?) {
+        guard let item, item.isGroup, let some = main.grid?.selected, !some.isEmpty else { return }
+        change { $0.delete(Set(some)) }
+        if library.entries(of: item.id).isEmpty { change { $0.delete([item.id]) }; window?.close() } else { fill(); focus() }
     }
     private func showScreen(_ on: Bool) {
         side.keep()
@@ -115,7 +187,10 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private func press(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+        if cutter?.isOn == true { return false }   // the layer takes them
         switch event.keyCode {
+        case 53 where main.isCutting: main.isCutting = false; arrange()
+        case 51 where item?.isGroup == true, 117 where item?.isGroup == true: delete(nil)
         case 49: window?.performClose(nil)   // space
         case 53: if isScreen { showScreen(false) } else if item.flatMap({ library.group(of: $0.id) }) != nil { goBack(nil) } else { window?.performClose(nil) }
         case 123 where item?.isGroup != true, 124 where item?.isGroup != true:
@@ -127,6 +202,9 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     func windowWillClose(_ notification: Notification) {
         side.keep()
+        cutter?.end()
+        cutter = nil
+        window?.undoManager?.removeAllActions(withTarget: self)
         main.clear()
         item = nil
     }
@@ -134,7 +212,7 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
     // MARK: Its buttons
 
     private static let back = NSToolbarItem.Identifier("Back"), steps = NSToolbarItem.Identifier("Steps"), open = NSToolbarItem.Identifier("Open"), finder = NSToolbarItem.Identifier("Finder")
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.back, Self.steps, .flexibleSpace, Self.open, Self.finder, .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.back, Self.steps, .flexibleSpace, Cutter.restore, Cutter.button, Self.open, Self.finder, .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         func image(_ name: String, _ says: String) -> NSImage { NSImage(systemSymbolName: name, accessibilityDescription: says) ?? NSImage() }
@@ -146,6 +224,7 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
             group.subitems.forEach { $0.autovalidates = false }
             return group
         }
+        if id == Cutter.button || id == Cutter.restore { return Cutter.item(id, self) }
         let item = NSToolbarItem(itemIdentifier: id)
         item.isBordered = true
         item.target = self
@@ -161,8 +240,12 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
     private func arrange() {
         guard let item else { return }
+        let isOn = cutter?.isOn == true || main.isCutting
+        Cutter.arrange(window?.toolbar, isOn: isOn, hasCut: item.cut != nil)
+        window?.subtitle = !isOn ? plainSubtitle : cutter != nil ? Cutter.says : "Select what you want to remove, then ⌫. Esc when done"
         for button in window?.toolbar?.items ?? [] {
             switch button.itemIdentifier {
+            case Cutter.button: button.isHidden = isScreen || !(item.isGroup || cutter != nil || main.words != nil)
             case Self.back: button.isHidden = library.group(of: item.id) == nil
             case Self.steps:
                 button.isHidden = steps.count < 2
@@ -204,6 +287,15 @@ final class PreviewWindow: PostWindow {
 final class PreviewMain: NSViewController {
     private var shown: NSView?, stop: () -> Void = {}
     private var own: OriginalLook?
+    /// What parts can be taken out of, a saved text, or things added at once.
+    private(set) var cuttable: Cuttable?, words: PreviewText?, grid: PreviewGrid?
+    /// Passages of the text are being taken out.
+    var isCutting = false { didSet { words?.isCutting = isCutting } }
+    var onCut: (NSAttributedString, NSAttributedString) -> Void = { _, _ in }
+    func show(without cut: [[String]], closing part: CutPart?) {
+        (cuttable as? PartsView)?.show(without: cut, closing: part)
+        own?.show(without: cut, closing: part)
+    }
     /// What gets the keys.
     private(set) var keys: NSView?
 
@@ -214,6 +306,7 @@ final class PreviewMain: NSViewController {
         stop = {}
         shown?.removeFromSuperview()
         (shown, own, keys) = (nil, nil, nil)
+        (cuttable, words, grid) = (nil, nil, nil)
     }
     /// `picture`: a screenshot, to be shown instead.
     func show(_ picture: URL?, _ item: Item, _ library: Library, entries: [Item], open: @escaping (UUID) -> Void) {
@@ -233,35 +326,40 @@ final class PreviewMain: NSViewController {
         case .folder:
             let grid = PreviewGrid(entries, library, open)
             keys = grid.grid
-            stop = { [grid] in _ = grid }   // the grid doesn't keep what fills it
+            self.grid = grid   // the grid doesn't keep what fills it
             return grid.scroll
         case .color: return PreviewColor(item)
         case .text:
             guard let file = library.existingFile(of: item) else { return PreviewWords("doc.questionmark", item.title, "Its file is gone.") }
-            return Self.words(file)
+            let text = PreviewText(file)
+            text.onCut = { [weak self] in self?.onCut($0, $1) }
+            (words, keys) = (text, text)
+            return text.scroll
         case .file:
             guard let file = library.existingFile(of: item) else { return PreviewWords("doc.questionmark", item.title, item.linked == nil ? "Its file is gone." : Library.Failure.originalGone.errorDescription ?? "") }
             return look(file)
         case .link:
             let folder = library.content(of: item)
             if let post = library.post(of: item) {
-                if let width = post.originalWidth, UserDefaults.standard.bool(forKey: "Original Look of Posts") { return original(folder, width) }
-                let view = PostView(post, folder: folder) {}
+                if let width = post.originalWidth, UserDefaults.standard.bool(forKey: "Original Look of Posts") { return original(folder, width, item.cut) }
+                let view = PostView(post, without: item.cut ?? [], folder: folder) {}
                 stop = { [weak view] in view?.stop() }
+                cuttable = view
                 return view
             }
             if let page = library.page(of: item) {
-                if let width = page.originalWidth, UserDefaults.standard.bool(forKey: "Original Look") || page.content.isEmpty { return original(folder, width) }
-                let view = PageView(page, folder: folder)
+                if let width = page.originalWidth, UserDefaults.standard.bool(forKey: "Original Look") || page.content.isEmpty { return original(folder, width, item.cut) }
+                let view = PageView(page, without: item.cut ?? [], folder: folder)
                 stop = { [weak view] in view?.stop() }
+                cuttable = view
                 return view
             }
             return PreviewWords("link", item.title, item.url ?? "")
         }
     }
-    private func original(_ folder: URL, _ width: Double) -> NSView {
-        let look = OriginalLook(folder)
-        own = look
+    private func original(_ folder: URL, _ width: Double, _ cut: [[String]]?) -> NSView {
+        let look = OriginalLook(folder, without: cut ?? [])
+        (own, cuttable) = (look, look.web)
         look.load()
         keys = look.web
         return Fitted(look.web, width)
@@ -274,21 +372,82 @@ final class PreviewMain: NSViewController {
         stop = { [weak view] in view?.close() }
         return view
     }
+}
+
+/// A saved text. Passages of it can be taken out: select them, then ⌫.
+final class PreviewText: NSTextView {
+    let scroll = NSScrollView()
+    private(set) var isRich = false
+    var isCutting = false { didSet { insertionPointColor = .controlAccentColor; window?.invalidateCursorRects(for: self) } }
+    /// What is left, and how it was before.
+    var onCut: (NSAttributedString, NSAttributedString) -> Void = { _, _ in }
+    private var storage: NSTextStorage?   // nothing else keeps it
+
+    init(_ file: URL) {
+        let storage = NSTextStorage(), manager = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
+        storage.addLayoutManager(manager)
+        manager.addTextContainer(container)
+        container.widthTracksTextView = true
+        super.init(frame: CGRect(x: 0, y: 0, width: 600, height: 400), textContainer: container)
+        self.storage = storage
+        isEditable = false
+        isVerticallyResizable = true
+        autoresizingMask = [.width]
+        maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textContainerInset = CGSize(width: 20, height: 20)
+        usesAdaptiveColorMappingForDarkAppearance = true
+        scroll.documentView = self
+        scroll.hasVerticalScroller = true
+        load(file)
+    }
+    override init(frame: NSRect, textContainer: NSTextContainer?) { super.init(frame: frame, textContainer: textContainer) }
+    required init?(coder: NSCoder) { fatalError() }
+
     /// Formatted, if it was, and not edited since.
-    private static func words(_ file: URL) -> NSView {
-        let scroll = NSTextView.scrollableTextView(), view = scroll.documentView as! NSTextView, content = file.deletingLastPathComponent()
-        view.isEditable = false
-        view.textContainerInset = CGSize(width: 20, height: 20)
-        view.usesAdaptiveColorMappingForDarkAppearance = true
-        let plain = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    func load(_ file: URL) {
+        let content = file.deletingLastPathComponent(), plain = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         let rich = ["Text.rtfd", "Text.rtf"].lazy.map { content.appending(path: $0) }.first { FileManager.default.fileExists(atPath: $0.path) }.flatMap { try? NSAttributedString(url: $0, options: [:], documentAttributes: nil) }
         func bare(_ text: String) -> String { text.filter { !$0.isWhitespace && $0 != "\u{fffc}" } }
-        if let rich, bare(rich.string) == bare(plain) { view.textStorage?.setAttributedString(rich) } else {
-            view.font = .systemFont(ofSize: 15)
-            view.textColor = .labelColor
-            view.string = plain
+        isRich = rich.map { bare($0.string) == bare(plain) } ?? false
+        show(isRich ? rich! : NSAttributedString(string: plain, attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.labelColor]))
+    }
+    func show(_ text: NSAttributedString) { textStorage?.setAttributedString(text) }
+
+    override func keyDown(with event: NSEvent) {
+        if isCutting, [51, 117].contains(event.keyCode), event.modifierFlags.isDisjoint(with: [.command, .control, .option]) { cutSelection() } else { super.keyDown(with: event) }
+    }
+    func cutSelection() {
+        let range = selectedRange(), old = attributedString().copy() as! NSAttributedString
+        guard range.length > 0, let storage = textStorage, let manager = layoutManager, let container = textContainer else { return }
+        // Only the words themselves fly off, not what stands beside them on the same lines.
+        let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), origin = textContainerOrigin, height = frame.height
+        let rect = manager.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y).intersection(visibleRect)
+        var picture: CGImage?
+        if rect.width > 1, rect.height > 1, let map = bitmapImageRepForCachingDisplay(in: rect), let context = NSGraphicsContext(bitmapImageRep: map) {
+            setSelectedRange(NSRange(location: range.location, length: 0))
+            NSGraphicsContext.saveGraphicsState()
+            let flipped = NSGraphicsContext(cgContext: context.cgContext, flipped: true)
+            NSGraphicsContext.current = flipped
+            flipped.cgContext.translateBy(x: 0, y: rect.height)
+            flipped.cgContext.scaleBy(x: 1, y: -1)
+            effectiveAppearance.performAsCurrentDrawingAppearance { manager.drawGlyphs(forGlyphRange: glyphs, at: CGPoint(x: origin.x - rect.minX, y: origin.y - rect.minY)) }
+            NSGraphicsContext.restoreGraphicsState()
+            picture = map.cgImage
         }
-        return scroll
+        let top = scroll.contentView.bounds.minY
+        storage.deleteCharacters(in: range)
+        setSelectedRange(NSRange(location: min(range.location, storage.length), length: 0))
+        manager.ensureLayout(for: container)
+        sizeToFit()
+        let place = scroll.convert(rect, from: self)   // it hasn't moved: the same words above it
+        if let picture {
+            if scroll.contentView.bounds.minY == top {
+                let below = CGRect(x: 0, y: place.minY, width: scroll.contentView.frame.width, height: scroll.bounds.height - place.minY)
+                Closing(scroll.picture(at: below), over: below, by: height - frame.height, in: scroll, above: scroll.contentView, backgroundColor)
+            }
+            Dust.blow(picture, from: place, in: scroll)
+        }
+        onCut(attributedString().copy() as! NSAttributedString, old)
     }
 }
 
@@ -370,6 +529,7 @@ final class PreviewGrid: NSObject, NSCollectionViewDataSource, NSCollectionViewD
         scroll.drawsBackground = false
     }
     private func show(_ path: IndexPath) { open(items[path.item].id) }
+    var selected: [UUID] { grid.selectionIndexPaths.map { items[$0.item].id } }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {

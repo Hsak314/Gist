@@ -38,6 +38,8 @@ struct Item: Codable, Hashable, Identifiable {
     var screenshot: String?
     /// Several things added at once. They're `entries`, as in a folder, but shown and opened as one; note, `from` and screenshot are of them all.
     var together: Bool?
+    /// What was taken out of a page or post, step by step (Cut.swift). For a text only that something was: how it was is in Whole/.
+    var cut: [[String]]?
     var isGroup: Bool { kind == .folder && together == true }
     /// One that the owner made.
     var isFolder: Bool { kind == .folder && together != true }

@@ -507,14 +507,14 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     }
 
     private func show(_ post: Post, of item: Item) {
-        let window = postWindows[item.id] ?? PostWindowController(post, folder: library.content(of: item), complete: { [library] in library.complete(item, then: $0) },
+        let window = postWindows[item.id] ?? PostWindowController(post, folder: library.content(of: item), cut: item.cut, keep: { [library] in library.cut($0, of: item.id) }, complete: { [library] in library.complete(item, then: $0) },
                                                                  onClose: { [weak self] in self?.postWindows[item.id] = nil })
         postWindows[item.id] = window
         window.showWindow(nil)
     }
 
     private func show(_ page: Page, of item: Item) {
-        let window = postWindows[item.id] ?? PageWindowController(page, folder: library.content(of: item), complete: { [library] in library.complete(page: item, then: $0) },
+        let window = postWindows[item.id] ?? PageWindowController(page, folder: library.content(of: item), cut: item.cut, keep: { [library] in library.cut($0, of: item.id) }, complete: { [library] in library.complete(page: item, then: $0) },
                                                                   onClose: { [weak self] in self?.postWindows[item.id] = nil })
         postWindows[item.id] = window
         window.showWindow(nil)
