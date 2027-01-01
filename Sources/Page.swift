@@ -236,6 +236,11 @@ struct Page: Codable {
     .miniatures b { display: block; padding: 40px 0; }
     .pages > * { display: block; margin: 0 0 14px; scroll-margin-top: 8px; } .pages img { display: block; margin: 0 auto; border-radius: 0; }
     """
+
+    /// Inline kinds: words of one line.
+    static let inline: Set = ["a", "strong", "em", "code", "sub", "sup", "span", "br"]
+    /// How words between other parts are called: by how they begin.
+    static func start(_ text: String) -> String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80)) }
 }
 
 // MARK: Reading it from a drag

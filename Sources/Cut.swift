@@ -226,11 +226,6 @@ extension Page {
         number(&page.content)
         return page
     }
-    /// Inline kinds: words of one line.
-    static let inline: Set = ["a", "strong", "em", "code", "sub", "sup", "span", "br"]
-    /// How words between other parts are called: by how they begin.
-    static func start(_ text: String) -> String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80)) }
-
     func without(_ cut: [[String]]) -> Page {
         var page = numbered()
         let gone = Set(cut.joined())
