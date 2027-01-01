@@ -435,7 +435,7 @@ final class Test {
         ask("leaving")
         press(36, [], rest: 0.05)   // ⏎
         let isLeaving = panel() != nil
-        press(7, [])    // and at once an x, while the panel dissolves
+        press(26, [])   // and at once a 7, while the panel dissolves; digits aren't corrected
         func typed() -> String {
             guard let edit = DispatchQueue.main.sync(execute: { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.processIdentifier }) else { return "no TextEdit" }
             var field: CFTypeRef?, value: CFTypeRef?
@@ -443,8 +443,12 @@ final class Test {
             AXUIElementCopyAttributeValue(field as! AXUIElement, kAXValueAttribute as CFString, &value)
             return value as? String ?? "nothing"
         }
-        check(isLeaving && until(3) { typed().lowercased() == "x" }, "typing right after ⏎, while it dissolves: the other app gets it (\(isLeaving), \(typed()))")
+        check(isLeaving && until(3) { typed() == "7" }, "typing right after ⏎, while it dissolves: the other app gets it (\(isLeaving), \(typed()))")
         pause(1)
+        press(0, .maskCommand)
+        press(28, [])
+        check(until(3) { typed() == "8" }, "after that, keys with and without ⌘ go to the other app (\(typed()))")
+        open(notes)
         press(0, .maskCommand)
         ask("leaving-again")
         press(36, [], rest: 0.05)
