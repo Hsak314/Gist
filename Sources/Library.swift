@@ -1,6 +1,14 @@
 import AppKit
 import UniformTypeIdentifiers
 
+/// What is saved beside a thing.
+struct Extras {
+    var note: String?, from: Item.From?
+    var screenshot: CGImage?
+    /// Everything else the other app or the page gave along, for what may be made of it one day: names and contents of files.
+    var raw: [(name: String, data: Data)] = []
+}
+
 /// The saved items. One folder per item, built in Staging/ and moved into Items/ in a single step, so an
 /// item is either fully saved or not there. `items` and the callbacks belong to the main thread.
 final class Library {

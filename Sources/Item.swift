@@ -62,14 +62,6 @@ struct Item: Codable, Hashable, Identifiable {
     }
 }
 
-/// What is saved beside a thing.
-struct Extras {
-    var note: String?, from: Item.From?
-    var screenshot: CGImage?
-    /// Everything else the other app or the page gave along, for what may be made of it one day: names and contents of files.
-    var raw: [(name: String, data: Data)] = []
-}
-
 /// A dropped thing, read off the pasteboard and ready to be written to disk.
 enum Dropped {
     /// Someone else's file or folder: copied.
