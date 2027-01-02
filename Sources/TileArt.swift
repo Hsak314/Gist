@@ -383,7 +383,7 @@ enum Art {
             for (name, count) in [("heart.fill", post.likes), ("bubble.right.fill", post.replies)] {
                 guard let count, count > 0 else { continue }
                 let said = count.formatted(.number.notation(.compactName).locale(Locale(identifier: "en"))), wide = (said as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]).width
-                symbol(name, 8.5, name == "heart.fill" ? .systemPink : .tertiaryLabelColor, at: CGPoint(x: x + 5, y: low - 14))
+                symbol(name, 8.5, name == "heart.fill" ? .systemPink : .secondaryLabelColor, at: CGPoint(x: x + 5, y: low - 14))
                 words(said, 10, .medium, .secondaryLabelColor, in: CGRect(x: x + 13, y: low - 20.5, width: wide + 3, height: 13))
                 x += wide + 25
             }

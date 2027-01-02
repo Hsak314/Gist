@@ -409,7 +409,7 @@ import SwiftUI
         case .file: return "A copy, because the original is only there for now"
         case .page(let page):
             return [count(page.plainText.split(whereSeparator: \.isWhitespace).count, "word", "words"), count(page.media.count + page.leaves.count, "picture or video", "pictures and videos")].compactMap { $0 }.joined(separator: ", ")
-        case .post(let post): return [post.site == .x ? "Post on X" : "Post on Reddit", count(post.main.media.count, "picture or video", "pictures and videos"), found.canMore ? nil : count(post.replies.count, "reply", "replies")].compactMap { $0 }.joined(separator: ", ")
+        case .post(let post): return [post.site == .x ? "Post on X" : "Post on Reddit", count(post.main.media.count, "picture or video", "pictures and videos")].compactMap { $0 }.joined(separator: ", ")
         case .text(let text, _, _): return count(text.split(whereSeparator: \.isWhitespace).count, "word", "words") ?? ""
         case .link: return found.onlyLink ?? ""
         case .data, .received, .color: return ""
@@ -745,7 +745,7 @@ struct CaptureView: View {
                         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9))
                     if model.canLink { extent }
                     if model.canAllow { HStack { allowing; Spacer() } } else { screen }
-                    if model.canMore, !model.isLink { answers }
+                    if !model.isLink { if model.canMore { answers.transition(.identity) } else if model.has > 0 { older.transition(.identity) } }
                 }
                 HStack(spacing: 8) {
                     Text(note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -843,6 +843,15 @@ struct CaptureView: View {
             if !Task.isCancelled { model.count() }
         }
         .help("How many of them are saved. For more than the page has loaded, it scrolls down by itself for a moment.")
+    }
+    /// The page has answers, but what is in it is an extension from before version 3.
+    private var older: some View {
+        HStack(spacing: 8) {
+            Text(model.isReplies ? "Replies" : "Comments").foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text("\(model.has). To choose, reload the extension and the page").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(2)
+        }
+        .help("How many are saved can be chosen with version 3 of the Gist extension. Reload it where your browser lists its extensions, then reload this page.")
     }
     private var said: String {
         if let loading = model.loading { return model.isAdding ? "\(loading) so far. Added when all are there" : "\(loading) so far…" }

@@ -311,6 +311,11 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             check(text.contains { $0.contains("Day\nWay\nMonday\n12 km\n1.\tOne\n•\tInner\n2.\tTwo") } && text.contains("a\u{2028}  b"), "Reader: a table, lists in lists, code (\(text))")
             check(second.texts.allSatisfy { $0.frame.height > 5 && $0.frame.width > 100 }, "Reader: everything has its place")
             check(second.documentView!.frame.height >= second.contentSize.height, "Reader: the whole page can be scrolled")
+            let styled = #"[{"t":"h1","c":["Big"]},{"t":"h2","c":["Less"]},{"t":"h3","c":["Least"]},{"t":"p","c":["Plain ",{"t":"strong","c":["bold "]},{"t":"em","c":["leaning ",{"t":"strong","c":["both "]}]},{"t":"code","c":["code "]},{"t":"small","c":["small "]},{"t":"sup","c":["2"]}]},{"t":"blockquote","c":[{"t":"p","c":["Said"]}]},{"t":"pre","c":["let a = 1"]}]"#
+            other.content = (try? JSONDecoder().decode([Page.Node].self, from: Data(styled.utf8))) ?? []
+            let third = PageView(other, folder: library.content(of: walked)), all = third.texts.map(\.string).joined()
+            check(["Big", "leaning both", "code", "let a = 1"].allSatisfy(all.contains), "Reader: a page with every style (\(all.count))")
+            for (name, one) in [("words", view), ("a table and lists", second), ("every style", third)] { let fonts = Self.fonts(in: one); check(Self.areApples(fonts), "Reader: Apple's SF for all of it: \(name) (\(fonts.sorted()))") }
         } else { check(false, "Reader: a page to show") }
 
         PretendWeb.goneIsBack = true
@@ -968,6 +973,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         let photo = Post.Media(kind: .photo, url: "https://site.example/a.png", width: 200, height: 100)
         let post = Post(site: .x, url: "https://x.com/ada/status/1", main: entry(1, "The post", [photo, photo]), quote: entry(2, "The quoted one"), replies: [entry(3, "First answer"), entry(4, "Second answer")])
         let view = PostView(post, folder: library.content(of: saved)) {}
+        let fonts = Self.fonts(in: view)
+        check(Self.areApples(fonts), "post: Apple's SF for all of it (\(fonts.sorted()))")
         func said() -> String { func all(_ one: NSView) -> [String] { (one as? Words).map { [$0.string] } ?? one.subviews.flatMap(all) }; return all(view.whole).joined(separator: "|") }
         view.layoutSubtreeIfNeeded()
         var names: [String] = []
@@ -1387,6 +1394,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             overlay.wait()
             overlay.ask(found(thing, false)) { said = $0 }
             await settle()
+            if name == "text" { for _ in 0..<40 where (view(PartsView.self)?.frame.height ?? 999) >= 200 { try? await Task.sleep(for: .milliseconds(50)) } }   // on a busy Mac, the one before is still fading
             try draw("panel-\(name)", dark: true, in: overlay.window, size: nil)
             if name == "text" { check((view(PartsView.self)?.frame.width ?? 0) == 480 && (view(PartsView.self)?.frame.height ?? 999) < 200, "the panel: a text as wide as the panel, and only as high as it is (\(view(PartsView.self)?.frame.size ?? .zero))") }
             overlay.model.cancel()
@@ -1475,7 +1483,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         func text(_ board: NSPasteboard, _ things: [NSPasteboardWriting]) -> NSPasteboard { board.clearContents(); board.writeObjects(things); return board }
         let board = NSPasteboard.withUniqueName(), file = samples.appending(path: "Sunset.png")
         defer { board.releaseGlobally() }
-        let kinds: [(String, Dropped, Bool)] = [("post", .post(post), true), ("text", .text(words, rich: nil), false), ("picture", .data([("public.png", Self.photo())], title: "Image", source: nil), false),
+        let kinds: [(String, Dropped, Bool)] = [("post", .post(post), true), ("post from an older extension", .post(post), false), ("text", .text(words, rich: nil), false), ("picture", .data([("public.png", Self.photo())], title: "Image", source: nil), false),
                                                 ("link", .link(URL(string: "https://example.com/a")!, title: "An example"), false)]
         for (name, thing, more) in kinds {
             overlay.wait()
@@ -1507,6 +1515,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
                         for one in all where one.minX < room.minX - 1 || one.maxX > room.maxX + 1 || !shown.insetBy(dx: 0, dy: 17).contains(one) { note("sticks out \(one)") }
                         for (index, one) in all.enumerated() { for other in all.dropFirst(index + 1) where one.insetBy(dx: 1, dy: 1).intersects(other.insetBy(dx: 1, dy: 1)) { note("overlap \(one) \(other)") } }
                         if overlay.window.frame.maxY != top { note("the top moved") }
+                        if name.hasSuffix("older extension"), width == 480, height == 420, attachments == 0 { try draw("panel-older", dark: true, in: overlay.window, size: nil) }
                         if name == "post", width == 440 || width == 700, height == 200 || height == 560, attachments != 1 { try draw("size-\(Int(width))-\(Int(height))-\(attachments)", dark: true, in: overlay.window, size: nil) }
                     }
                 }
@@ -1810,6 +1819,20 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         layer.render(in: context)
         let rep = NSBitmapImageRep(cgImage: context.makeImage()!)
         try rep.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "window-\(name).png"))
+    }
+
+    /// The families of every letter in it. Not of signs and emoji, for which macOS takes others by itself.
+    @MainActor private static func fonts(in view: NSView) -> Set<String> {
+        var all = Set(view.subviews.flatMap { fonts(in: $0) })
+        if let words = (view as? NSTextView)?.textStorage {
+            words.enumerateAttribute(.font, in: NSRange(location: 0, length: words.length)) { font, range, _ in
+                if (words.string as NSString).substring(with: range).contains(where: \.isLetter) { all.insert((font as? NSFont)?.familyName ?? "none") }
+            }
+        } else if let label = view as? NSTextField, label.stringValue.contains(where: \.isLetter) { all.insert(label.font?.familyName ?? "none") }
+        return all
+    }
+    private static func areApples(_ fonts: Set<String>) -> Bool {
+        !fonts.isEmpty && fonts.isSubset(of: [NSFont.systemFont(ofSize: 13).familyName!, NSFont.monospacedSystemFont(ofSize: 13, weight: .regular).familyName!])
     }
 
     /// What Chromium writes for a page's own types.

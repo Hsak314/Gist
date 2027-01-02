@@ -76,6 +76,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 ## Decisions
 Older ones: `DECISIONS.md`.
 - 2027-01-01 (the owner): the panel shows the real thing in full, not a tile, and everything in it shares the same two edges. The number of replies starts at 20 each time.
+- 2027-01-02 (the owner): a post is set larger the shorter it is (20, 17; replies 14), with the symbols `heart`, `repeat`, `bubble.right`, `chart.bar.xaxis`, medium. Numbers and dates are English, as the rest of the app. An extension older than 3 can't load more replies: the panel says so.
 - 2027-01-02 (the owner): every kind of tile has its own shape, so that it's recognised at a glance. Drawn in code, not with views: fast to scroll, and the same when dragged or blurred.
 - 2027-01-02 (the owner): the panel stays until Add, Cancel or esc. The keys again add only if the panel has the keyboard; else they give it back.
 - 2027-01-01: the panel asks the page for more through the clipboard (it pastes the number to the browser alone, and puts the clipboard back): no new permission, and nothing new listens.

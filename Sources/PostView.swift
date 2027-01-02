@@ -61,12 +61,13 @@ final class PostView: PartsView {
         let side: CGFloat = isMain ? 40 : 28
         let face = entry.author.file.map { picture(Post.Media(kind: .photo, url: "", file: $0), nil, corner: side / 2) }
         face?.fills = true
-        let date = entry.created.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: isMain ? .shortened : .omitted) }
+        let date = entry.created.map { Date(timeIntervalSince1970: $0 / 1000).formatted(Date.FormatStyle(date: .abbreviated, time: isMain ? .shortened : .omitted, locale: english)) }
         var parts: [Part] = [Header(entry.author, face, side: side, date, page.flatMap(URL.init))]
         if let title { parts.append(text(NSAttributedString(string: title), .title2, .bold)) }
         let key = Post.key(entry.url ?? (isMain ? post.url : nil))
         if !entry.shownText.isEmpty, key.map({ !gone.contains("text:\($0)") }) ?? true {
-            let words = text(Post.linked(entry.shownText, post.site), isMain ? .title3 : .body)
+            // The post itself is what one came for: from 20 points on, macOS draws its font in the closer cut made for titles.
+            let words = text(Post.linked(entry.shownText, post.site), size: !isMain ? 14 : title != nil ? 15 : entry.shownText.count <= 200 ? 20 : 17)
             words.givesWay = isQuote   // selectable text would keep the click that opens the quoted post
             parts.append(name(words, key.map { "text:\($0)" }))
         }
@@ -93,17 +94,23 @@ final class PostView: PartsView {
         return media.kind == .photo ? picture(media, nil, corner: 10, tallest: Self.tallest) : film(media, tallest: Self.tallest)
     }
     private func text(_ text: NSAttributedString, _ style: NSFont.TextStyle, _ weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> Words {
+        self.text(text, size: NSFont.preferredFont(forTextStyle: style).pointSize, weight, color: color)
+    }
+    private func text(_ text: NSAttributedString, size: CGFloat, _ weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> Words {
         let styled = NSMutableAttributedString(attributedString: text), all = NSRange(location: 0, length: text.length), shape = NSMutableParagraphStyle()
-        shape.lineSpacing = 2
-        styled.addAttributes([.font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: style).pointSize, weight: weight), .foregroundColor: color, .paragraphStyle: shape], range: all)
+        shape.lineSpacing = 1
+        styled.addAttributes([.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: shape], range: all)
         return Words(styled)
     }
     private func counts(likes: Int?, reposts: Int?, replies: Int?, views: Int?) -> [Tag] {
         let isX = post.site == .x
-        return [(likes, isX ? "heart" : "arrow.up", isX ? "likes" : "upvotes"), (reposts, "arrow.2.squarepath", "retweets"), (replies, "bubble", isX ? "replies" : "comments"), (views, "chart.bar", "views")]
-            .compactMap { number, symbol, what in number.map { Tag(symbol, $0.formatted(.number.notation(.compactName)), says: "\($0.formatted()) \(what)") } }
+        return [(likes, isX ? "heart" : "arrowshape.up", isX ? "likes" : "upvotes"), (reposts, "repeat", "retweets"), (replies, "bubble.right", isX ? "replies" : "comments"), (views, "chart.bar.xaxis", "views")]
+            .compactMap { number, symbol, what in number.map { Tag(symbol, $0.formatted(.number.notation(.compactName).locale(english)), says: "\($0.formatted(.number.locale(english))) \(what)") } }
     }
 }
+
+/// As the rest of the app, whatever language the Mac is in.
+private let english = Locale(identifier: "en_US")
 
 /// A symbol and a few words.
 private final class Tag: NSView {
@@ -111,9 +118,9 @@ private final class Tag: NSView {
     init(_ name: String, _ text: String, says: String? = nil) {
         label = NSTextField(labelWithString: text)
         super.init(frame: .zero)
-        symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(textStyle: .body))
+        symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
         symbol.contentTintColor = .secondaryLabelColor
-        label.font = .preferredFont(forTextStyle: .body)
+        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         label.textColor = .secondaryLabelColor
         toolTip = says
         setAccessibilityElement(true)
@@ -122,7 +129,7 @@ private final class Tag: NSView {
         label.sizeToFit()
         let image = symbol.image?.size ?? .zero, words = label.frame.size, height = max(image.height, words.height).rounded(.up)
         symbol.frame = CGRect(x: 0, y: ((height - image.height) / 2).rounded(), width: image.width.rounded(.up), height: image.height)
-        label.frame = CGRect(x: symbol.frame.maxX + 3, y: ((height - words.height) / 2).rounded(), width: words.width.rounded(.up), height: words.height)
+        label.frame = CGRect(x: symbol.frame.maxX + 4, y: ((height - words.height) / 2).rounded(), width: words.width.rounded(.up), height: words.height)
         setFrameSize(CGSize(width: label.frame.maxX, height: height))
         addSubview(symbol)
         addSubview(label)
@@ -209,7 +216,7 @@ private final class Header: NSView, Part {
             return label
         }
         let small = NSFont.preferredFont(forTextStyle: .callout)
-        name = label(author.name, .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .semibold), .labelColor)
+        name = label(author.name, .systemFont(ofSize: side > 30 ? 15 : 13, weight: .semibold), .labelColor)
         handle = author.handle.isEmpty ? nil : label(author.handle, small, .secondaryLabelColor)
         if let picture { face = picture } else {
             let image = NSImageView()
