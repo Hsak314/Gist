@@ -512,10 +512,11 @@ final class Test {
                 press(0, .maskCommand)
                 for key: CGKeyCode in [19, 23] { press(key, [], rest: 0.1) }   // 25
                 press(36, [])
-                pause(3)
+                pause(1)
                 shot("capture-more-asked", CGRect(x: 0, y: 0, width: 1100, height: 760))
                 check(panel() != nil && records(post).count == had + 1, "⏎ after a new number asks for them, and adds nothing yet")
-                check(add { records(post).count == had + 2 }, "then ⏎ adds the post")
+                press(36, [])   // once: again would add it with those that are there so far
+                check(until(25) { records(post).count == had + 2 }, "then ⏎ adds the post, once they are there")
                 let largest = records(post).max { ($0.item["created"] as? Double ?? 0) < ($1.item["created"] as? Double ?? 0) }
                 check(until { answers(largest) == 25 }, "with as many answers as were asked for (\(answers(largest) ?? -1))")
             } else { press(53, []) }
