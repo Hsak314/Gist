@@ -217,24 +217,24 @@ final class Library {
         }
     }
 
-    /// `source`: where texts and pictures among them come from. `extras`: of each. `together`: of them all, which are then saved as one.
-    /// `draft`: of the only thing, if it has one.
-    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, into folder: UUID? = nil, with extras: [Extras] = [], together: Extras? = nil, draft: Draft? = nil) {
+    /// `source`: where texts and pictures among them (or among the first `own`) come from. `extras`: of each. `together`: of them all, which are then saved as one.
+    /// `draft`: of the first thing, if it has one.
+    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, ofFirst own: Int = .max, into folder: UUID? = nil, with extras: [Extras] = [], together: Extras? = nil, draft first: Draft? = nil) {
         let ids = things.indices.map { given.indices.contains($0) ? given[$0] : UUID() }
         if let together, ids.count > 1 {
             // A folder knows what is in it before that's there.
             let group = Item(id: UUID(), created: nextStamp(), kind: .folder, title: "\(things[0].name.prefix(60).trimmingCharacters(in: CharacterSet(charactersIn: " .,;:"))) and \(ids.count - 1) more", entries: ids, together: true)
             if add(group, together), let folder { put([group.id], in: folder) }
         } else if let folder, !ids.isEmpty { put(ids, in: folder) }
-        draft?.accept(question(for: things.first?.name ?? ""))
+        first?.accept(question(for: things.first?.name ?? ""))
         for (index, dropped) in things.enumerated() {
-            let stamp = nextStamp(), id = ids[index], progress = draft?.progress ?? Progress(totalUnitCount: -1)   // how long only posts can tell
+            let draft = index == 0 ? first : nil, stamp = nextStamp(), id = ids[index], progress = draft?.progress ?? Progress(totalUnitCount: -1)   // how long only posts can tell
             var arrival = dropped.arrival(id, stamp)
             arrival.progress = progress
             arriving.append(arrival)
             saving += 1
             work.addOperation { [self] in
-                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: source, extras.indices.contains(index) ? extras[index] : ids.count == 1 ? together : nil, draft) }
+                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: index < own ? source : nil, extras.indices.contains(index) ? extras[index] : ids.count == 1 ? together : nil, draft) }
                 DispatchQueue.main.async {
                     self.arriving.removeAll { $0.item.id == id }
                     self.finish(result, dropped.name)

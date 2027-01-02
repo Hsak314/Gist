@@ -93,6 +93,15 @@ enum Dropped {
         }
     }
 
+    /// Of a page or post, only where it is.
+    var link: Dropped? {
+        switch self {
+        case .post(let post): URL(string: post.url).map { .link($0, title: String(post.headline.prefix(200))) }
+        case .page(let page): URL(string: page.url).map { .link($0, title: page.title) }
+        default: nil
+        }
+    }
+
     static func firstLine(of text: String) -> String? {
         // Not all of it is looked at: it may be a whole book.
         let line = text.drop(while: \.isWhitespace).prefix(120).prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)

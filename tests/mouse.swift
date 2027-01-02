@@ -369,7 +369,7 @@ final class Test {
     }
 
     func capture(_ pid: pid_t) {
-        func panel() -> CGRect? { windows(of: pid).first { $0.width == 640 && $0.height == 720 } }
+        func panel() -> CGRect? { windows(of: pid).first { $0.width == 676 } }
         func front(_ id: String) -> Bool { until { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id } } }
         func open(_ file: URL) { DispatchQueue.main.sync { NSWorkspace.shared.open([file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) }; pause(2) }
         /// Presses the keys and waits for the panel and what it found.
@@ -407,7 +407,7 @@ final class Test {
         open(report)
         check(front("com.apple.TextEdit"), "TextEdit is in front")
         press(0, .maskCommand)   // ⌘A
-        let frames = film("glass", CGRect(x: 220, y: 60, width: 584, height: 620)) {
+        let frames = film("glass", CGRect(x: 180, y: 20, width: 676, height: 740)) {
             pressKeys()
             _ = until(5) { panel() != nil }
             pause(1.5)
@@ -700,7 +700,7 @@ final class Test {
         let before = shown().count
         pressKeys()
         check(until(5) { shown().count == before + 1 && front() == Bundle(url: app)?.bundleIdentifier }, "the keys without Accessibility: Bin comes to the front and says something")
-        check(!shown().contains { $0.width == 640 && $0.height == 720 }, "the keys without Accessibility: not that there is nothing to add")
+        check(!shown().contains { $0.width == 676 }, "the keys without Accessibility: not that there is nothing to add")
         pause(1)
         shot("blocked", CGRect(x: 0, y: 0, width: 1100, height: 760))
         press(53, [])   // esc

@@ -1,7 +1,7 @@
 # Compiles the app and uses it on a throwaway Mac. A branch that passes becomes main. Nothing is signed or released.
-# Only for pushes, so only for people who can write here.
+# Only when someone starts it by hand (the owner, 2027-01-02): what needs a Mac is tested on the owner's. Here run the tests that don't: Sites.
 name: Test
-on: push
+on: workflow_dispatch
 permissions:
   contents: read
 concurrency:

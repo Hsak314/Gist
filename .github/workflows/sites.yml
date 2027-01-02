@@ -3,7 +3,7 @@ name: Sites
 on:
   workflow_dispatch:
   push:
-    paths: ['tests/sites/**', 'extension/page.js', 'extension/look.js', 'Sources/Page.swift', 'Sources/PageBlocks.swift', 'Sources/PageSaver.swift', 'Sources/Original.swift']
+    paths: ['tests/sites/**', 'tests/*.mjs', 'tests/pages/**', 'extension/**', 'Sources/Page.swift', 'Sources/PageBlocks.swift', 'Sources/PageSaver.swift', 'Sources/Original.swift']
 permissions: { contents: read }
 concurrency: { group: 'sites-${{ github.ref }}', cancel-in-progress: true }
 jobs:

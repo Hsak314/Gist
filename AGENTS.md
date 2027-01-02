@@ -3,19 +3,18 @@
 One window where everything worth keeping for later is dropped and saved.
 
 **This repository is public.** Never commit saved items, keys, personal details or paths of someone's Mac.
-Code is written and tested in the cloud, here. The owner's Mac only does the final build and signing, with settings kept elsewhere.
+Gist is an exception to the owner's other apps (2027-01-02): it's written, built and tested on the owner's Mac, by the AI itself. Only what isn't about macOS is tested on GitHub: the extension in Chromium, and real websites.
 
 ## Every change
 1. Read `docs/OVERVIEW.md` (decisions, files). Do only what was asked; unclear or risky: ask first.
-2. Add a check for a new feature to `tests/mouse.swift` (the real app, with a simulated mouse) or `Sources/SelfTest.swift`, so
-   nobody has to test it by hand.
+2. Add a check for a new feature to `Sources/SelfTest.swift`, so nobody has to test it by hand. It runs in the signed app on the owner's Mac (`tests/signed.sh`), in a library of its own.
+   With `-Hand YES` it also moves the real pointer for some seconds: only while nobody uses the Mac. `tests/mouse.swift` and `tests/run.sh` take over a whole Mac, so only GitHub's, if someone starts the workflow Test.
    Changed how pages are read or saved: `tests/sites/`, on Linux, saves 100 very different real sites and compares the copies: words, pictures, fonts,
    height, looks, and what Reader keeps. GitHub runs it by itself (workflow Sites; its log names each page and why it needs a look). What
    you fix there also gets a small made-up page in `tests/page.mjs`.
 3. Update **State** below, and **Decisions** for big ones. Commit code and notes together.
-4. `bash send.sh` pushes the branch. Two of GitHub's Macs compile it, each run half of `tests/run.sh` (`checks`, `window`) and, if all passes, moves `main` to it.
-   No pull request needed. `bash send.sh wait` says how it went. It failed: fix, commit, send again.
-   No Mac free there and the owner wants it now: `bash send.sh here` on their Mac compiles it, runs nothing, and moves `main`.
+4. Build and sign it on the Mac, run the self-test there, look at its pictures. Then `bash send.sh` pushes the branch and `bash send.sh here` moves `main` to it. No pull request needed.
+   If the extension or the pages' code changed, wait for the workflow Sites first.
 5. Tell the owner what to try, what wasn't tested, and the line that puts the dev version on their Mac: in the private repository
    `apps`, `sync.sh dev "Gist"`.
 
@@ -53,6 +52,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   open web page or document. ⏎ or the same keys add it, esc doesn't. Files are saved as links to the original, unless they are only there for a while.
   The panel shows all of a post, page or text, as wide as itself, while it is downloaded (a bar below it says how far); what isn't added is deleted. With extension 3.0 a field says how many replies or comments
   come along, up to 2,000, on X, Reddit, YouTube, Webtoon and WordPress: the page then loads more by itself, scrolling behind the panel, and is put back. Only tried on made-up pages of these five, never on the real ones. A drag still takes 20.
+  The panel can be dragged by any empty part of it, and resized by its sides, bottom and lower corners (not below 440×200 for the thing; the size is remembered). It stays when something else is clicked, so files, pictures, texts and links
+  can be fetched and dropped on it: they're added together with the thing, files as links to the original. A page or post can be saved as only its link.
   The panel takes a note, and keeps a screenshot of the app, of the full screen, or none; if nothing else can be added, the screenshot is the item. That needs Screen Recording, asked for only by its button; macOS asks again about monthly.
   A text remembers its document or web page (right-click). A web page comes whole with extension 2.6 (2.8 for its source), else only its link. An open email is only the email: in Gmail with extension 2.9 (made after how Gmail is known to mark it, never tried on the real one), in a mail app its words, with nothing selected. Needs Accessibility, which an administrator
   turns on (without it, the keys say so); works while the app is open. Tested on GitHub's Mac with TextEdit, Finder and Chromium; Helium 0.17 with hidden toolbars tells its address too. Never tested: other apps, other apps' full screens,
@@ -73,6 +74,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 ## Decisions
 Older ones: `DECISIONS.md`.
 - 2027-01-01 (the owner): the panel shows the real thing in full, not a tile, and everything in it shares the same two edges. The number of replies starts at 20 each time.
+- 2027-01-02 (the owner): the panel stays until Add, Cancel or esc. The keys again add only if the panel has the keyboard; else they give it back.
 - 2027-01-01: the panel asks the page for more through the clipboard (it pastes the number to the browser alone, and puts the clipboard back): no new permission, and nothing new listens.
   A page stops loading when the panel hasn't asked for 5 seconds.
 - 2027-01-01: comments that are recognised are taken apart from the page, however many there are, so that the number always counts. Before, a page with more comments than words of its own had all of them.

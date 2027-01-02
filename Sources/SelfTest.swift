@@ -114,6 +114,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         }
         check(several.map(\.title) == files.prefix(3).map(\.0).reversed(), "three files at once: order kept")
 
+        if UserDefaults.standard.string(forKey: "Only") == "panel" { return await captureChecks(library) }   // `-Only panel`: quickly, while working on it
+
         // Things with no file
         let page = await drop("web link", raw([("public.url", Data("https://www.example.com/article?id=1".utf8)),
                                                ("public.url-name", Data("An article worth keeping".utf8)),
@@ -1227,7 +1229,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
                     if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber, context: nil,
                                                     characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) { overlay.window.sendEvent(event) }
                 }
-                for _ in 0..<80 where overlay.model.words != "78" { try? await Task.sleep(for: .milliseconds(10)) }
+                for _ in 0..<160 where overlay.model.words != "78" { try? await Task.sleep(for: .milliseconds(10)) }
                 if round % 4 == 1 { try? await Task.sleep(for: .milliseconds(600)) }
                 typed.append((overlay.window.firstResponder as? NSTextView)?.string == "78" ? overlay.model.words : "no cursor, " + overlay.model.words)
                 overlay.model.cancel()
@@ -1272,7 +1274,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             context.fill(CGRect(x: 0, y: 0, width: 1424, height: 854))
             return context.makeImage()
         }
-        func found(_ thing: Dropped, more: Bool) -> Capture.Found {
+        func found(_ thing: Dropped, _ more: Bool) -> Capture.Found {
             var found = Capture.Found(things: [thing], from: Item.From(app: "Helium"), screens: Task { Screens.Taken(app: screen, screen: screen) }, canMore: more)
             found.draft = library.draft(thing)
             return found
@@ -1285,7 +1287,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
 
         PretendWeb.slow = true
         overlay.wait()
-        let first = found(.post(post(20)), more: true), draft = first.draft
+        let first = found(.post(post(20)), true), draft = first.draft
         overlay.ask(first) { said = $0 }
         check(await pages { _ in if case .post(let now)? = draft?.shown { now.entries.contains { $0.author.file != nil } } else { false } }, "the panel: what is there of a post shows before all of it is")
         await settle()
@@ -1293,7 +1295,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(coming != nil && coming!.frame.width == 480 && view(Coming.self) != nil && view(NSProgressIndicator.self) != nil, "the panel: the whole post, as wide as the panel, with its progress (\(coming?.frame.size ?? .zero))")
         try draw("panel-coming", dark: true, in: overlay.window, size: nil)
         func widest(_ view: NSView) -> CGFloat { max(view is NSControl ? view.convert(view.alignmentRect(forFrame: view.bounds), to: nil).maxX : 0, view.subviews.map(widest).max() ?? 0) }
-        check(overlay.window.contentView.map { widest($0) <= 320 + 240 + 1 } == true, "the panel: everything ends where the post does (\(overlay.window.contentView.map(widest) ?? 0))")
+        check(overlay.window.contentView.map { abs(widest($0) - (80 + 18 + 480)) <= 1 } == true, "the panel: everything ends where the post does (\(overlay.window.contentView.map(widest) ?? 0))")
         check(overlay.model.wants == 20 && overlay.model.has == 20 && overlay.model.all == 1204, "the panel: how many answers there are")
         PretendWeb.slow = false
         check(await pages { _ in draft?.isDone == true }, "the panel: all of it is there")
@@ -1328,7 +1330,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         // Fewer, by typing; then not at all
         (said, asked) = (nil, [])
         overlay.wait()
-        let second = found(.post(post(20)), more: true)
+        let second = found(.post(post(20)), true)
         overlay.ask(second) { said = $0 }
         check(await pages { _ in second.draft?.isDone == true }, "the panel: a post again")
         await settle()
@@ -1362,13 +1364,14 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         // Other things
         for (name, thing) in [("text", Dropped.text(Array(repeating: "Several words of a selected text, as long as it may be.", count: 4).joined(separator: " "), rich: nil)), ("picture", .data([("public.png", Self.photo())], title: "Image", source: nil)), ("link", .link(URL(string: "https://example.com/a")!, title: "An example"))] {
             overlay.wait()
-            overlay.ask(found(thing, more: false)) { said = $0 }
+            overlay.ask(found(thing, false)) { said = $0 }
             await settle()
             try draw("panel-\(name)", dark: true, in: overlay.window, size: nil)
             if name == "text" { check((view(PartsView.self)?.frame.width ?? 0) == 480 && (view(PartsView.self)?.frame.height ?? 999) < 200, "the panel: a text as wide as the panel, and only as high as it is (\(view(PartsView.self)?.frame.size ?? .zero))") }
             overlay.model.cancel()
             try? await Task.sleep(for: .milliseconds(700))
         }
+        try await sizeChecks(library, overlay, found, post(20))
         check((try? FileManager.default.contentsOfDirectory(atPath: staging.path))?.isEmpty == true, "the panel: nothing is left behind")
 
         let window = CGRect(x: 8, y: 38, width: 1424, height: 854), bar = CGRect(x: 8, y: 38, width: 1424, height: 80), dialog = CGRect(x: 400, y: 200, width: 500, height: 300)
@@ -1376,6 +1379,169 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
               "a screenshot: of the window in use, not of a browser's bar over it")
         let pairs = Post.customData(Post.customData([("application/x-gist-more", "100"), ("odd", "é🐈")]))
         check(pairs == ["application/x-gist-more": "100", "odd": "é🐈"], "what Gist tells a page can be read")
+    }
+
+    /// The panel in every size, with everything in it; what is dropped on it; and only the link of a page.
+    @MainActor private func sizeChecks(_ library: Library, _ overlay: CaptureOverlay, _ found: (Dropped, Bool) -> Capture.Found, _ post: Post) async throws {
+        var said: CaptureOverlay.Answer?
+        let words = Array(repeating: "Several words of a selected text, as long as it may be.", count: 60).joined(separator: " ")
+        func settle(_ time: Int = 60) async { overlay.window.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(time)); overlay.window.contentView?.layoutSubtreeIfNeeded() }
+        func gone() async { overlay.model.cancel(); try? await Task.sleep(for: .milliseconds(650)) }
+        func controls(_ view: NSView) -> [CGRect] { view.isHidden || view is PartsView || view is NSScroller ? [] : view is NSControl ? [view.convert(view.alignmentRect(forFrame: view.bounds), to: nil)] : view.subviews.flatMap(controls) }
+        func text(_ board: NSPasteboard, _ things: [NSPasteboardWriting]) -> NSPasteboard { board.clearContents(); board.writeObjects(things); return board }
+        let board = NSPasteboard.withUniqueName(), file = samples.appending(path: "Sunset.png")
+        defer { board.releaseGlobally() }
+        let kinds: [(String, Dropped, Bool)] = [("post", .post(post), true), ("text", .text(words, rich: nil), false), ("picture", .data([("public.png", Self.photo())], title: "Image", source: nil), false),
+                                                ("link", .link(URL(string: "https://example.com/a")!, title: "An example"), false)]
+        for (name, thing, more) in kinds {
+            overlay.wait()
+            let one = found(thing, more)
+            defer { one.draft?.drop() }
+            overlay.ask(one) { said = $0 }
+            await settle(1000)
+            let top = overlay.window.frame.maxY
+            var wrong: [String] = []
+            for width in [440, 480, 560, 700, 900] as [CGFloat] {
+                for height in [200, 300, 420, 560] as [CGFloat] {
+                    for attachments in [0, 1, 6] {
+                        overlay.model.attached = []
+                        if attachments > 0 { _ = overlay.attach(text(board, (0..<attachments).map { _ in file as NSURL })) }
+                        overlay.model.words = attachments == 6 ? "One\nTwo\nThree\nFour\nFive" : ""
+                        // As a hand does: from the corner at the right, or the one at the left
+                        let high = height, isLeft = attachments == 1, from = CGPoint(x: 500, y: 500), before = overlay.model.width
+                        overlay.grab([isLeft ? .left : .right, .bottom], at: from)
+                        let tall = min(overlay.model.tallest, max(overlay.model.thingHeight, 200))
+                        overlay.pull(to: CGPoint(x: from.x + (isLeft ? before - width : width - before), y: from.y + tall - height))
+                        overlay.release()
+                        for _ in 0..<40 { await settle(10); if abs(overlay.model.glass.width - width - 36) < 0.1, abs(overlay.model.thingHeight - high) < 0.1 || name != "post" && name != "text" { break } }
+                        let glass = overlay.model.glass, all = overlay.window.contentView.map(controls) ?? [], room = CGRect(x: glass.minX + 18, y: 0, width: width, height: overlay.window.frame.height)
+                        let shown = CGRect(x: glass.minX, y: overlay.window.frame.height - glass.maxY, width: glass.width, height: glass.height)
+                        func note(_ what: String) { wrong.append("\(Int(width))×\(Int(height)) with \(attachments): \(what)") }
+                        if abs(glass.width - width - 36) > 1 { note("as wide as \(glass.width)") }
+                        if !CGRect(origin: .zero, size: overlay.window.frame.size).insetBy(dx: 20, dy: 20).contains(shown) { note("out of the window \(shown)") }
+                        if all.count < 2 { note("only \(all.count) controls") }
+                        for one in all where one.minX < room.minX - 1 || one.maxX > room.maxX + 1 || !shown.insetBy(dx: 0, dy: 17).contains(one) { note("sticks out \(one)") }
+                        for (index, one) in all.enumerated() { for other in all.dropFirst(index + 1) where one.insetBy(dx: 1, dy: 1).intersects(other.insetBy(dx: 1, dy: 1)) { note("overlap \(one) \(other)") } }
+                        if overlay.window.frame.maxY != top { note("the top moved") }
+                        if name == "post", width == 440 || width == 700, height == 200 || height == 560, attachments != 1 { try draw("size-\(Int(width))-\(Int(height))-\(attachments)", dark: true, in: overlay.window, size: nil) }
+                    }
+                }
+            }
+            check(wrong.isEmpty, "the panel: 60 sizes of a \(name), all in its place (\(wrong.prefix(4).joined(separator: "; ")), \(wrong.count))")
+            overlay.grab([.right], at: .zero); overlay.pull(to: CGPoint(x: -5000, y: 0)); overlay.release()
+            overlay.grab([.bottom], at: .zero); overlay.pull(to: CGPoint(x: 0, y: 5000)); overlay.release()
+            check(overlay.model.width == 440 && overlay.model.tallest == 200, "the panel: not smaller than it can be read")
+            await gone()
+        }
+
+        // Dropped on it, while another window has the keyboard
+        overlay.wait()
+        let first = found(.post(post), true)
+        overlay.ask(first) { said = $0 }
+        said = nil
+        overlay.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        check(overlay.isAsking && said == nil, "the panel: stays when another window is clicked")
+        let away = samples.appending(path: "For a while.txt")
+        try? Data("Only here for now".utf8).write(to: away)
+        check(overlay.attach(text(board, [file as NSURL, away as NSURL])) && overlay.attach(text(board, ["A dropped sentence" as NSString])) && overlay.model.attached.count == 3, "the panel: what is dropped on it is attached")
+        check(overlay.edges(at: .zero).isEmpty, "the panel: outside of it is no edge")
+        await settle(500)
+        let glass = overlay.model.glass, high = overlay.window.frame.height
+        check(overlay.edges(at: CGPoint(x: glass.minX + 2, y: high - glass.midY)) == .left && overlay.edges(at: CGPoint(x: glass.maxX - 3, y: high - glass.maxY + 3)) == [.right, .bottom]
+              && overlay.edges(at: CGPoint(x: glass.midX, y: high - glass.maxY + 3)) == .bottom && overlay.edges(at: CGPoint(x: glass.midX, y: high - glass.midY)).isEmpty && overlay.edges(at: CGPoint(x: glass.midX, y: high - glass.minY - 3)).isEmpty, "the panel: its edges")
+        try draw("panel-attached", dark: true, in: overlay.window, size: nil)
+        overlay.model.remove(overlay.model.attached[1].id)
+        overlay.model.words = "With a picture"
+        let capture = Capture(library: library) { _ in }, before = Set(library.items.map(\.id))
+        overlay.accept()
+        if case .add(let added)? = said {
+            await capture.save(first, added)
+            for _ in 0..<800 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            let new = library.items.filter { !before.contains($0.id) }, group = new.first { $0.isGroup }
+            check(new.count == 4 && group?.note == "With a picture" && group?.entries?.count == 3 && Set(new.map(\.title)).isSuperset(of: ["Sunset.png", "A dropped sentence"]) && new.contains { $0.post == "x" }, "the panel: the post and what was dropped are added as one (\(new.map(\.title)))")
+            check(new.first { $0.title == "A dropped sentence" }?.url == nil, "the panel: what was dropped isn't said to be from the page")
+            if let group { library.delete([group.id]) }
+        } else { check(false, "the panel: adds with what was dropped") }
+        try? await Task.sleep(for: .milliseconds(650))
+
+        // Only the link
+        overlay.wait()
+        let second = found(.post(post), true), known = Set(library.items.map(\.id))
+        overlay.ask(second) { said = $0 }
+        said = nil
+        overlay.model.isLink = true
+        await settle(500)
+        try draw("panel-only-link", dark: true, in: overlay.window, size: nil)
+        overlay.accept()
+        if case .add(let added)? = said {
+            await capture.save(second, added)
+            for _ in 0..<800 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            let new = library.items.filter { !known.contains($0.id) }
+            check(new.count == 1 && new[0].kind == .link && new[0].post == nil && new[0].url == post.url && new[0].title == post.headline, "the panel: only the link of a post (\(new.map(\.title)))")
+            check(new.map({ (try? FileManager.default.subpathsOfDirectory(atPath: library.content(of: $0).path))?.count }) == [1], "the panel: and nothing else of it")
+            library.delete(Set(new.map(\.id)))
+        } else { check(false, "the panel: only the link") }
+        try? await Task.sleep(for: .milliseconds(650))
+        if UserDefaults.standard.bool(forKey: "Hand") { await handChecks(overlay, found(.post(post), true)) }
+    }
+
+    /// With the real pointer, so only when asked for (`-Hand YES`) and while nobody uses the Mac: some seconds.
+    @MainActor private func handChecks(_ overlay: CaptureOverlay, _ found: Capture.Found) async {
+        final class Source: NSView, NSDraggingSource {
+            var file: URL?
+            override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+            override func mouseDown(with event: NSEvent) {}
+            override func mouseDragged(with event: NSEvent) {
+                let item = NSDraggingItem(pasteboardWriter: file! as NSURL)
+                item.setDraggingFrame(CGRect(origin: convert(event.locationInWindow, from: nil), size: CGSize(width: 32, height: 32)), contents: NSWorkspace.shared.icon(forFile: file!.path))
+                beginDraggingSession(with: [item], event: event, source: self)
+            }
+            func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+        }
+        let high = NSScreen.screens[0].frame.height, start = CGEvent(source: nil)?.location ?? .zero
+        func send(_ type: CGEventType, _ point: CGPoint) async {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: point.x, y: high - point.y), mouseButton: .left)?.post(tap: .cghidEventTap)
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        func drag(_ from: CGPoint, _ to: CGPoint) async {
+            await send(.mouseMoved, from); await send(.mouseMoved, from); await send(.leftMouseDown, from)
+            for n in 1...12 { await send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * CGFloat(n) / 12, y: from.y + (to.y - from.y) * CGFloat(n) / 12)) }
+            await send(.leftMouseUp, to)
+            try? await Task.sleep(for: .milliseconds(350))
+        }
+        overlay.wait()
+        overlay.ask(found) { _ in }
+        try? await Task.sleep(for: .milliseconds(900))
+        /// A point of the glass, from its top left, on the screen.
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: overlay.window.frame.minX + overlay.model.glass.minX + x, y: overlay.window.frame.maxY - overlay.model.glass.minY - y) }
+        var before = overlay.window.frame
+        await drag(at(200, 8), at(140, 48))
+        check(abs(overlay.window.frame.minX - before.minX + 60) < 4 && abs(overlay.window.frame.minY - before.minY + 40) < 4, "by hand: the panel is dragged by its top (\(before.origin), \(overlay.window.frame.origin))")
+        before = overlay.window.frame
+        let wide = overlay.model.width, glass = overlay.model.glass
+        await drag(at(glass.width - 3, 150), at(glass.width + 77, 150))
+        check(abs(overlay.model.width - wide - 80) < 4 && overlay.window.frame.minX == before.minX, "by hand: wider by its right edge (\(wide), \(overlay.model.width))")
+        let tall = overlay.model.tallest
+        await drag(at(250, overlay.model.glass.height - 3), at(250, overlay.model.glass.height - 103))
+        check(abs(overlay.model.tallest - tall + 100) < 4 && overlay.window.frame.maxY == before.maxY, "by hand: lower by its bottom edge (\(tall), \(overlay.model.tallest))")
+        let source = Source(frame: CGRect(x: 0, y: 0, width: 120, height: 90)), window = NSWindow(contentRect: source.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        source.file = samples.appending(path: "Sunset.png")
+        window.isReleasedWhenClosed = false
+        window.level = .modalPanel
+        window.contentView = source
+        window.setFrameOrigin(CGPoint(x: 20, y: 80))
+        window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .milliseconds(400))
+        for (name, x, y) in [("the post", 200.0, 120.0), ("the note", 200.0, overlay.model.tallest + 45)] as [(String, CGFloat, CGFloat)] {
+            let had = overlay.model.attached.count
+            await drag(CGPoint(x: window.frame.midX, y: window.frame.minY + 40), at(x, y))
+            check(overlay.isAsking && overlay.model.attached.count == had + 1 && overlay.model.words.isEmpty, "by hand: a file dropped on \(name) is attached (\(overlay.model.attached.count), \(overlay.model.words))")
+        }
+        window.close()
+        overlay.model.cancel()
+        found.draft?.drop()
+        await send(.mouseMoved, CGPoint(x: start.x, y: high - start.y))
+        try? await Task.sleep(for: .milliseconds(650))
     }
 
     /// What many apps put on the clipboard, with the types they use (recorded on GitHub's Mac, or as they document it), and what must become of it.
@@ -1615,7 +1781,7 @@ final class PretendWeb: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() { NSObject.cancelPreviousPerformRequests(withTarget: self) }
     override func startLoading() {
         let url = request.url!
         let passes = Self.lock.withLock {
@@ -1662,7 +1828,7 @@ final class PretendWeb: URLProtocol {
             return
         }
         if url.host() == "pbs.twimg.com", url.path.hasPrefix("/media/") || url.path.hasPrefix("/profile_images/") {
-            while Self.slow, url.lastPathComponent == "wait.png" { Thread.sleep(forTimeInterval: 0.05) }
+            if Self.slow, url.lastPathComponent == "wait.png" { return perform(#selector(startLoading), with: nil, afterDelay: 0.05) }   // asleep, it would hold up the others
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Self.photo)
             client?.urlProtocolDidFinishLoading(self)

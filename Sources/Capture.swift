@@ -73,7 +73,7 @@ import UniformTypeIdentifiers
         if flags & Self.keys == 0 { isHeld = false }
         guard Self.areKeys(flags), !isHeld else { return }
         isHeld = true
-        if overlay.isAsking { return overlay.accept() }   // the same keys again: yes
+        if overlay.isAsking { return overlay.confirm() }   // the same keys again: yes
         begin()
     }
 
@@ -134,8 +134,9 @@ import UniformTypeIdentifiers
                     case .show: if let id = found.already { show(id) }
                     case .cancel: found.draft?.drop()
                     }
-                    guard let folder = found.temporary else { return }
-                    library.whenWritten { try? FileManager.default.removeItem(at: folder) }   // saving moves the pictures out of it
+                    var folders = [found.temporary]
+                    if case .add(let added) = answer { folders.append(added.inbox) }
+                    for folder in folders.compactMap(\.self) { library.whenWritten { try? FileManager.default.removeItem(at: folder) } }   // saving moves the files out of it
                 }
             }
         }
@@ -149,8 +150,18 @@ import UniformTypeIdentifiers
             guard let picture, let data = await Task.detached(operation: { try? Screens.data(picture, .png) }).value else { return }
             things = [.data([(UTType.png.identifier, data)], title: things[0].name, source: found.source)]
         }
-        if things.count == 1 { all.raw = found.extras.first?.raw ?? [] }
-        library.save(things, as: added.ids, from: found.source, into: added.folder, with: things.count > 1 ? found.extras : [], together: all, draft: found.draft)
+        var extras = things.indices.map { found.extras.indices.contains($0) ? found.extras[$0] : Extras() }, draft = found.draft
+        var ids = added.ids
+        if added.isLink, let link = things.first?.link {   // nothing else of it
+            (things, extras, ids[0]) = ([link], [Extras()], UUID())   // where its own would lie is being deleted
+            draft?.drop()
+            draft = nil
+        }
+        let own = things.count
+        things += added.attached.compactMap(\.thing)
+        extras += added.attached.map(\.extras)
+        if things.count == 1 { all.raw = extras[0].raw }
+        library.save(things, as: ids, from: found.source, ofFirst: own, into: added.folder, with: things.count > 1 ? extras : [], together: all, draft: draft)
     }
 
     private func look(in app: NSRunningApplication) async -> Found {

@@ -1,8 +1,8 @@
 #!/bin/bash
-# Sends finished work to be tested on GitHub's Mac; what passes becomes main. Needs only Git.
-#   bash send.sh        pushes the current branch
-#   bash send.sh wait   waits up to 9 minutes for the result
-#   bash send.sh here   on a Mac, when GitHub has none free: checks that the pushed branch compiles, then makes it main. Runs nothing it built
+# Sends finished work to GitHub. Needs only Git.
+#   bash send.sh        pushes the current branch. What isn't about macOS is tested there (workflow Sites), if the extension or the pages' code changed
+#   bash send.sh here   on the owner's Mac, after the signed self-test passed there: checks that the pushed branch compiles, then makes it main
+#   bash send.sh wait   only after starting the workflow Test by hand, on GitHub's Macs: waits up to 9 minutes for the result
 set -u
 cd "$(dirname "$0")" || exit 1
 if [ "${1:-}" = wait ]; then
@@ -34,4 +34,4 @@ branch=$(git branch --show-current)
 if [ -z "$branch" ] || [ "$branch" = main ]; then branch=work-$(date +%m%d%H%M%S); git checkout -q -b "$branch"; fi
 git merge -q --no-edit FETCH_HEAD || { echo "main changed in the same places. Sort out the conflict, commit, and run this again."; exit 1; }
 git push -q -u origin "$branch" || { echo "GitHub refused the branch $branch."; exit 1; }
-echo "Sent. Next: bash send.sh wait"
+echo "Sent. After the self-test on the Mac: bash send.sh here"

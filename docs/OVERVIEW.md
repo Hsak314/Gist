@@ -44,6 +44,7 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
 | `Capture.swift` | Adding from any app: the keys, copying what is selected, the web page or document in front. |
 | `CaptureOverlay.swift` | The panel that shows it and asks: note, screenshot, how many replies, folder. |
+| `Attachments.swift` | What is dropped on the panel, and its row there. |
 | `Draft.swift` | A post or page the panel shows: downloaded before it's added, moved into the library or deleted. |
 | `Screens.swift` | Pictures of the app in front and of the whole screen. |
 | `Preview.swift` | The preview: one item, or what was added at once, and going through them. |

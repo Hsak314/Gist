@@ -7,7 +7,13 @@ import SwiftUI
 @MainActor final class CaptureOverlay: NSObject, NSWindowDelegate {
     enum Answer { case add(Added), show, cancel }
     /// Under these ids, into this folder, with this note and this picture of the screen.
-    struct Added { var ids: [UUID], folder: UUID?, note: String?, screen: Screens.Choice }
+    struct Added {
+        var ids: [UUID], folder: UUID?, note: String?, screen: Screens.Choice
+        /// Only the address of a page or post.
+        var isLink = false
+        /// What was dropped on the panel. The last of `ids` are theirs. `inbox`: where other apps wrote some of it.
+        var attached: [Attached] = [], inbox: URL?
+    }
 
     @Observable final class Model {
         var arrivals: [Arrival] = []
@@ -33,9 +39,21 @@ import SwiftUI
         var step = 0
         /// All of a text.
         var text: String?
+        var isPost: Bool { if case .post? = draft?.shown { true } else { false } }
         var isReplies: Bool { if case .post(let post)? = draft?.shown { post.site == .x } else { false } }
-        /// How high it may be shown.
-        var tallest: CGFloat = 420
+        /// How wide everything in the panel is, and how high the thing itself may be. The owner changes both by dragging the panel's edges.
+        var width = CaptureOverlay.usual.width
+        var tallest = CaptureOverlay.usual.height
+        /// Where the glass is, in the window, from its top.
+        @ObservationIgnored var glass = CGRect.zero
+        @ObservationIgnored var thingHeight: CGFloat = 0
+        /// Only the address, not all of the page or post.
+        var isLink = false
+        var canLink: Bool { draft != nil }
+        /// What was dropped on the panel, and whether something is over it now.
+        var attached: [Attached] = []
+        var isAimed = false
+        var remove: (UUID) -> Void = { _ in }
         /// Answers to a post, or comments: whether the page can load more, how many are wanted, how many there are and could be.
         var canMore = false
         var wants = 20
@@ -61,11 +79,14 @@ import SwiftUI
     var onCount: (Int) -> Void = { _ in }
     private var asked = 0
     private var answer: ((Answer) -> Void)?, isAlready = false, turn = 0, staysOpen = false
-    static let size = CGSize(width: 640, height: 720)
+    /// Around the glass, for its shadow and for how it materializes; below it, for everything that isn't the thing itself.
+    static let margin = CGSize(width: 80, height: 40), below: CGFloat = 480, inset: CGFloat = 18
+    static let usual = CGSize(width: 480, height: 420), least = CGSize(width: 440, height: 200)
+    private static func size(_ width: CGFloat, _ tallest: CGFloat) -> CGSize { CGSize(width: width + 2 * (inset + margin.width), height: margin.height + tallest + below) }
     /// Of the screen, when there is nothing else to add.
     var picture: NSImage?
     private lazy var panel: KeyPanel = {
-        let panel = KeyPanel(contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = KeyPanel(contentRect: CGRect(origin: .zero, size: Self.size(Self.usual.width, Self.usual.height)), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Add"
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -79,7 +100,14 @@ import SwiftUI
         panel.onReturn = { [weak self] in self?.accept() }
         let host = NSHostingView(rootView: CaptureView(model: model))
         host.sizingOptions = []
-        panel.contentView = host
+        host.frame.size = panel.frame.size
+        let area = DropArea(host)
+        area.canDrop = { [weak self] in self.map { $0.isAsking && !$0.isAlready } ?? false }
+        area.onAim = { [weak self] in self?.model.isAimed = $0 }
+        area.onDrop = { [weak self] in self?.attach($0) ?? false }
+        panel.contentView = area
+        panel.acceptsMouseMovedEvents = true
+        panel.onMouse = { [weak self] in self?.mouse($0) ?? false }
         return panel
     }()
     var window: NSWindow { panel }
@@ -113,8 +141,12 @@ import SwiftUI
         picture = nil
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let area = screen?.visibleFrame {
-            model.tallest = min(420, max(160, area.height - 320))
-            panel.setFrameOrigin(CGPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: min(area.midY - panel.frame.height / 2 + area.height * 0.04, area.maxY - panel.frame.height).rounded()))
+            let last = isTested ? nil : UserDefaults.standard.array(forKey: Self.sizeKey) as? [Double], most = Self.most(in: area)
+            model.width = min(max(last?.first.map { CGFloat($0) } ?? Self.usual.width, Self.least.width), most.width)
+            model.tallest = min(max(last?.last.map { CGFloat($0) } ?? Self.usual.height, Self.least.height), most.height)
+            // The top stays where it is, whatever comes in below it.
+            let top = area.maxY - max(16, (area.height - model.tallest - 264) / 2), size = Self.size(model.width, model.tallest)
+            panel.setFrame(CGRect(x: (area.midX - size.width / 2).rounded(), y: (top + Self.margin.height - size.height).rounded(), width: size.width, height: size.height), display: false)
         }
         panel.orderFrontRegardless()
         // Most things are found before a spinner could be seen.
@@ -184,6 +216,11 @@ import SwiftUI
         model.draft = found.draft
         model.text = if case .text(let text, _, _)? = found.things.first { text } else { nil }
         found.draft?.onChange = { [weak self] in self?.model.step += 1 }
+        (model.isLink, model.attached, model.isAimed, inbox) = (false, [], false, nil)
+        model.remove = { [weak self] id in
+            self?.model.attached.removeAll { $0.id == id }
+            self?.addIfComplete()
+        }
         (model.canMore, model.loading, model.tried, model.trouble, model.isAdding) = (found.canMore, nil, nil, nil, false)
         count(found)
         asked = model.has
@@ -220,31 +257,143 @@ import SwiftUI
             if let thing = found.things.first, let old = model.arrivals.first { model.arrivals = [thing.arrival(old.item.id, old.item.created)] }
             model.step += 1
         } else { model.trouble = "The page didn’t answer. Is it still open in front?" }
-        if model.isAdding, found != nil { finish(.add(added)) } else { model.isAdding = false }
+        if found == nil { model.isAdding = false }
+        addIfComplete()
     }
 
     func accept() {
         if !isAlready, isAsking {
-            askForMore()   // a number that was only just typed
-            if model.loading != nil, !model.isAdding { return model.isAdding = true }   // again: with what there is
+            if !model.isLink { askForMore() }   // a number that was only just typed
+            if isComing, !model.isAdding { return model.isAdding = true }   // again: with what there is
         }
         finish(isAlready ? .show : .add(added))
     }
+    private var isComing: Bool { model.loading != nil && !model.isLink || model.attached.contains { $0.thing == nil } }
+    private func addIfComplete() { if model.isAdding, !isComing { finish(.add(added)) } }
     private var added: Added {
-        let words = model.words.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Added(ids: model.arrivals.map(\.item.id), folder: model.folder, note: words.isEmpty ? nil : words, screen: model.screen)
+        let words = model.words.trimmingCharacters(in: .whitespacesAndNewlines), attached = model.attached.filter { $0.thing != nil }
+        return Added(ids: model.arrivals.map(\.item.id) + attached.map(\.id), folder: model.folder, note: words.isEmpty ? nil : words, screen: model.screen, isLink: model.isLink, attached: attached, inbox: inbox)
+    }
+
+    // MARK: Attachments
+
+    private var inbox: URL?
+    private let deliveries = OperationQueue()
+    /// What is dropped comes along. Files of the owner's stay where they are, as with what was selected.
+    func attach(_ board: NSPasteboard) -> Bool {
+        let drop = DropReader(board), extras = drop.extras(of: board), arrivals = drop.arrivals
+        guard isAsking, !arrivals.isEmpty else { return false }
+        for (index, thing) in drop.ready.enumerated() {
+            let kept: Dropped = if case .file(let file) = thing, Capture.stays(file) { .linked(file) } else { thing }
+            model.attached.append(Attached(thing: kept, extras: extras.indices.contains(index) ? extras[index] : Extras(), arrival: kept.arrival(arrivals[index].item.id, arrivals[index].item.created)))
+        }
+        if !drop.promises.isEmpty {   // files that the other app only writes now
+            let folder = inbox ?? FileManager.default.temporaryDirectory.appending(path: "Dropped-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            inbox = folder
+            for (promise, arrival) in zip(drop.promises, arrivals.dropFirst(drop.ready.count)) {
+                model.attached.append(Attached(thing: nil, arrival: arrival))
+                promise.receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: deliveries) { url, error in
+                    let thing: Dropped? = error == nil && FileManager.default.fileExists(atPath: url.path) ? .received(url, source: promise.source) : promise.fallback
+                    DispatchQueue.main.async { [weak self] in self?.came(thing, for: arrival) }
+                }
+            }
+        }
+        panel.makeKeyAndOrderFront(nil)   // ⏎ is for the panel again
+        return true
+    }
+    private func came(_ thing: Dropped?, for arrival: Arrival) {
+        let index = model.attached.firstIndex { $0.id == arrival.item.id && $0.thing == nil }
+        if let thing {
+            let one = Attached(thing: thing, arrival: thing.arrival(index == nil ? UUID() : arrival.item.id, arrival.item.created))
+            if let index { model.attached[index] = one } else if isAsking, inbox != nil { model.attached.append(one) }   // some write several files
+        } else if let index { model.attached.remove(at: index) }
+        addIfComplete()
+    }
+
+    // MARK: Its size
+
+    struct Edges: OptionSet {
+        let rawValue: Int
+        static let left = Edges(rawValue: 1), right = Edges(rawValue: 2), bottom = Edges(rawValue: 4)
+    }
+    private static let sizeKey = "Add Panel Size"
+    private static func most(in area: CGRect) -> CGSize { CGSize(width: max(least.width, area.width - 2 * inset - 40), height: max(least.height, area.height - 300)) }
+    private struct Grip { var edges: Edges, mouse: CGPoint, frame: CGRect, width: CGFloat, height: CGFloat }
+    private var grip: Grip?, hasCursor = false
+
+    /// The edges of the glass at a point of the window. The corners reach further; the top only moves the panel.
+    func edges(at point: CGPoint) -> Edges {
+        guard isAsking, !model.isWaiting else { return [] }
+        let glass = model.glass, x = point.x, y = panel.frame.height - point.y, near: CGFloat = 7, corner: CGFloat = 20
+        guard glass.insetBy(dx: -4, dy: -4).contains(CGPoint(x: x, y: y)) else { return [] }
+        let isLow = y > glass.maxY - corner
+        var edges: Edges = []
+        if x < glass.minX + near || isLow && x < glass.minX + corner { edges.insert(.left) } else if x > glass.maxX - near || isLow && x > glass.maxX - corner { edges.insert(.right) }
+        if y > glass.maxY - near || isLow && !edges.isEmpty { edges.insert(.bottom) }
+        return edges
+    }
+    private func mouse(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            let edges = edges(at: event.locationInWindow)
+            guard !edges.isEmpty else { return false }
+            panel.makeKey()
+            grab(edges, at: panel.convertPoint(toScreen: event.locationInWindow))
+        case .leftMouseDragged where grip != nil: pull(to: NSEvent.mouseLocation)
+        case .leftMouseUp where grip != nil: release()
+        case .mouseMoved:
+            let edges = edges(at: event.locationInWindow)
+            guard !edges.isEmpty else { if hasCursor { hasCursor = false; NSCursor.arrow.set() }; return false }
+            hasCursor = true
+            let place: NSCursor.FrameResizePosition = edges.contains(.bottom) ? edges.contains(.left) ? .bottomLeft : edges.contains(.right) ? .bottomRight : .bottom : edges.contains(.left) ? .left : .right
+            NSCursor.frameResize(position: place, directions: .all).set()
+        default: return false
+        }
+        return true
+    }
+    func grab(_ edges: Edges, at mouse: CGPoint) {
+        grip = Grip(edges: edges, mouse: mouse, frame: panel.frame, width: model.width, height: min(model.tallest, max(model.thingHeight, Self.least.height)))
+    }
+    func pull(to mouse: CGPoint) {
+        guard let grip else { return }
+        let most = Self.most(in: (panel.screen ?? .main)?.visibleFrame ?? grip.frame), dx = mouse.x - grip.mouse.x, dy = grip.mouse.y - mouse.y
+        var now = Transaction()   // it follows the pointer, and doesn't swing after it
+        now.disablesAnimations = true
+        withTransaction(now) {
+            if grip.edges.contains(.left) || grip.edges.contains(.right) { model.width = min(max(grip.width + (grip.edges.contains(.right) ? dx : -dx), Self.least.width), most.width).rounded() }
+            if grip.edges.contains(.bottom) { model.tallest = min(max(grip.height + dy, Self.least.height), most.height).rounded() }
+        }
+        // The top stays, and the side that isn't held.
+        let size = Self.size(model.width, model.tallest), x = grip.edges.contains(.left) ? grip.frame.maxX - size.width : grip.frame.minX
+        panel.setFrame(CGRect(x: x, y: grip.frame.maxY - size.height, width: size.width, height: size.height), display: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+    }
+    func release() {
+        grip = nil
+        if !isTested { UserDefaults.standard.set([Double(model.width), Double(model.tallest)], forKey: Self.sizeKey) }
+    }
+    private let editor = PanelEditor(frame: .zero)
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+        editor.isFieldEditor = true
+        editor.allowsUndo = true
+        return editor
     }
 
     private func finish(_ said: Answer) {
         guard let answer else { return }
         self.answer = nil
-        staysOpen = false
+        (staysOpen, grip) = (false, nil)
+        if case .cancel = said, let inbox { try? FileManager.default.removeItem(at: inbox) }
+        inbox = nil
         turn += 1
         vanish()
         answer(said)
     }
-    /// A click elsewhere, or another app.
-    func windowDidResignKey(_ notification: Notification) { if !staysOpen, !isTested { finish(.cancel) } }
+    /// A click elsewhere, or another app. It stays, so that things can be fetched from there and dropped on it (the owner); only what merely says something goes.
+    func windowDidResignKey(_ notification: Notification) { if isAlready, !staysOpen, !isTested { finish(.cancel) } }
+    /// The keys again: yes, if the panel has the keyboard. After a click elsewhere it only gets it back.
+    func confirm() { if panel.isKeyWindow { accept() } else { panel.makeKeyAndOrderFront(nil) } }
     func windowDidBecomeKey(_ notification: Notification) { if model.canAllow { staysOpen = false } }
 
     /// What the tiles don't say.
@@ -280,7 +429,7 @@ private final class KeyPanel: NSPanel {
         key.post(tap: .cgSessionEventTap)
         return true
     }
-    var onReturn: () -> Void = {}
+    var onReturn: () -> Void = {}, onMouse: (NSEvent) -> Bool = { _ in false }
 
     // The cursor goes into the note as soon as there is one. SwiftUI's own way (`focused`) sometimes didn't, and what was typed was lost.
     /// The newest one: that of the time before may still be dissolving.
@@ -317,7 +466,7 @@ private final class KeyPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if isForOther(event) || event.type == .keyDown && event.timestamp < start || waits(event) { return }
-        if PostWindow.scrolls(event, in: self) { return }
+        if onMouse(event) || PostWindow.scrolls(event, in: self) { return }
         // ⏎ after another number asks for so many first.
         if event.type == .keyDown, [36, 76].contains(event.keyCode), let text = firstResponder as? NSTextView, let number = text.delegate as? NewNumber.Field, number.enter() { return }
         // ⏎ adds, also while a note is being written; with ⇧ or ⌥ it's a new line there.
@@ -432,7 +581,7 @@ private struct NewNumber: NSViewRepresentable {
     }
 }
 
-/// All of a post, page or text, as the library will show it. It only scrolls, and plays its videos: a click on a link would close the panel.
+/// All of a post, page or text, as the library will show it. It only scrolls, and plays its videos.
 private struct Whole: NSViewRepresentable {
     let draft: Draft?, words: String, step: Int, width: CGFloat, tallest: CGFloat
 
@@ -469,11 +618,11 @@ private struct Whole: NSViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError() }
     }
-    final class Coordinator { var step = -1 }
+    final class Coordinator { var step = -1, size = CGSize.zero }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> Card {
-        context.coordinator.step = step
         let size = CGSize(width: width, height: tallest), view: PartsView
+        (context.coordinator.step, context.coordinator.size) = (step, size)
         switch draft?.shown {
         case .post(let post): view = PostView(post, folder: draft!.folder, isComing: !draft!.isDone) {}
         case .page(let page): view = PageView(page, folder: draft!.folder, isComing: !draft!.isDone)
@@ -486,6 +635,13 @@ private struct Whole: NSViewRepresentable {
         return card
     }
     func updateNSView(_ card: Card, context: Context) {
+        let size = CGSize(width: width, height: tallest)
+        if context.coordinator.size != size {
+            context.coordinator.size = size
+            card.setFrameSize(CGSize(width: width, height: max(card.frame.height, 1)))
+            card.inside.tile()
+            card.height = min(tallest, card.inside.full.height)
+        }
         guard context.coordinator.step != step, let draft else { return }
         context.coordinator.step = step
         switch draft.shown {
@@ -551,19 +707,27 @@ private struct Large: View {
 
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
-    private static let most = 3, width: CGFloat = 480
+    private static let most = 3
 
     /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
     /// have its words beside it on the way. Only in a container does glass materialize; elsewhere SwiftUI just fades it.
     var body: some View {
-        ZStack {
-            GlassEffectContainer { if model.isShown, model.isWaiting { ProgressView().controlSize(.small).padding(18).modifier(Pane()) } }
-            GlassEffectContainer { if model.isShown, !model.isWaiting { content.modifier(Pane()) } }
+        ZStack(alignment: .top) {
+            GlassEffectContainer { if model.isShown, model.isWaiting { ProgressView().controlSize(.small).padding(18).modifier(Pane()).padding(.top, model.tallest / 2) } }
+            GlassEffectContainer {
+                if model.isShown, !model.isWaiting {
+                    content.modifier(Pane())
+                        .overlay { if model.isAimed { RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.glass = $0 }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: model.width + 2 * CaptureOverlay.inset)
+        .padding(.leading, CaptureOverlay.margin.width).padding(.top, CaptureOverlay.margin.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
     private struct Pane: ViewModifier {
-        func body(content: Content) -> some View { content.glassEffect(.regular, in: .rect(cornerRadius: 26)).glassEffectTransition(.materialize) }
+        func body(content: Content) -> some View { content.contentShape(.rect(cornerRadius: 26)).gesture(WindowDragGesture()).allowsWindowActivationEvents().glassEffect(.regular, in: .rect(cornerRadius: 26)).glassEffectTransition(.materialize) }
     }
 
     /// One below the other, all as wide as the panel: the thing itself, the note, the screenshot, the answers, the buttons.
@@ -573,13 +737,15 @@ struct CaptureView: View {
                 Text(model.note).foregroundStyle(.secondary)
                 if model.canAllow { allowing }
             } else {
-                thing
+                thing.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.thingHeight = $0 }
                 if model.action == "Add" {
+                    if !model.attached.isEmpty { AttachedRow(all: model.attached, remove: model.remove) }
                     NewNote(words: $model.words)
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9))
+                    if model.canLink { extent }
                     if model.canAllow { HStack { allowing; Spacer() } } else { screen }
-                    if model.canMore { answers }
+                    if model.canMore, !model.isLink { answers }
                 }
                 HStack(spacing: 8) {
                     Text(note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -590,26 +756,41 @@ struct CaptureView: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: model.arrivals.isEmpty ? nil : Self.width + 36)
+        .padding(CaptureOverlay.inset)
+        .frame(width: model.arrivals.isEmpty ? nil : model.width + 2 * CaptureOverlay.inset)
     }
 
     // MARK: The thing itself
 
     @ViewBuilder private var thing: some View {
         let one = model.arrivals.count == 1 ? model.arrivals.first.map(seen) : nil
-        if let one, model.draft != nil || one.item.kind == .text {
-            Whole(draft: model.draft, words: words(one), step: model.step, width: Self.width, tallest: model.tallest)
+        if let one, model.isLink, let url = one.item.url.flatMap(URL.init(string:)) {
+            Tile(arrival: Dropped.link(url, title: one.item.title).arrival()).frame(width: 280, height: ItemTile.height(for: 280)).id("link")
+        } else if let one, model.draft != nil || one.item.kind == .text {
+            Whole(draft: model.draft, words: words(one), step: model.step, width: model.width, tallest: model.tallest)
                 .id(one.item.id)
                 .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator) }
                 .overlay(alignment: .bottom) { if let draft = model.draft, model.step >= 0, !draft.isDone { Bar(progress: draft.progress).offset(y: 11) } }   // between it and the note
         } else if let one, one.item.kind == .file, one.image != nil || one.file != nil {
-            Large(arrival: one, width: Self.width, tallest: model.tallest)
+            Large(arrival: one, width: model.width, tallest: model.tallest)
         } else { tiles }
     }
     private func words(_ arrival: Arrival) -> String { model.text ?? arrival.item.snippet ?? "" }
 
     // MARK: What else comes along
+
+    /// All of a page or post, or only where it is.
+    private var extent: some View {
+        HStack(spacing: 12) {
+            Text("Save").foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Picker("Save", selection: $model.isLink) {
+                Text(model.isPost ? "Whole Post" : "Whole Page").tag(false)
+                Text("Only the Link").tag(true)
+            }
+            .labelsHidden().pickerStyle(.segmented).fixedSize()
+        }
+    }
 
     private var allowing: some View {
         Button("Keep a Screenshot Too…", systemImage: "camera.viewfinder", action: model.allow)
@@ -633,7 +814,7 @@ struct CaptureView: View {
                         .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator) }
                         .frame(width: 88, height: 55)
                 }
-                Text("Screenshot").foregroundStyle(.secondary).lineLimit(1)
+                ViewThatFits(in: .horizontal) { Text("Screenshot").foregroundStyle(.secondary).fixedSize(); Color.clear.frame(width: 0, height: 1) }   // in a narrow panel the picture says it
                 Spacer(minLength: 0)
                 Picker("Screenshot", selection: $model.screen) {
                     if !isThere || screens.app != nil { Text(model.app.count > 11 ? "Window" : model.app).tag(Screens.Choice.app) }
@@ -681,6 +862,7 @@ struct CaptureView: View {
     }
 
     private var note: String {
+        if model.isLink { return model.arrivals.first?.item.url.flatMap { URL(string: $0)?.host() } ?? "" }
         if model.step >= 0, let draft = model.draft, !draft.isDone, let size = draft.size { return "About \(size.formatted(.byteCount(style: .file))): the rest is downloaded once you add it" }
         let more = model.arrivals.count - Self.most
         return more > 0 ? "\(model.note). \(more) more not shown" : model.note
