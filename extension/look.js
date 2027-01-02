@@ -1,6 +1,7 @@
 // The page as the site draws it: its parts without anything that runs, and which style sheets it uses. The app downloads those.
 // `gist:3` stands for the fourth of `files`. Used by page.js, and by post.js for a post on X. Read by Sources/Original.swift.
 // `source`: a picture's address. `skip`: what isn't part of the page. `only`: nothing but this, in the boxes it's in. `width`: of the window to show it in.
+// `most`: of its pictures.
 // `alone`: nothing but what lies `within` this, without the site's own styles: `html` puts it together, `css` is what it gets instead.
 // Every part of a page has a number here, the same in both looks, so that Gist knows which belong together.
 var gistNumber = (() => { const all = new WeakMap(); let last = 0; return e => all.get(e) ?? (all.set(e, ++last), last); })();
@@ -12,13 +13,13 @@ var gistSource = (root, most) => {
   const html = copy.outerHTML;
   return html.length > most ? null : `<!-- ${location.href.replaceAll('--', '%2D%2D')} ${new Date().toISOString()} -->\n${html}`;
 };
-var gistLook = ({ web, source, skip, film = null, players = null, only = null, alone = null, width = innerWidth }) => {
-  const files = [], places = new Map(), sprites = [], MOST = 400;
+var gistLook = ({ web, source, skip, film = null, players = null, only = null, alone = null, width = innerWidth, most = 400 }) => {
+  const files = [], places = new Map(), sprites = [];
   const file = url => {
     if (!url) return null;
     if (/^data:image\//.test(url)) return url.length < 200_000 ? url : null;
     const u = web(url);
-    if (!u || !places.has(u) && files.length >= MOST) return null;
+    if (!u || !places.has(u) && files.length >= most) return null;
     if (!places.has(u)) { places.set(u, files.length); files.push(u); }
     return `gist:${places.get(u)}`;
   };

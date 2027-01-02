@@ -31,6 +31,16 @@ const all = ${JSON.stringify(Array.from({ length: 25 }, (_, i) => box(String(200
 window.show = n => { document.getElementById('list').innerHTML = all.slice(n, n + 10).join(''); }; if (!localStorage.few) show(0);   // few: a post with only five replies, from the start
 window.few = () => { document.getElementById('list').innerHTML = all.slice(0, 5).join('') + '<div data-testid="cellInnerDiv"><h2>Discover more</h2></div>' + all.slice(10, 15).join(''); };
 window.end = () => { document.getElementById('list').innerHTML = all.slice(13, 18).join(''); };</script>`);
+// A post with 70 answers, twenty at a time as it scrolls down, and only those that are seen are in the page.
+writeFileSync(`${out}/TweetDetail-many.json`, '{}');
+writeFileSync(`${out}/x-many.html`, `<!doctype html><meta charset=utf-8><title>X</title><style>body { margin: 0 } article { height: 120px } [data-testid="cellInnerDiv"] { position: absolute; width: 100% }</style><body>
+<main><div data-testid="primaryColumn" style="width: 600px"><div id=list style="position: relative"></div></div></main><script>
+const all = ${JSON.stringify([box('1000', 'Ada', 'Many answers'), ...Array.from({ length: 70 }, (_, i) => box(String(2000 + i), `Reader${i + 1}`, `Reply number ${i + 1}`))])}; let have = 21, asked = false;
+const draw = () => { const list = document.getElementById('list'), from = Math.max(0, Math.floor(scrollY / 130) - 2), to = Math.min(have, from + 14); list.style.minHeight = have * 130 + 'px';
+  for (const row of [...list.children]) if (row.dataset.n < from || row.dataset.n >= to) row.remove();
+  for (let n = from; n < to; n++) if (!list.querySelector('[data-n="' + n + '"]')) { const row = document.createElement('div'); row.dataset.testid = 'cellInnerDiv'; row.dataset.n = n; row.style.transform = 'translateY(' + n * 130 + 'px)'; row.innerHTML = all[n]; list.append(row); }
+  if (to === have && have < all.length && !asked) { asked = true; setTimeout(() => { asked = false; have = Math.min(all.length, have + 20); draw(); }, 300); } };
+addEventListener('scroll', draw); draw(); document.title = 'Ready';</script>`);
 // X's site since late 2026, copied from the layout of a real page: no names on its parts, quoted posts are articles, adverts only known to React.
 const num = 2079000000000000000n, late = i => String(num + BigInt(i));
 const face = h => `<div data-post-avatar="true"><div></div></div><div><div><div data-anchor-to-hovered-child><div><a tabindex="-1" href="/${h}"><div><img alt="@${h}" src="https://pbs.twimg.com/profile_images/1/${h}_normal.jpg"></div></a></div>`;
@@ -74,4 +84,7 @@ writeFileSync(`${out}/reddit.html`, `<!doctype html><meta charset=utf-8><title>R
 <a slot="full-post-link" id=own href="/r/aww/comments/abc12/a_cat/">A cat</a><div slot="text-body"><p>Look at it.</p></div>
 <gallery-carousel><img src="https://preview.redd.it/a-cat-v0-one.jpg?width=640&s=1"><img data-lazy-src="https://preview.redd.it/two.png?width=640"></gallery-carousel>
 <div slot="post-media-container"><a href="/r/cats/comments/orig1/first/">Where it was first</a></div><shreddit-player poster="https://preview.redd.it/still.png?s=1" packaged-media-json='${packaged}'></shreddit-player><iframe src="https://www.redgifs.com/ifr/happycat"></iframe></shreddit-post>
-${Array.from({ length: 23 }, (_, i) => comment(i + 1)).join('\n')}`);
+${Array.from({ length: 23 }, (_, i) => comment(i + 1)).join('\n')}
+<faceplate-partial src="/svc/shreddit/more-comments/aww/t3_abc12"><button>View more comments</button></faceplate-partial><script>{ let last = 23;
+const all = ${JSON.stringify(Array.from({ length: 60 }, (_, i) => comment(i + 1)))}, button = document.querySelector('faceplate-partial button');
+button.onclick = () => setTimeout(() => { const old = document.querySelector('faceplate-partial'), next = old.cloneNode(true); next.firstElementChild.onclick = button.onclick; old.insertAdjacentHTML('beforebegin', all.slice(last, last += 10).join('')); if (last < 60) old.replaceWith(next); else old.remove(); }, 200); }</script>`);

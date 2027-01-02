@@ -87,16 +87,17 @@
     return count >= 4 && tidy(best.innerText).length < 60 * count && best.querySelectorAll('img').length < count * 1.5 ? best : null;
   };
 
-  // What people say below a chapter, which is outside its pictures. How sites mark that: Webtoon, WordPress.
+  // What people say below a chapter or an article, which is outside it. How sites mark that: Webtoon, WordPress.
   const TALK = [
-    { all: '.comment_area', one: '.wcc_CommentItem__root', by: '.wcc_CommentHeader__name', when: 'time', text: '.wcc_TextContent__content > span:not([class*="badges"])', likes: '.wcc_CommentReaction__action', count: '#commentCount' },
-    { all: '#comments, .comments-area', one: 'li.comment', by: '.fn', when: 'time, .comment-meta a', text: '.comment-content, .comment-text', likes: null, count: null },
+    { all: '.comment_area', one: '.wcc_CommentItem__root', by: '.wcc_CommentHeader__name', when: 'time', text: '.wcc_TextContent__content > span:not([class*="badges"])', likes: '.wcc_CommentReaction__action', count: '#commentCount',
+      more: '.wcc_CommentMore__root:not(.wcc_CommentMore__prev, .wcc_CommentMore__reply) button' },
+    { all: '#comments, .comments-area', one: 'li.comment', by: '.fn', when: 'time, .comment-meta a', text: '.comment-content, .comment-text', likes: null, count: null, list: 'ol.comment-list, ol.commentlist, ol' },
   ];
   const talk = add => {
     for (const site of TALK) {
       const place = document.querySelector(site.all);
       if (!place) continue;
-      const list = [...place.querySelectorAll(site.one)].slice(0, MOST_COMMENTS).flatMap(e => {
+      const list = [...place.querySelectorAll(site.one)].slice(0, gistWants).flatMap(e => {
         // Not what is in an answer inside it.
         const own = selector => [...e.querySelectorAll(selector)].filter(n => n.closest(site.one) === e), by = tidy(own(site.by)[0]?.textContent ?? ''), when = tidy(own(site.when)[0]?.textContent ?? '');
         const lines = own(site.text).map(n => n.innerText.trim()).filter(Boolean).join('\n').split('\n'), likes = site.likes ? tidy(own(site.likes)[0]?.textContent ?? '') : '';
@@ -107,9 +108,9 @@
           ...(/^\d+$/.test(likes) && likes !== '0' ? [{ t: 'div', s: 'small', c: [`${Number(likes).toLocaleString('en')} ${likes === '1' ? 'like' : 'likes'}`] }] : [])] }];
       });
       const count = site.count && tidy(document.querySelector(site.count)?.textContent ?? '');
-      if (list.length) return [{ t: 'div', c: [{ t: 'h2', c: [count ? `${count} comments` : 'Comments'] }, ...list] }];   // together, as a page that starts with a person is a film
+      if (list.length) return { count: list.length, all: Number(count?.replace(/\D/g, '')) || null, content: [{ t: 'div', c: [{ t: 'h2', c: [count ? `${count} comments` : 'Comments'] }, ...list] }] };   // together, as a page that starts with a person is a film
     }
-    return [];
+    return null;
   };
 
   const rootOf = () => {
@@ -195,7 +196,7 @@
   // YouTube: its films can't be had, and around them are only other films. What is known of one is in the page's own data.
   const filmID = () => (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname.match(/^\/(?:shorts|live)\/([\w-]+)/)?.[1])
     || (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === '/watch' && new URLSearchParams(location.search).get('v')) || null;
-  const films = new Map(), MOST_COMMENTS = 20;   // as many as answers to a post
+  const films = new Map();
   const readFilm = (text, id) => {
     for (const start of text.matchAll(/ytInitialPlayerResponse\s*=\s*(?=\{)/g)) {
       const from = start.index + start[0].length;
@@ -220,7 +221,7 @@
     const short = document.querySelector('ytd-watch-metadata #attributed-snippet-text')?.textContent.trim() ?? '', start = tidy(short).replace(/\s*(…|\.\.\.)$/, '').slice(0, 30);
     const whole = all('ytd-structured-description-content-renderer #attributed-snippet-text').map(e => e.textContent.trim()).find(t => start && tidy(t).startsWith(start) && t.length > short.length);
     const picture = document.querySelector('ytd-watch-metadata ytd-video-owner-renderer img')?.src, owner = document.querySelector('ytd-watch-metadata ytd-channel-name a')?.href;
-    const comments = all('ytd-comment-thread-renderer').slice(0, MOST_COMMENTS).map(thread => {
+    const comments = all('ytd-comment-thread-renderer').slice(0, gistWants).map(thread => {
       const text = thread.querySelector('#content-text')?.cloneNode(true);
       text?.querySelectorAll('img').forEach(img => img.replaceWith(img.alt));   // emoji
       return { by: seen('#author-text', thread), when: seen('#published-time-text', thread), likes: seen('#vote-count-middle', thread), picture: web(thread.querySelector('#author-thumbnail img')?.src ?? ''), text: text?.textContent.trim() };
@@ -370,7 +371,12 @@
       takesAll = true;
       return describeAll(null);
     }
-    if (!film && !mail && root === strip()) content.push(...talk(add));
+    let replies = facts?.comments.length ? { count: facts.comments.length, all: Number(facts.count?.replace(/\D/g, '')) || null } : null;   // not "1.2K", which YouTube doesn't say here
+    if (!film && !mail && !takesAll) {
+      const had = media.length, said = talk(add), first = said?.content[0].c[1].c.find(n => n.t === 'p')?.c.find(n => typeof n === 'string'), words = n => (typeof n === 'string' ? n : (n.c ?? []).map(words).join(''));
+      // On some pages the comments were in what was taken already, all of them.
+      if (said && !(first && tidy(content.map(words).join(' ')).includes(tidy(first)))) { content.push(...said.content); replies = { count: said.count, all: said.all }; } else media.length = had;
+    }
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));
@@ -379,7 +385,7 @@
     return { version: 1, url: location.href, title: title.slice(0, 300), site: (mail ? 'Gmail' : meta('og:site_name') ?? location.hostname.replace(/^www\./, '')).slice(0, 100),
              author: (facts?.channel ?? mail?.messages[0].by ?? meta('author', 'article:author') ?? '').replace(/^https?:.*/, '').slice(0, 200) || null, published: published && Date.parse(published) || null,
              picture: web(meta('og:image', 'og:image:url') ?? ''), language: document.documentElement.lang || null,
-             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film || mail) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread };
+             rightToLeft: getComputedStyle(document.body).direction === 'rtl', titleInside: Boolean(film || mail) || headings.length === 1 && root.contains(headings[0]) && !isAside(headings[0].parentElement), content, media, unread, replies };
   };
 
   // ---- Its own look (look.js) ----
@@ -411,6 +417,42 @@
     }, 100);
   };
   handle.addEventListener('pointerenter', getComments);
+  // More of them than the page has loaded: by its own button, by scrolling, or on its next pages.
+  const pause = ms => new Promise(next => setTimeout(next, ms));
+  const more = async (count, going, tell) => {
+    const was = scrollY, film = filmID() && document.querySelector('ytd-comments#comments, ytd-comments'), site = TALK.find(one => document.querySelector(one.all)), place = film || site && document.querySelector(site.all);
+    if (!place) return;
+    const have = () => place.querySelectorAll(film ? 'ytd-comment-thread-renderer' : site.one).length, style = place.getAttribute('style'), pages = new Set([location.href.replace(/#.*/, '')]);
+    // YouTube: out of sight, as for the first ones.
+    if (film) place.style.cssText = 'position: fixed; top: 0; left: 0; width: 400px; height: 600px; overflow: hidden auto; opacity: 0; pointer-events: none; z-index: -1';
+    const links = from => [...from.querySelectorAll(`${site.all} a[href]`)].map(a => web(a.getAttribute('href'))?.replace(/#.*/, '')).filter(h => h && new URL(h).origin === location.origin && /comment-page-\d+|[?&]cpage=\d+/.test(h) && !/replytocom/.test(h) && !pages.has(h));
+    const next = site?.list ? links(document) : [];
+    for (let calm = Date.now(), before = ''; going();) {
+      const now = have(), state = `${now} ${film ? Math.round(place.scrollTop) : ''}`;
+      tell(Math.min(count, now));
+      if (now >= count) break;
+      if (state !== before) calm = Date.now(); else if (Date.now() - calm > 5000) break;
+      before = state;
+      if (film) place.scrollTop += 500;   // not straight to the end: their pictures come as they're seen
+      else if (site.list) {   // WordPress has them on pages
+        const url = next.shift();
+        if (!url) break;
+        if (pages.has(url)) continue;
+        pages.add(url);
+        const other = new DOMParser().parseFromString(await (await fetch(url)).text(), 'text/html'), into = place.querySelector(site.list);
+        const known = new Set([...place.querySelectorAll(site.one)].map(e => e.id).filter(Boolean));
+        for (const e of other.querySelectorAll(site.all)[0]?.querySelectorAll(site.one) ?? []) if (!e.parentElement.closest(site.one) && !known.has(e.id)) into?.append(document.adoptNode(e));
+        next.push(...links(other));
+        continue;
+      } else {
+        const button = [...place.querySelectorAll(site.more)].at(-1);
+        if (!button) place.scrollIntoView({ behavior: 'instant' }); else if (!button.disabled) button.click();
+      }
+      await pause(film ? 120 : 250);
+    }
+    if (film) { if (style === null) place.removeAttribute('style'); else place.setAttribute('style', style); }
+    if (scrollY !== was) scrollTo({ top: was, behavior: 'instant' });
+  };
   // YouTube keeps the data of the film it was opened with. For later ones, it's asked for when the pointer comes to the handle.
   const getFacts = async () => {
     const id = filmID();
@@ -443,13 +485,16 @@
     give((type, value) => event.dataTransfer.setData(type, value), 2_000_000);
     event.dataTransfer.effectAllowed = 'copyLink';
   }, true);
-  gistAsk(() => { const pairs = [['application/x-gist-title', document.title]]; give((...pair) => pairs.push(pair), 20_000_000); return pairs; }, async () => {
+  gistAsk(() => { const pairs = [['application/x-gist-title', document.title]]; give((...pair) => pairs.push(pair), 20_000_000);
+    if (pairs.find(([type]) => type === TYPE)?.[1].includes('"replies":{"count":')) pairs.push(['application/x-gist-more', '1']);
+    return pairs;
+  }, async () => {
     if (!filmID()) return;
     getComments();
     await getFacts();
     const comments = document.querySelector('ytd-comments#comments, ytd-comments');
     for (let n = 0; n < 30 && comments && !document.querySelector('ytd-comment-thread-renderer #content-text'); n++) await new Promise(next => setTimeout(next, 100));
-  });
+  }, more);
   const place = () => { if (!handle.isConnected && innerWidth >= 480) document.documentElement.append(handle); };
   place();
   window.navigation?.addEventListener('navigatesuccess', place);

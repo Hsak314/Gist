@@ -1,8 +1,9 @@
 // Puts the post you drag into the drag itself, next to its link. Runs in the page, so it sees what you see, signed in as you are.
 // It sends nothing anywhere and asks the site for nothing: it reads what the page has already loaded, and only a drag takes it along.
+// When Gist's panel wants more answers, it scrolls the page down, and the page loads them itself.
 // Read by Sources/Post.swift. Anything missing means Gist gets the plain link.
 (() => {
-  const TYPE = 'application/x-gist-post', MOST_REPLIES = 20;
+  const TYPE = 'application/x-gist-post';
   const onX = /(^|\.)(x|twitter)\.com$/.test(location.hostname);
   const number = v => { const n = Number(v); return v === null || v === undefined || v === '' || !Number.isFinite(n) ? null : n; };
 
@@ -116,7 +117,7 @@
     const post = seen.get(id);
     if (!post) return null;
     const quoted = post[Object.keys(post).find(k => /^quoted_.*results?$/.test(k) && post[k]?.result)]?.result, quote = quoted && asBefore(quoted.tweet ?? quoted);
-    const replies = [...seen.values()].filter(p => p.legacy.in_reply_to_status_id_str === id).slice(0, MOST_REPLIES);
+    const replies = [...seen.values()].filter(p => p.legacy.in_reply_to_status_id_str === id).slice(0, gistWants);
     const main = xEntry(post);
     return { site: 'x', url: `https://x.com/${main.author.handle.slice(1) || 'i'}/status/${id}`, main, reposts: number(post.legacy.retweet_count),
              replyCount: number(post.legacy.reply_count), quote: quote?.legacy?.full_text !== undefined ? xEntry(quote) : null, replies: replies.map(xEntry) };
@@ -254,7 +255,7 @@
     }
     post ??= { site: 'x', url: `https://x.com/${page.entry.author.handle.slice(1) || 'i'}/status/${id}`, main: page.entry, reposts: page.reposts,
                replyCount: page.replyCount, quote: page.quote, replies: [] };
-    if (!post.replies.length) post.replies = [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).slice(0, MOST_REPLIES).map(([, p]) => p.entry);
+    if (!post.replies.length) post.replies = [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).slice(0, gistWants).map(([, p]) => p.entry);
     return post;
   };
 
@@ -300,24 +301,107 @@
     const post = document.getElementById(`t3_${id}`) ?? document.querySelector(`shreddit-post[permalink*="/comments/${id}/"]`);
     if (!post?.hasAttribute('post-title')) return null;
     const open = pageID() === id;
-    const comments = open ? [...document.querySelectorAll('shreddit-comment[depth="0"]')].slice(0, 3 * MOST_REPLIES) : [];
+    const comments = open ? [...document.querySelectorAll('shreddit-comment[depth="0"]')].slice(0, 3 * gistWants) : [];
     return { site: 'reddit', url: new URL(attribute(post, 'permalink'), 'https://www.reddit.com').href, title: attribute(post, 'post-title'),
              place: attribute(post, 'subreddit-prefixed-name'), main: redditEntry(post, 'text-body', 'created-timestamp', redditMedia(post)),
              reposts: null, replyCount: number(attribute(post, 'comment-count')), quote: redditSource(post, id),
-             replies: comments.map(c => redditEntry(c, 'comment', 'created', pictures(c.querySelector('[slot="comment"]'), 'img').map(url => ({ kind: 'photo', url })))).filter(c => c.text || c.media.length).slice(0, MOST_REPLIES) };
+             replies: comments.map(c => redditEntry(c, 'comment', 'created', pictures(c.querySelector('[slot="comment"]'), 'img').map(url => ({ kind: 'photo', url })))).filter(c => c.text || c.media.length).slice(0, gistWants) };
+  };
+
+  // ---- More answers ----
+  const pause = ms => new Promise(next => setTimeout(next, ms));
+  const jump = (box, top) => box.scrollTo({ top, behavior: 'instant' });
+  const scrollerOf = e => { for (let b = e?.parentElement; b && b !== document.body; b = b.parentElement) if (b.scrollHeight > b.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(b).overflowY)) return b; return document.scrollingElement; };
+  const tops = () => [...document.querySelectorAll('article')].filter(a => !a.parentElement.closest('article')).map(a => [statusID(a), a]).filter(([id]) => id);
+  const answersTo = id => {   // as xPost chooses them
+    const known = seen.has(id) ? [...seen.values()].filter(p => p.legacy.in_reply_to_status_id_str === id).map(p => p.rest_id) : [];
+    return known.length ? known : [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).map(([other]) => other);
+  };
+  // For its own look: copies of the rows that X takes out of the page again.
+  const rows = new Map();
+  const listOf = id => {   // what has the post's answers below each other in it
+    const all = tops(), [a, b] = all.slice(all.findIndex(([one]) => one === id) + 1).map(([, article]) => article);
+    for (let list = b && a.parentElement; list; list = list.parentElement) if (list.contains(b)) return list;
+    return null;
+  };
+  const keepRows = id => {
+    const list = listOf(id);
+    if (!list) return;
+    for (const row of list.children) for (const article of row.querySelectorAll('article')) {
+      const one = statusID(article);
+      if (one && one !== id && !article.parentElement.closest('article') && !rows.has(one)) rows.set(one, row.cloneNode(true));
+    }
+  };
+  const moreOnX = async (id, count, going, tell) => {
+    const main = tops().find(([one]) => one === id)?.[1], box = scrollerOf(main), was = box.scrollTop, high = Math.max(300, Math.min(box.clientHeight, innerHeight));
+    const start = main ? Math.max(0, was + main.getBoundingClientRect().top - 120) : 0, pressed = new Set();
+    rows.clear();
+    for (let calm = Date.now(), before = ''; going();) {
+      note(); keepRows(id);
+      const answers = answersTo(id);
+      tell(Math.min(count, answers.length));
+      if (answers.length >= count && answers.slice(0, count).every(one => rows.has(one))) break;
+      if ([...shown.values()].some(p => p.on === id && p.beyond)) break;   // there are only other posts below
+      const now = `${answers.length} ${rows.size} ${Math.round(box.scrollTop)} ${box.scrollHeight}`;
+      if (now !== before) calm = Date.now(); else if (Date.now() - calm > 5000) break;
+      else if (Date.now() - calm > 800) {   // "Show more replies" is a row without a post
+        const button = [...document.querySelectorAll('[data-testid="cellInnerDiv"], main li')].filter(c => !c.querySelector('article, a[href]')).at(-1)?.querySelector('button, [role="button"]');
+        if (button && !pressed.has(button)) { pressed.add(button); button.click(); calm = Date.now(); }
+      }
+      before = now;
+      jump(box, box.scrollTop + high * 0.8);
+      await pause(160);
+    }
+    jump(box, start);
+    for (let n = 0; n < 15 && !tops().some(([one]) => one === id); n++) await pause(100);
+    return () => jump(box, was);
+  };
+  const moreOnReddit = async (count, going, tell) => {
+    const was = scrollY, pressed = new Set(), have = () => [...document.querySelectorAll('shreddit-comment[depth="0"]')].filter(c => written(c.querySelector('[slot="comment"]'))).length;
+    for (let calm = Date.now(), before = -1; going();) {
+      const now = have();
+      tell(Math.min(count, now));
+      if (now >= count) break;
+      if (now !== before) calm = Date.now(); else if (Date.now() - calm > 6000) break;
+      before = now;
+      // The button below all comments; those inside a comment bring answers to it.
+      const button = [...document.querySelectorAll('faceplate-partial[src*="more-comments"] button, shreddit-comment-tree > faceplate-partial button, #top-level-more-comments-partial button')].find(b => !b.closest('shreddit-comment') && !pressed.has(b));
+      if (button) { pressed.add(button); button.click(); }
+      else { const tree = document.querySelector('shreddit-comment-tree'); (tree?.lastElementChild ?? tree)?.scrollIntoView({ block: 'end', behavior: 'instant' }); if (!tree) jump(document.scrollingElement, document.documentElement.scrollHeight); }
+      await pause(250);
+    }
+    return () => jump(document.scrollingElement, was);
+  };
+  // With the copied rows back in their place, only until it's drawn: nothing of the page gets to run meanwhile.
+  const withRows = (id, chosen, draw) => {
+    const list = rows.size && listOf(id);
+    if (!list) return draw();
+    const there = [...list.children], written = [list, ...there].map(e => [e, e.getAttribute('style')]), added = [], gone = new Set();
+    const main = there.findIndex(row => [...row.querySelectorAll('article')].some(a => statusID(a) === id));
+    try {
+      there.slice(main + 1).forEach(row => { gone.add(row); row.style.display = 'none'; });
+      for (const one of chosen) { const row = rows.get(one); if (row && !added.includes(row)) { added.push(row); list.append(row); } }
+      let y = 0;   // X says of each row how far down it is
+      for (const row of [...there.slice(0, main + 1), ...added]) if (getComputedStyle(row).position === 'absolute') { row.style.transform = `translateY(${y}px)`; y += row.offsetHeight; }
+      if (y) list.style.minHeight = `${y}px`;
+      return draw(gone);
+    } finally {
+      for (const row of added) row.remove();
+      for (const [e, style] of written) if (style === null) e.removeAttribute('style'); else e.setAttribute('style', style);
+    }
   };
 
   // ---- X's own look (look.js) ----
   // Only the column with the post and its replies, or on a timeline only the post: nothing of the menus, of you, or of what else X suggests.
-  const own = id => {
+  const own = (id, gone = new Set()) => {
     const article = [...document.querySelectorAll('article')].find(a => statusID(a) === id);
     if (!article) return null;
     const only = (pageID() === id && article.closest('main, [data-testid="primaryColumn"]')) || article;
     const web = value => { try { const u = new URL(value, document.baseURI); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; } };
-    const look = gistLook({ web, only, width: Math.max(680, Math.round(only.getBoundingClientRect().width) + 40), source: img => img.currentSrc || img.src,
+    const look = gistLook({ web, only, width: Math.max(680, Math.round(only.getBoundingClientRect().width) + 40), source: img => img.currentSrc || img.src, most: Math.min(1900, 400 + 3 * gistWants),
       // The box to answer in has your picture. What stays in place while the page moves would lie over the replies.
-      skip: node => node === handle || getComputedStyle(node).position === 'fixed' && !node.querySelector('article') || node.matches('form, [data-testid="inline_reply_offscreen"]') || node.matches('div') && node.querySelector('textarea, [contenteditable="true"]') && !node.querySelector('article, [lang], time, a[href*="/status/"], [data-engagement-action]') });
-    return look && look.html.length < 4_000_000 ? look : null;
+      skip: node => node === handle || gone.has(node) || getComputedStyle(node).position === 'fixed' && !node.querySelector('article') || node.matches('form, [data-testid="inline_reply_offscreen"]') || node.matches('div') && node.querySelector('textarea, [contenteditable="true"]') && !node.querySelector('article, [lang], time, a[href*="/status/"], [data-engagement-action]') });
+    return look && look.html.length < 5_500_000 ? look : null;
   };
 
   // ---- Dragging ----
@@ -342,7 +426,10 @@
   const add = (transfer, id, most = 1_500_000) => {
     try {
       const post = onX ? xPost(id) : redditPost(id);
-      if (post && onX) try { post.original = own(id); } catch (error) { console.warn('Gist: without its own look.', error); }
+      const answers = post?.replies.map(r => r.url?.match(/\d+$/)?.[0]) ?? [];
+      if (post && onX) try {   // as many as there is room for
+        for (let n = answers.length; !post.original && n >= 0; n = rows.size && n > 8 ? Math.floor(n / 2) : -1) post.original = withRows(id, answers.slice(0, n), gone => own(id, gone));
+      } catch (error) { console.warn('Gist: without its own look.', error); }
       if (post) transfer.setData(TYPE, JSON.stringify(post));
       if (post) try { const raw = source(id, most); if (raw) transfer.setData('application/x-gist-raw', JSON.stringify(raw)); } catch (error) { console.warn('Gist: without its data.', error); }
       return post;
@@ -400,8 +487,11 @@
   let picked;
   gistAsk(() => {
     const pairs = [['application/x-gist-title', document.title]], post = picked && add({ setData: (...pair) => pairs.push(pair) }, picked, 15_000_000);
+    rows.clear();
+    if (post && pageID() === picked) pairs.push(['application/x-gist-more', '1']);   // of a post on a timeline, the page has no answers
     return [...pairs, ['text/plain', post?.url ?? location.href]];
-  }, () => { picked = wanted(); return picked && wake(picked); });
+  }, () => { picked = wanted(); rows.clear(); return picked && wake(picked); },
+  async (count, going, tell) => (pageID() !== picked ? null : onX ? moreOnX(picked, count, going, tell) : moreOnReddit(count, going, tell)));
   const place = () => { if (pageID()) document.documentElement.append(handle); else handle.remove(); };
   window.navigation?.addEventListener('navigatesuccess', place);
   document.addEventListener('DOMContentLoaded', place);

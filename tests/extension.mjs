@@ -25,7 +25,7 @@ const drag = async selector => {   // a real drag; what the page put in it
   return { ...got, post: got['application/x-gist-post'] && JSON.parse(got['application/x-gist-post']) };
 };
 const handle = () => page.getByText('Drag to Gist');
-const { press, copies } = await import('./keys.mjs');
+const { press, copies, want } = await import('./keys.mjs');
 
 await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready');
 for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
@@ -115,9 +115,32 @@ check(p5?.main.likes === 88 && p5.reposts === 1200 && p5.replyCount === 4, `X wi
 await page.evaluate(() => [...document.documentElement.children].find(e => e.textContent === 'Drag to Gist').remove()); await page.evaluate(() => document.body.append('x')); await page.waitForTimeout(700);
 check(await handle().count() === 1, 'the handle comes back when X draws its page anew');
 
+changed = '-many';   // more answers than the page has loaded
+await page.goto('https://x.com/ada/status/1000'); await page.waitForFunction(() => document.title === 'Ready'); await page.waitForTimeout(600);
+await press(page); copied = (await copies(page)).at(-1);
+check(copied['application/x-gist-more'] === '1' && JSON.parse(copied['application/x-gist-post']).replies.length < 21, 'X: an open post says that there can be more answers');
+await page.evaluate(() => scrollTo(0, 300));
+await want(page, 50);
+let asks = await copies(page), many = JSON.parse(asks.at(-1)['application/x-gist-post'] ?? '{}');
+check(many.replies?.length === 50 && many.replies.every((r, i) => r.text === `Reply number ${i + 1}`), `X: 50 answers, in their order (${many.replies?.length})`);
+check(asks.some(a => Number(a['application/x-gist-count']) > 10 && Number(a['application/x-gist-count']) < 50), 'X: how many are there so far is said meanwhile');
+const drawn = [...(many.original?.html ?? '').matchAll(/Reply number (\d+)</g)].map(m => Number(m[1]));
+check(drawn.length === 50 && drawn.every((n, i) => n === i + 1) && many.original.html.includes('Many answers'), `X's own look: the same 50, though X takes them out of the page again (${drawn.length})`);
+const tall = [...many.original.html.matchAll(/translateY\((\d+)px\)/g)].map(m => Number(m[1]));
+check(tall.length === 51 && tall.every((y, i) => i === 0 || y > tall[i - 1] + 100), "X's own look: each below the one before");
+await page.waitForTimeout(300);
+check(await page.evaluate(() => scrollY === 300 && [...document.querySelectorAll('#list > *')].every(e => e.style.transform === `translateY(${e.dataset.n * 130}px)`)), 'X: the page is as it was afterwards');
+await want(page, 5); many = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
+check(many.replies?.length === 5 && !many.original?.html.includes('Reply number 6<'), `X: fewer answers, in both looks (${many.replies?.length})`);
+await want(page, 500); asks = await copies(page); many = JSON.parse(asks.at(-1)['application/x-gist-post'] ?? '{}');
+check(many.replies?.length === 70, `X: all there are, if that's less (${many.replies?.length})`);
+
 await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 await press(page);
 copied = (await copies(page)).at(-1);
+await want(page, 40); many = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
+check(copied['application/x-gist-more'] === '1' && many.replies?.length === 40 && many.replies[39].text === 'Comment 41', `Reddit: 40 comments, with the button below them (${many.replies?.length}, ${many.replies?.at(-1)?.text})`);
+await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 check(JSON.parse(copied['application/x-gist-post'] ?? '{}').title === 'A cat' && copied['text/plain'] === 'https://www.reddit.com/r/aww/comments/abc12/a_cat/', 'Reddit, the keys: the open post');
 check(JSON.parse(copied['application/x-gist-raw'] ?? '{}')['Post source.txt']?.includes('shreddit-comment'), 'Reddit: the source of the post and its comments is kept');
 for (const [how, target] of [['link', '#own'], ['handle', handle()]]) {
