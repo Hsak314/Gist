@@ -75,6 +75,9 @@ struct Page: Codable {
     var media: [Post.Media]
     /// Pictures the browser hadn't loaded, so that nothing is known about them.
     var unread: Int?
+    /// The comments below it that came along, and how many there are on the site.
+    var replies: Replies?
+    struct Replies: Codable { var count: Int, all: Int? }
     /// Its own look, until it's saved; then only how wide it was.
     var original: Original?, originalWidth: Double?
 

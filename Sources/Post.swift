@@ -53,6 +53,8 @@ struct Post: Codable, Hashable {
     /// The post in X's own look, while it's on its way to `Original.html`. After that, how wide it was.
     var original: Original?, originalWidth: Double?
 
+    /// The post, the one it quotes, and the answers.
+    var entries: [Entry] { [main] + (quote.map { [$0] } ?? []) + replies }
     /// To read without this app.
     var plainText: String {
         func part(_ entry: Entry) -> String {
@@ -66,7 +68,7 @@ struct Post: Codable, Hashable {
         return (parts + replies.map(part)).joined(separator: "\n\n") + "\n"
     }
 
-    static let mostReplies = 20
+    static let mostReplies = 2000
     static let fileName = "post.json"
     /// The page of `r/…` or `u/…`.
     static func reddit(_ name: String) -> URL? {
@@ -149,6 +151,16 @@ extension Post {
         URL(string: string).flatMap { $0.scheme == "https" ? $0.host()?.lowercased() : nil }
     }
 
+    static func customData(_ pairs: [(type: String, value: String)]) -> Data {
+        func number(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).littleEndian) { Data($0) } }
+        func string(_ text: String) -> Data {
+            let units = Array(text.utf16)
+            let bytes = units.reduce(into: Data()) { data, unit in withUnsafeBytes(of: unit.littleEndian) { data.append(contentsOf: $0) } }
+            return number(units.count) + bytes + Data(count: units.count % 2 * 2)
+        }
+        let data = pairs.reduce(number(pairs.count)) { $0 + string($1.type) + string($1.value) }
+        return number(data.count) + data
+    }
     /// Chromium's own format: the size, the number of pairs, then type and value as lengths and UTF-16, padded to 4 bytes.
     static func customData(_ data: Data) -> [String: String] {
         let bytes = [UInt8](data)

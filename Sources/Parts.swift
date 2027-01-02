@@ -85,7 +85,8 @@ class PartsView: NSScrollView {
 
     // MARK: Placing them
 
-    private var width: CGFloat = 0, full = CGSize.zero   // how high everything is in all of its width
+    private var width: CGFloat = 0
+    private(set) var full = CGSize.zero   // how high everything is in all of its width
     private func column(in width: CGFloat) -> CGFloat { min(Self.widest, width - 40) }
     override func tile() {
         // A scroll bar that always shows takes room, so only where there is something to scroll. AppKit's own way of hiding it can go back and forth:
@@ -318,6 +319,23 @@ final class SavedPicture: NSView, Part, HoldsFile {
         action()
     }
     override func resetCursorRects() { if action != nil { addCursorRect(bounds, cursor: .pointingHand) } }
+}
+
+/// In place of a picture or video that is on its way.
+final class Coming: NSView, Part {
+    private let shape: CGSize, tallest: CGFloat
+    init(_ media: Post.Media, tallest: CGFloat = 620) {
+        shape = media.kind == .audio ? CGSize(width: 600, height: 54) : CGSize(width: media.width ?? 16, height: media.height ?? 9)
+        self.tallest = tallest
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func height(for width: CGFloat) -> CGFloat { max(1, min(tallest, (width * shape.height / max(shape.width, 1)).rounded())) }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.quaternarySystemFill.setFill()
+        let wide = min(bounds.width, (bounds.height * shape.width / max(shape.height, 1)).rounded())
+        NSBezierPath(roundedRect: CGRect(x: ((bounds.width - wide) / 2).rounded(), y: 0, width: wide, height: bounds.height), xRadius: 10, yRadius: 10).fill()
+    }
 }
 
 /// A video or sound in macOS's own player.

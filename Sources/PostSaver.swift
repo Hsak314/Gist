@@ -6,10 +6,10 @@ final class PostSaver {
     init(_ downloads: Downloads) { self.downloads = downloads }
 
     /// Puts everything it can get, and post.json, in `folder`. What can't be downloaded has no file name; saving again tries only that.
-    /// `progress` fills up meanwhile. Not for the main thread.
-    func save(_ post: Post, in folder: URL, progress: Progress = Progress(), allowance: Allowance = Allowance()) throws -> Post {
+    /// `progress` fills up meanwhile, and `partly` gets what is there so far, now and then. Not for the main thread.
+    func save(_ post: Post, in folder: URL, progress: Progress = Progress(), allowance: Allowance = Allowance(), partly: ((Post) -> Void)? = nil) throws -> Post {
         var post = post
-        let entries = [post.main] + (post.quote.map { [$0] } ?? []) + post.replies
+        let entries = post.entries
         var wanted: [(url: String, kind: Post.Media.Kind)] = []
         for one in entries.flatMap({ $0.media.filter { $0.file == nil }.map { ($0.url, $0.kind) } })
             + entries.compactMap({ $0.author.file == nil ? $0.author.picture.map { ($0, .photo) } : nil })
@@ -22,6 +22,8 @@ final class PostSaver {
         let dressing = Progress(totalUnitCount: 1), looks: Int64 = post.original == nil ? 0 : 5
         progress.totalUnitCount = max(1, wanted.reduce(0) { $0 + ($1.kind == .video ? 20 : 1) } + looks)
         if looks > 0 { progress.addChild(dressing, withPendingUnitCount: looks) }
+        let bare = post
+        var told = Date()
         for (index, one) in wanted.enumerated() {
             all.enter()
             let part = Progress(totalUnitCount: 1000)
@@ -29,7 +31,13 @@ final class PostSaver {
             Task.detached { [self] in
                 let media = await downloads.patiently(one.url, one.kind, as: "\(round)\(index + 1)", in: folder, part, terms)
                 part.completedUnitCount = part.totalUnitCount
-                lock.withLock { got[one.url] = media }
+                let soFar = lock.withLock { () -> [String: Post.Media]? in
+                    got[one.url] = media
+                    guard partly != nil, Date().timeIntervalSince(told) > 0.4 else { return nil }
+                    told = Date()
+                    return got
+                }
+                if let soFar { partly?(Self.filled(bare, soFar)) }
                 all.leave()
             }
         }
@@ -57,6 +65,13 @@ final class PostSaver {
         }
         try allowance.settle()
 
+        post = Self.filled(post, got)
+        try JSONEncoder().encode(post).write(to: folder.appending(path: Post.fileName))
+        return post
+    }
+    /// With the files that were downloaded.
+    private static func filled(_ post: Post, _ got: [String: Post.Media]) -> Post {
+        var post = post
         func fill(_ entry: inout Post.Entry) {
             entry.media = entry.media.map { old in
                 guard old.file == nil, var new = got[old.url] else { return old }
@@ -68,7 +83,6 @@ final class PostSaver {
         fill(&post.main)
         if var quote = post.quote { fill(&quote); post.quote = quote }
         for index in post.replies.indices { fill(&post.replies[index]) }
-        try JSONEncoder().encode(post).write(to: folder.appending(path: Post.fileName))
         return post
     }
     private final class Count: @unchecked Sendable {

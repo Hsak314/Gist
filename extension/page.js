@@ -425,7 +425,7 @@
     const have = () => place.querySelectorAll(film ? 'ytd-comment-thread-renderer' : site.one).length, style = place.getAttribute('style'), pages = new Set([location.href.replace(/#.*/, '')]);
     // YouTube: out of sight, as for the first ones.
     if (film) place.style.cssText = 'position: fixed; top: 0; left: 0; width: 400px; height: 600px; overflow: hidden auto; opacity: 0; pointer-events: none; z-index: -1';
-    const links = from => [...from.querySelectorAll(`${site.all} a[href]`)].map(a => web(a.getAttribute('href'))?.replace(/#.*/, '')).filter(h => h && new URL(h).origin === location.origin && /comment-page-\d+|[?&]cpage=\d+/.test(h) && !/replytocom/.test(h) && !pages.has(h));
+    const links = from => [...from.querySelectorAll(`:is(${site.all}) a[href]`)].map(a => web(a.getAttribute('href'))?.replace(/#.*/, '')).filter(h => h && new URL(h).origin === location.origin && /comment-page-\d+|[?&]cpage=\d+/.test(h) && !/replytocom/.test(h) && !pages.has(h));
     const next = site?.list ? links(document) : [];
     for (let calm = Date.now(), before = ''; going();) {
       const now = have(), state = `${now} ${film ? Math.round(place.scrollTop) : ''}`;
@@ -441,7 +441,7 @@
         pages.add(url);
         const other = new DOMParser().parseFromString(await (await fetch(url)).text(), 'text/html'), into = place.querySelector(site.list);
         const known = new Set([...place.querySelectorAll(site.one)].map(e => e.id).filter(Boolean));
-        for (const e of other.querySelectorAll(site.all)[0]?.querySelectorAll(site.one) ?? []) if (!e.parentElement.closest(site.one) && !known.has(e.id)) into?.append(document.adoptNode(e));
+        for (const e of other.querySelector(site.all)?.querySelectorAll(site.one) ?? []) if (!e.parentElement.closest(site.one) && !known.has(e.id)) into?.append(document.adoptNode(e));
         next.push(...links(other));
         continue;
       } else {

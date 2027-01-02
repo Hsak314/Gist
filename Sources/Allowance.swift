@@ -61,9 +61,11 @@ final class Allowance {
     }
     func done(_ task: URLSessionTask) { lock.withLock { tasks[ObjectIdentifier(task)] = nil } }
 
-    private func answer(_ yes: Bool) {
+    /// It isn't wanted any more, whatever was said.
+    func stop() { answer(false, always: true) }
+    private func answer(_ yes: Bool, always: Bool = false) {
         let (running, back) = lock.withLock { () -> ([URLSessionTask], [CheckedContinuation<Void, Never>]) in
-            guard state == .asking else { return ([], []) }
+            guard state == .asking || always else { return ([], []) }
             state = yes ? .granted : .declined
             defer { waiting = [] }
             return (Array(tasks.values), waiting)

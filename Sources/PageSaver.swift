@@ -6,12 +6,12 @@ final class PageSaver {
     init(_ downloads: Downloads) { self.downloads = downloads }
 
     /// Puts everything it can get, page.json and Page.html in `folder`. What can't be downloaded has no file name; saving again tries only
-    /// that. Not for the main thread.
-    func save(_ page: Page, in folder: URL, progress: Progress = Progress(), allowance: Allowance = Allowance()) throws -> Page {
+    /// that. `partly` gets what is there so far, now and then. Not for the main thread.
+    func save(_ page: Page, in folder: URL, progress: Progress = Progress(), allowance: Allowance = Allowance(), partly: ((Page) -> Void)? = nil) throws -> Page {
         var result: Result<Page, Error> = .failure(CancellationError())
         let done = DispatchSemaphore(value: 0)
         Task.detached { [self] in
-            do { result = .success(try await get(page, in: folder, progress, allowance)) } catch { result = .failure(error) }
+            do { result = .success(try await get(page, in: folder, progress, allowance, partly)) } catch { result = .failure(error) }
             done.signal()
         }
         done.wait()
@@ -29,7 +29,7 @@ final class PageSaver {
 
     private enum Job { case media(Int), leaf(Int), miniature(Int) }
 
-    private func get(_ page: Page, in folder: URL, _ progress: Progress, _ allowance: Allowance) async throws -> Page {
+    private func get(_ page: Page, in folder: URL, _ progress: Progress, _ allowance: Allowance, _ partly: ((Page) -> Void)?) async throws -> Page {
         var page = page
         let home = URL(string: page.url), terms = Downloads.Terms(allowance: allowance, page: home, onlyPublic: true)
         if !page.more.isEmpty { await readRest(of: &page, terms) }
@@ -57,6 +57,8 @@ final class PageSaver {
         let used = leaves.flatMap { [$0.picture?.file, $0.miniature?.file] }.compactMap { $0.flatMap { Int($0.split(separator: "/").last?.prefix(while: \.isNumber) ?? "") } }.max() ?? 0
         var names: [Int: Int] = [:]
         for (place, n) in Set(pages + small).sorted().enumerated() { names[n] = used == 0 ? n : used + place }
+        // Nor may a picture take the place of one that is there: with more comments, they can have other numbers.
+        let taken = Set(page.media.compactMap { $0.file.map { String($0.prefix { $0 != "." }) } }), new = taken.isEmpty ? "" : "-\(UUID().uuidString.prefix(4))"
         let numbers = names, old = page.media, isDirect = page.isDirect, all = leaves
         try await withThrowingTaskGroup(of: (Job, Post.Media).self) { group in
             for job in jobs {
@@ -66,7 +68,7 @@ final class PageSaver {
                     defer { part.completedUnitCount = part.totalUnitCount }
                     switch job {
                     case .media(let n):
-                        let name = "Pictures/\(Self.number(n))"
+                        let plain = "Pictures/\(Self.number(n))", name = taken.contains(plain) ? plain + new : plain
                         var got = await downloads.patiently(old[n].url, old[n].kind, as: name, in: folder, part, terms)
                         if got.file == nil, old[n].kind == .photo, let still = old[n].still {   // the larger one wasn't a picture after all
                             let instead = await downloads.patiently(still, .photo, as: name, in: folder, part, terms)
@@ -89,11 +91,18 @@ final class PageSaver {
                     }
                 }
             }
+            var told = Date()
             for try await (job, got) in group {
                 switch job {
                 case .media(let n): page.media[n] = got
                 case .leaf(let n): leaves[n].picture = got
                 case .miniature(let n): leaves[n].miniature = got
+                }
+                if let partly, Date().timeIntervalSince(told) > 1 {   // a page is long to draw
+                    told = Date()
+                    var part = page
+                    if !leaves.isEmpty { part.leaves = leaves }
+                    partly(part)
                 }
             }
         }

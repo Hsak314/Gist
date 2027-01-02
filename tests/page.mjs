@@ -217,7 +217,7 @@ check(p.replies?.count === 25 && text(p).includes('Comment number 25') && !text(
 await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
 await page.evaluate(() => { const all = document.createElement('ytd-comments'); all.id = 'comments'; all.style.display = 'block';
   const more = () => { for (let n = 0; n < 20; n++) { const one = document.createElement('ytd-comment-thread-renderer'); one.style.cssText = 'display: block; height: 90px'; one.innerHTML = `<a id=author-text>@reader</a><span id=published-time-text>1 day ago</span><div id=content-text>Words ${all.children.length + 1}</div>`; all.append(one); } };
-  document.querySelectorAll('ytd-comments').forEach(e => e.remove()); document.body.append(all); more(); let busy = false;
+  document.querySelectorAll('ytd-comments, ytd-comment-thread-renderer').forEach(e => e.remove()); document.body.append(all); more(); let busy = false;
   all.addEventListener('scroll', () => { if (!busy && all.scrollTop + all.clientHeight > all.scrollHeight - 50) { busy = true; setTimeout(() => { busy = false; more(); }, 200); } }); });
 await press(page); await copies(page);
 p = await again(50);

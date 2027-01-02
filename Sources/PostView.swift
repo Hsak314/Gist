@@ -7,12 +7,15 @@ final class PostView: PartsView {
     /// What was taken out.
     private var gone: Set<String>
     private let retry: () -> Void
+    /// It's still being downloaded: what isn't there isn't missing.
+    private var isComing: Bool
     private var missing: [Missing] = []
     override var above: CGFloat { 20 }
     private static let tallest: CGFloat = 560
 
-    init(_ post: Post, without cut: [[String]] = [], folder: URL, retry: @escaping () -> Void) {
+    init(_ post: Post, without cut: [[String]] = [], folder: URL, isComing: Bool = false, retry: @escaping () -> Void) {
         self.post = post
+        self.isComing = isComing
         gone = Set(cut.joined())
         self.retry = retry
         super.init(folder: folder, size: CGSize(width: 600, height: 760))
@@ -21,9 +24,10 @@ final class PostView: PartsView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Something that was missing has arrived. What is being read stays where it is.
-    func update(_ post: Post) {
+    func update(_ post: Post, isComing: Bool = false) {
         let top = contentView.bounds.minY
         self.post = post
+        self.isComing = isComing
         forget()
         build()
         scroll(to: top)
@@ -81,6 +85,7 @@ final class PostView: PartsView {
     }
     private func media(_ media: Post.Media) -> Part {
         guard let file = media.file, FileManager.default.fileExists(atPath: folder.appending(path: file).path) else {
+            if isComing, media.problem == nil { return Coming(media, tallest: Self.tallest) }
             let note = Missing(media, retry)
             missing.append(note)
             return note

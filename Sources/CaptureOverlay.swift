@@ -1,3 +1,5 @@
+import AVKit
+import QuickLookThumbnailing
 import SwiftUI
 
 /// Floats over whatever is in front, shows what would be added, and asks. The other app stays in front, and gets the keyboard back.
@@ -24,6 +26,29 @@ import SwiftUI
         var app = "App"
         /// The picture itself is what would be added.
         var isScreen = false
+        /// The pictures are on their way.
+        var awaitsScreens = false
+        /// What is downloaded meanwhile, and a number that changes with what is there of it.
+        var draft: Draft?
+        var step = 0
+        /// All of a text.
+        var text: String?
+        var isReplies: Bool { if case .post(let post)? = draft?.shown { post.site == .x } else { false } }
+        /// How high it may be shown.
+        var tallest: CGFloat = 420
+        /// Answers to a post, or comments: whether the page can load more, how many are wanted, how many there are and could be.
+        var canMore = false
+        var wants = 20
+        var has = 0
+        var all: Int?
+        /// So many of them so far, while the page loads them.
+        var loading: Int?
+        /// The number that the page last had its try at, or why it didn't.
+        var tried: Int?
+        var trouble: String?
+        /// They're added as soon as they're there.
+        var isAdding = false
+        var count: () -> Void = {}
         /// A button that asks macOS for it.
         var canAllow = false
         var allow: () -> Void = {}
@@ -32,11 +57,15 @@ import SwiftUI
     }
 
     let model = Model()
+    /// Another number of answers is wanted.
+    var onCount: (Int) -> Void = { _ in }
+    private var asked = 0
     private var answer: ((Answer) -> Void)?, isAlready = false, turn = 0, staysOpen = false
+    static let size = CGSize(width: 640, height: 720)
     /// Of the screen, when there is nothing else to add.
     var picture: NSImage?
     private lazy var panel: KeyPanel = {
-        let panel = KeyPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = KeyPanel(contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Add"
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -83,7 +112,8 @@ import SwiftUI
         picture = nil
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let area = screen?.visibleFrame {
-            panel.setFrameOrigin(CGPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: (area.midY - panel.frame.height / 2 + area.height * 0.06).rounded()))
+            model.tallest = min(420, max(160, area.height - 320))
+            panel.setFrameOrigin(CGPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: min(area.midY - panel.frame.height / 2 + area.height * 0.04, area.maxY - panel.frame.height).rounded()))
         }
         panel.orderFrontRegardless()
         // Most things are found before a spinner could be seen.
@@ -113,6 +143,7 @@ import SwiftUI
         model.words = ""
         model.screen = .app
         model.screens = nil
+        model.awaitsScreens = found.already == nil && found.screens != nil && !found.things.isEmpty
         model.app = found.from?.app ?? "App"
         model.isScreen = found.isScreen
         model.canAllow = found.refusal == nil && found.already == nil && !Screens.isAllowed
@@ -127,6 +158,7 @@ import SwiftUI
             let taken = await screens.value
             guard now == turn else { return }
             model.screens = taken
+            model.awaitsScreens = false
             guard staysOpen else { return }
             staysOpen = false   // macOS has its answer
             if isAsking { panel.makeKeyAndOrderFront(nil) }
@@ -137,7 +169,7 @@ import SwiftUI
         model.note = found.refusal ?? Self.note(for: found)
         let now = Date()
         model.arrivals = found.things.enumerated().map { index, thing in
-            var arrival = thing.arrival(UUID(), now.addingTimeInterval(Double(index) / 1000))
+            var arrival = thing.arrival(found.draft?.id ?? UUID(), now.addingTimeInterval(Double(index) / 1000))
             if arrival.item.url == nil, arrival.item.linked == nil { arrival.item.url = found.source }   // as it will be saved
             if found.isScreen { arrival.image = picture }
             return arrival
@@ -148,9 +180,55 @@ import SwiftUI
         model.action = isAlready ? "Show" : "Add"
         model.accept = { [weak self] in self?.accept() }
         model.cancel = { [weak self] in self?.finish(.cancel) }
+        model.draft = found.draft
+        model.text = if case .text(let text, _, _)? = found.things.first { text } else { nil }
+        found.draft?.onChange = { [weak self] in self?.model.step += 1 }
+        (model.canMore, model.loading, model.tried, model.trouble, model.isAdding) = (found.canMore, nil, nil, nil, false)
+        count(found)
+        asked = model.has
+        model.wants = asked
+        model.count = { [weak self] in self?.askForMore() }
     }
 
-    func accept() { finish(isAlready ? .show : .add(added)) }
+    // MARK: More answers
+
+    private func count(_ found: Capture.Found) {
+        switch found.things.first {
+        case .post(let post): (model.has, model.all) = (post.replies.count, post.replyCount)
+        case .page(let page): (model.has, model.all) = (page.replies?.count ?? 0, page.replies?.all)
+        default: (model.has, model.all) = (0, nil)
+        }
+        if let all = model.all, all < model.has { model.all = nil }   // not a number that can be read
+    }
+    private func askForMore() {
+        guard isAsking, model.canMore, model.wants != asked else { return }
+        asked = model.wants
+        (model.loading, model.trouble) = (0, nil)
+        onCount(asked)
+    }
+    /// So many are there.
+    func tell(_ count: Int) { if model.loading != nil { model.loading = count } }
+    /// The page gave what was asked for. Nil: it didn't answer.
+    func update(_ found: Capture.Found?) {
+        guard isAsking else { return }
+        model.loading = nil
+        if let found {
+            count(found)
+            model.tried = asked
+            model.note = Self.note(for: found)
+            if let thing = found.things.first, let old = model.arrivals.first { model.arrivals = [thing.arrival(old.item.id, old.item.created)] }
+            model.step += 1
+        } else { model.trouble = "The page didn’t answer. Is it still open in front?" }
+        if model.isAdding, found != nil { finish(.add(added)) } else { model.isAdding = false }
+    }
+
+    func accept() {
+        if !isAlready, isAsking {
+            askForMore()   // a number that was only just typed
+            if model.loading != nil, !model.isAdding { return model.isAdding = true }   // again: with what there is
+        }
+        finish(isAlready ? .show : .add(added))
+    }
     private var added: Added {
         let words = model.words.trimmingCharacters(in: .whitespacesAndNewlines)
         return Added(ids: model.arrivals.map(\.item.id), folder: model.folder, note: words.isEmpty ? nil : words, screen: model.screen)
@@ -181,7 +259,7 @@ import SwiftUI
         case .file: return "A copy, because the original is only there for now"
         case .page(let page):
             return [count(page.plainText.split(whereSeparator: \.isWhitespace).count, "word", "words"), count(page.media.count + page.leaves.count, "picture or video", "pictures and videos")].compactMap { $0 }.joined(separator: ", ")
-        case .post(let post): return [count(post.main.media.count, "picture or video", "pictures and videos"), count(post.replies.count, "reply", "replies")].compactMap { $0 }.joined(separator: ", ")
+        case .post(let post): return [post.site == .x ? "Post on X" : "Post on Reddit", count(post.main.media.count, "picture or video", "pictures and videos"), found.canMore ? nil : count(post.replies.count, "reply", "replies")].compactMap { $0 }.joined(separator: ", ")
         case .text(let text, _, _): return count(text.split(whereSeparator: \.isWhitespace).count, "word", "words") ?? ""
         case .link: return found.onlyLink ?? ""
         case .data, .received, .color: return ""
@@ -238,6 +316,9 @@ private final class KeyPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if isForOther(event) || event.type == .keyDown && event.timestamp < start || waits(event) { return }
+        if PostWindow.scrolls(event, in: self) { return }
+        // ⏎ after another number asks for so many first.
+        if event.type == .keyDown, [36, 76].contains(event.keyCode), let text = firstResponder as? NSTextView, let number = text.delegate as? NewNumber.Field, number.enter() { return }
         // ⏎ adds, also while a note is being written; with ⇧ or ⌥ it's a new line there.
         if event.type == .keyDown, [36, 76].contains(event.keyCode), let text = firstResponder as? NSTextView, text.isEditable, !text.hasMarkedText() {
             if event.modifierFlags.isDisjoint(with: [.shift, .option]) { onReturn() } else { text.insertNewlineIgnoringFieldEditor(nil) }
@@ -309,9 +390,158 @@ private struct NewNote: NSViewRepresentable {
     }
 }
 
+/// How many answers: only digits.
+private struct NewNumber: NSViewRepresentable {
+    @Binding var number: Int
+    /// It's this one, now.
+    let enter: () -> Void
+    static let most = 2000
+
+    final class Field: NSTextField, NSTextFieldDelegate {
+        var number: Binding<Int>?, done: () -> Void = {}
+        private var before = 0
+        func controlTextDidBeginEditing(_ notification: Notification) { before = number?.wrappedValue ?? 0 }
+        func controlTextDidChange(_ notification: Notification) {
+            let digits = String(stringValue.filter(\.isASCII).filter(\.isNumber).prefix(4))
+            if digits != stringValue { stringValue = digits }
+            if let new = Int(digits) { number?.wrappedValue = min(new, NewNumber.most) }
+        }
+        func controlTextDidEndEditing(_ notification: Notification) { integerValue = number?.wrappedValue ?? 0 }
+        /// Whether that changed anything.
+        func enter() -> Bool {
+            let isNew = before != number?.wrappedValue
+            before = number?.wrappedValue ?? 0
+            done()
+            currentEditor()?.selectAll(nil)
+            return isNew
+        }
+    }
+    func makeNSView(context: Context) -> Field {
+        let field = Field(string: String(number))
+        field.delegate = field
+        field.alignment = .right
+        field.bezelStyle = .roundedBezel
+        field.setAccessibilityLabel("How many")
+        return field
+    }
+    func updateNSView(_ field: Field, context: Context) {
+        field.number = $number
+        field.done = enter
+        if field.integerValue != number || field.stringValue.isEmpty, field.currentEditor() == nil || !field.stringValue.isEmpty { field.integerValue = number }
+    }
+}
+
+/// All of a post, page or text, as the library will show it. It only scrolls, and plays its videos: a click on a link would close the panel.
+private struct Whole: NSViewRepresentable {
+    let draft: Draft?, words: String, step: Int, width: CGFloat, tallest: CGFloat
+
+    final class Card: NSView {
+        let inside: PartsView
+        var height: CGFloat = 0
+        init(_ inside: PartsView) {
+            self.inside = inside
+            super.init(frame: inside.frame)
+            wantsLayer = true
+            layer?.cornerRadius = 12
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = true
+            inside.autoresizingMask = [.width, .height]
+            addSubview(inside)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let hit = super.hitTest(point) else { return nil }
+            for view in sequence(first: hit, next: \.superview) where view is NSScroller || view is AVPlayerView { return hit }
+            return inside
+        }
+    }
+    final class Text: PartsView {
+        private let text: String
+        override var above: CGFloat { 18 }
+        init(_ text: String, _ size: CGSize) {
+            self.text = text
+            super.init(folder: URL(filePath: "/"), size: size)
+            let shape = NSMutableParagraphStyle()
+            shape.lineSpacing = 2
+            show([Words(NSAttributedString(string: text, attributes: [.font: NSFont.preferredFont(forTextStyle: .title3), .foregroundColor: NSColor.labelColor, .paragraphStyle: shape]))], gap: 0)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+    }
+    final class Coordinator { var step = -1 }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> Card {
+        context.coordinator.step = step
+        let size = CGSize(width: width, height: tallest), view: PartsView
+        switch draft?.shown {
+        case .post(let post): view = PostView(post, folder: draft!.folder, isComing: !draft!.isDone) {}
+        case .page(let page): view = PageView(page, folder: draft!.folder, isComing: !draft!.isDone)
+        default: view = Text(String(words.prefix(20_000)), size)
+        }
+        view.setFrameSize(size)
+        view.layoutSubtreeIfNeeded()
+        let card = Card(view)
+        card.height = min(tallest, view.full.height)
+        return card
+    }
+    func updateNSView(_ card: Card, context: Context) {
+        guard context.coordinator.step != step, let draft else { return }
+        context.coordinator.step = step
+        switch draft.shown {
+        case .post(let post): (card.inside as? PostView)?.update(post, isComing: !draft.isDone)
+        case .page(let page): (card.inside as? PageView)?.update(page, isComing: !draft.isDone)
+        default: break
+        }
+        card.height = max(card.height, min(tallest, card.inside.full.height))   // what is below it doesn't go up and down
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView card: Card, context: Context) -> CGSize? { CGSize(width: width, height: card.height) }
+    static func dismantleNSView(_ card: Card, coordinator: Coordinator) { card.inside.stop() }
+}
+
+/// How far the download is.
+private struct Bar: NSViewRepresentable {
+    let progress: Progress
+    func makeNSView(context: Context) -> NSProgressIndicator {
+        let bar = NSProgressIndicator()
+        bar.style = .bar
+        bar.controlSize = .small
+        bar.setAccessibilityLabel("Downloading")
+        return bar
+    }
+    func updateNSView(_ bar: NSProgressIndicator, context: Context) {
+        guard bar.observedProgress !== progress else { return }
+        bar.observedProgress = progress
+        bar.startAnimation(nil)
+    }
+}
+
+/// A file or picture, as large as the panel is wide.
+private struct Large: View {
+    let arrival: Arrival, width: CGFloat, tallest: CGFloat
+    @State private var picture: NSImage?
+    @State private var isIcon = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Group {
+                if let shown = arrival.image ?? picture {
+                    Image(nsImage: shown).resizable().interpolation(.high).scaledToFit().clipShape(.rect(cornerRadius: isIcon ? 0 : 8)).frame(maxHeight: isIcon ? 128 : tallest - 40)
+                } else { Color.clear.frame(height: 200) }
+            }
+            .frame(maxWidth: width)
+            Text(arrival.item.title).font(.headline).lineLimit(1).truncationMode(.middle)
+        }
+        .task(id: arrival.item.id) {
+            guard arrival.image == nil, let file = arrival.file else { return }
+            let request = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: width, height: tallest), scale: 2, representationTypes: .thumbnail)
+            if let found = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { picture = found.nsImage }
+            else { isIcon = true; picture = NSWorkspace.shared.icon(forFile: file.path) }
+        }
+    }
+}
+
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
-    private static let most = 3
+    private static let most = 3, width: CGFloat = 464
 
     /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
     /// have its words beside it on the way. Only in a container does glass materialize; elsewhere SwiftUI just fades it.
@@ -326,18 +556,20 @@ struct CaptureView: View {
         func body(content: Content) -> some View { content.glassEffect(.regular, in: .rect(cornerRadius: 26)).glassEffectTransition(.materialize) }
     }
 
+    /// One below the other, all as wide as the panel: the thing itself, the note, the screenshot, the answers, the buttons.
     private var content: some View {
         VStack(spacing: 14) {
             if model.arrivals.isEmpty {
                 Text(model.note).foregroundStyle(.secondary)
                 if model.canAllow { allowing }
             } else {
-                tiles
+                thing
                 if model.action == "Add" {
                     NewNote(words: $model.words)
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9))
-                    if model.canAllow { HStack { allowing; Spacer() } } else if let screens = model.screens { screen(screens) }
+                    if model.canAllow { HStack { allowing; Spacer() } } else { screen }
+                    if model.canMore { answers }
                 }
                 HStack(spacing: 8) {
                     Text(note).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -349,8 +581,25 @@ struct CaptureView: View {
             }
         }
         .padding(18)
-        .frame(width: model.arrivals.isEmpty ? nil : 460)
+        .frame(width: model.arrivals.isEmpty ? nil : Self.width + 36)
     }
+
+    // MARK: The thing itself
+
+    @ViewBuilder private var thing: some View {
+        let one = model.arrivals.count == 1 ? model.arrivals.first.map(seen) : nil
+        if let one, model.draft != nil || one.item.kind == .text {
+            Whole(draft: model.draft, words: words(one), step: model.step, width: Self.width, tallest: model.tallest)
+                .id(one.item.id)
+                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator) }
+                .overlay(alignment: .bottom) { if let draft = model.draft, model.step >= 0, !draft.isDone { Bar(progress: draft.progress).offset(y: 11) } }   // between it and the note
+        } else if let one, one.item.kind == .file, one.image != nil || one.file != nil {
+            Large(arrival: one, width: Self.width, tallest: model.tallest)
+        } else { tiles }
+    }
+    private func words(_ arrival: Arrival) -> String { model.text ?? arrival.item.snippet ?? "" }
+
+    // MARK: What else comes along
 
     private var allowing: some View {
         Button("Keep a Screenshot Too…", systemImage: "camera.viewfinder", action: model.allow)
@@ -358,26 +607,55 @@ struct CaptureView: View {
     }
 
     /// What was on the screen: the app, all of it, or not kept.
-    @ViewBuilder private func screen(_ screens: Screens.Taken) -> some View {
+    @ViewBuilder private var screen: some View {
+        let screens = model.screens ?? Screens.Taken(), isThere = screens.app != nil || screens.screen != nil
         let picture = model.screen == .app ? screens.app ?? screens.screen : model.screen == .screen ? screens.screen ?? screens.app : nil
-        if screens.app != nil || screens.screen != nil {
+        if isThere || model.awaitsScreens {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6).fill(.quaternary)
-                    if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).scaledToFit().clipShape(.rect(cornerRadius: 4)).padding(2) }
-                    else { Image(systemName: "camera.metering.none").foregroundStyle(.secondary) }
+                if !model.isScreen {   // else it's what is shown above
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.quaternary)
+                        .overlay {
+                            if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).scaledToFill() }
+                            else if !isThere { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "camera.metering.none").foregroundStyle(.secondary) }
+                        }
+                        .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator) }
+                        .frame(width: 88, height: 55)
                 }
-                .frame(width: 76, height: 48)
-                Text("Screenshot").font(.callout).foregroundStyle(.secondary).fixedSize()
+                Text("Screenshot").foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 8)
                 Picker("Screenshot", selection: $model.screen) {
-                    if screens.app != nil { Text(model.app).tag(Screens.Choice.app) }
-                    if screens.screen != nil { Text("Full Screen").tag(Screens.Choice.screen) }
+                    if !isThere || screens.app != nil { Text(model.app.count > 12 ? "Window" : model.app).tag(Screens.Choice.app) }
+                    if !isThere || screens.screen != nil { Text("Full Screen").tag(Screens.Choice.screen) }
                     if !model.isScreen { Text("None").tag(Screens.Choice.none) }
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
             }
         }
+    }
+
+    /// How many answers come along.
+    private var answers: some View {
+        HStack(spacing: 8) {
+            Text(model.isReplies ? "Replies" : "Comments").foregroundStyle(.secondary)
+            if model.loading != nil { ProgressView().controlSize(.small).scaleEffect(0.8) }
+            Text(said).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            Spacer(minLength: 8)
+            NewNumber(number: $model.wants, enter: model.count).frame(width: 56)
+            Stepper("How many", value: $model.wants, in: 0...NewNumber.most, step: 10).labelsHidden()
+        }
+        .task(id: model.wants) {   // once it has been left alone for a moment
+            try? await Task.sleep(for: .milliseconds(800))
+            if !Task.isCancelled { model.count() }
+        }
+        .help("How many of them are saved. For more than the page has loaded, it scrolls down by itself for a moment.")
+    }
+    private var said: String {
+        if let loading = model.loading { return model.isAdding ? "\(loading) so far. Added when all are there" : "\(loading) so far…" }
+        if let trouble = model.trouble { return trouble }
+        if model.has < model.wants, model.tried == model.wants { return model.all.map { $0 > model.has ? "\(model.has) of \($0.formatted()), no more could be loaded" : "All \(model.has)" } ?? "\(model.has), no more were found" }
+        return model.all.map { "of \($0.formatted())" } ?? ""
     }
 
     private var place: some View {
@@ -393,15 +671,18 @@ struct CaptureView: View {
     }
 
     private var note: String {
+        if model.step >= 0, let draft = model.draft, !draft.isDone, let size = draft.size { return "About \(size.formatted(.byteCount(style: .file))): the rest is downloaded once you add it" }
         let more = model.arrivals.count - Self.most
         return more > 0 ? "\(model.note). \(more) more not shown" : model.note
     }
+
+    // MARK: Several things, links and colours
 
     private var tiles: some View {
         let shown = model.arrivals.prefix(Self.most), width: CGFloat = shown.count == 1 ? 280 : 132
         return HStack(alignment: .top, spacing: 14) {
             ForEach(shown, id: \.item.id) { arrival in
-                Tile(arrival: seen(arrival)).frame(width: width, height: ItemTile.height(for: width)).id(model.isScreen ? model.screen : .none)
+                Tile(arrival: arrival).frame(width: width, height: ItemTile.height(for: width))
             }
         }
     }

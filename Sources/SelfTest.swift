@@ -212,7 +212,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(completed.flatMap { $0.main.media[2].file }.flatMap { try? Data(contentsOf: library.content(of: posted!).appending(path: $0)) } == png
               && completed?.main.media[0].file == post?.main.media[0].file && library.post(of: posted!) == completed, "post: Try Again gets what was missing and keeps the rest")
         check(post?.main.media.count == 3 && post?.main.media[2].file == nil, "post: a photo that's gone is marked; one from elsewhere isn't even asked for")
-        check(post?.replies.count == 20 && post?.replies.last?.text == "Comment 20" && post?.replies[0].author.file == nil, "post: the first 20 comments")
+        check(post?.replies.count == 25 && post?.replies.last?.text == "Comment 25" && post?.replies[0].author.file == nil, "post: as many comments as the page gave")
         check(PretendWeb.asked.allSatisfy { $0.hasSuffix("redd.it") || $0.hasSuffix("redgifs.com") || $0 == "h.mp4" }, "post: only its own files were asked for")
 
         // A video that exists only as a stream, as on X; and what the post's window and tiles show
@@ -1246,10 +1246,134 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             try? await Task.sleep(for: .milliseconds(700))
             library.delete([inbox])
         } else { check(false, "the panel: a folder to add to") }
+        try? await panelChecks(library)
         check(CaptureOverlay.note(for: Capture.Found(things: [.text("Three short words", rich: nil)])) == "3 words"
               && CaptureOverlay.note(for: Capture.Found(things: [.linked(sunset), .linked(elsewhere)])) == "2 items, as links to the originals"
               && CaptureOverlay.note(for: Capture.Found()).hasPrefix("Nothing to add"), "what the panel says")
     }
+    /// The panel: all of what is added, downloaded while it asks, and another number of answers.
+    @MainActor private func panelChecks(_ library: Library) async throws {
+        func pages(_ change: (Int) -> Bool) async -> Bool { for n in 0..<300 { if change(n) { return true }; try? await Task.sleep(for: .milliseconds(20)) }; return false }
+        let staging = library.searchFolder.deletingLastPathComponent().appending(path: "Staging")
+        func person(_ n: Int, _ text: String, _ media: [String] = []) -> Post.Entry {
+            Post.Entry(author: .init(name: "Reader \(n)", handle: "@reader\(n)", picture: "https://pbs.twimg.com/profile_images/\(n)/a.png"), text: text, created: 1_798_452_000_000, likes: n, media: media.map { Post.Media(kind: .photo, url: $0) },
+                       reposts: 1, replyCount: 2, views: 300, url: "https://x.com/reader\(n)/status/\(7000 + n)")
+        }
+        func post(_ answers: Int) -> Post {
+            Post(site: .x, url: "https://x.com/ada/status/7000", main: person(0, "A walk in the hills: two pictures, and what people say about them.", ["https://pbs.twimg.com/media/first.png", "https://pbs.twimg.com/media/wait.png"]), reposts: 12, replyCount: 1204,
+                 replies: (1...max(answers, 1)).prefix(answers).map { person($0, "Answer number \($0), with a few words more so that it looks like one.") })
+        }
+        let overlay = CaptureOverlay()
+        var said: CaptureOverlay.Answer?, asked: [Int] = []
+        overlay.onCount = { asked.append($0) }
+        let screen = CGContext(data: nil, width: 1424, height: 854, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue).flatMap { context -> CGImage? in
+            context.setFillColor(NSColor.systemTeal.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 1424, height: 854))
+            return context.makeImage()
+        }
+        func found(_ thing: Dropped, more: Bool) -> Capture.Found {
+            var found = Capture.Found(things: [thing], from: Item.From(app: "Helium"), screens: Task { Screens.Taken(app: screen, screen: screen) }, canMore: more)
+            found.draft = library.draft(thing)
+            return found
+        }
+        func settle() async { overlay.window.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(700)) }
+        func view<Kind: NSView>(_ kind: Kind.Type) -> Kind? {
+            func look(_ view: NSView) -> Kind? { view as? Kind ?? view.subviews.lazy.compactMap(look).first }
+            return overlay.window.contentView.flatMap(look)
+        }
+
+        PretendWeb.slow = true
+        overlay.wait()
+        let first = found(.post(post(20)), more: true), draft = first.draft
+        overlay.ask(first) { said = $0 }
+        check(await pages { _ in if case .post(let now)? = draft?.shown { now.entries.contains { $0.author.file != nil } } else { false } }, "the panel: what is there of a post shows before all of it is")
+        await settle()
+        let coming = view(PostView.self)
+        check(coming != nil && coming!.frame.width == 464 && view(Coming.self) != nil && view(NSProgressIndicator.self) != nil, "the panel: the whole post, as wide as the panel, with its progress (\(coming?.frame.size ?? .zero))")
+        try draw("panel-coming", dark: true, in: overlay.window, size: nil)
+        check(overlay.model.wants == 20 && overlay.model.has == 20 && overlay.model.all == 1204, "the panel: how many answers there are")
+        PretendWeb.slow = false
+        check(await pages { _ in draft?.isDone == true }, "the panel: all of it is there")
+        await settle()
+        check(view(Coming.self) == nil && coming?.pictures.count == 23, "the panel: then its pictures are too (\(coming?.pictures.count ?? 0))")
+        try draw("panel", dark: true, in: overlay.window, size: nil)
+        try draw("panel-light", dark: false, in: overlay.window, size: nil)
+
+        overlay.model.wants = 45
+        overlay.accept()   // before it was asked for
+        check(asked == [45] && overlay.isAsking && overlay.model.loading == 0, "the panel: adds only once the number just typed is there (\(asked))")
+        overlay.tell(33)
+        await settle()
+        try draw("panel-loading", dark: true, in: overlay.window, size: nil)
+        let files = Set((try? FileManager.default.contentsOfDirectory(atPath: draft!.folder.path)) ?? [])
+        var more = first
+        more.things = [.post(post(45))]
+        draft?.want(more.things[0])
+        overlay.update(more)
+        if case .add(let added)? = said {
+            library.save(more.things, as: added.ids, together: Extras(note: nil, from: nil), draft: draft)
+            for _ in 0..<500 where library.saving > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            let item = library.items.first { $0.id == draft?.id }, saved = item.flatMap(library.post)
+            check(saved?.replies.count == 45 && saved?.entries.allSatisfy { $0.author.file != nil && $0.media.allSatisfy { $0.file != nil } } == true, "the panel: then it's added with all 45, and their pictures (\(saved?.replies.count ?? 0))")
+            let now = Set(item.map(library.content).flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? [])
+            check(files.count > 20 && files.isSubset(of: now), "the panel: what was there isn't downloaded again (\(files.count), \(now.count))")
+            check(!FileManager.default.fileExists(atPath: draft!.folder.path), "the panel: it was moved into the library, not copied")
+            if let item { library.delete([item.id]) }
+        } else { check(false, "the panel: then it's added") }
+        try? await Task.sleep(for: .milliseconds(700))
+
+        // Fewer, by typing; then not at all
+        (said, asked) = (nil, [])
+        overlay.wait()
+        let second = found(.post(post(20)), more: true)
+        overlay.ask(second) { said = $0 }
+        check(await pages { _ in second.draft?.isDone == true }, "the panel: a post again")
+        await settle()
+        func number(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable && $0.accessibilityLabel() == "How many" ? $0 : nil } ?? view.subviews.lazy.compactMap(number).first }
+        if let field = overlay.window.contentView.flatMap(number) {
+            overlay.window.makeFirstResponder(field)
+            func type(_ key: String, _ code: UInt16) {
+                NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber, context: nil,
+                                 characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code).map(overlay.window.sendEvent)
+            }
+            type("x", 7); type("5", 23)
+            check(field.stringValue == "5" && overlay.model.wants == 5, "the panel: another number, only digits (\(field.stringValue), \(overlay.model.wants))")
+            try? await Task.sleep(for: .milliseconds(100))
+            type("\r", 36)
+            check(asked == [5] && overlay.isAsking, "the panel: ⏎ after a number asks for so many, and adds nothing yet (\(asked))")
+        } else { check(false, "the panel: a field for the number") }
+        var fewer = second
+        fewer.things = [.post(post(5))]
+        second.draft?.want(fewer.things[0])
+        overlay.update(fewer)
+        check(await pages { _ in second.draft?.isDone == true } && (try? FileManager.default.contentsOfDirectory(atPath: second.draft!.folder.path))?.count == 9, "the panel: pictures of answers that aren't wanted any more are deleted")
+        overlay.update(nil)
+        await settle()
+        check(overlay.model.trouble != nil && overlay.isAsking, "the panel: says so when the page doesn't answer")
+        overlay.model.cancel()
+        if case .cancel? = said { second.draft?.drop() }
+        check(await pages { _ in !FileManager.default.fileExists(atPath: second.draft!.folder.deletingLastPathComponent().path) }, "the panel: what isn't added is deleted")
+        try? await Task.sleep(for: .milliseconds(700))
+
+        // Other things
+        for (name, thing) in [("text", Dropped.text(Array(repeating: "Several words of a selected text, as long as it may be.", count: 4).joined(separator: " "), rich: nil)), ("picture", .data([("public.png", Self.photo())], title: "Image", source: nil)), ("link", .link(URL(string: "https://example.com/a")!, title: "An example"))] {
+            overlay.wait()
+            overlay.ask(found(thing, more: false)) { said = $0 }
+            await settle()
+            try draw("panel-\(name)", dark: true, in: overlay.window, size: nil)
+            if name == "text" { check((view(PartsView.self)?.frame.width ?? 0) == 464 && (view(PartsView.self)?.frame.height ?? 999) < 200, "the panel: a text as wide as the panel, and only as high as it is (\(view(PartsView.self)?.frame.size ?? .zero))") }
+            overlay.model.cancel()
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        check((try? FileManager.default.contentsOfDirectory(atPath: staging.path))?.isEmpty == true, "the panel: nothing is left behind")
+
+        let window = CGRect(x: 8, y: 38, width: 1424, height: 854), bar = CGRect(x: 8, y: 38, width: 1424, height: 80), dialog = CGRect(x: 400, y: 200, width: 500, height: 300)
+        check(Screens.front([bar, window], focused: window) == 1 && Screens.front([bar, window], focused: nil) == 1 && Screens.front([dialog, window], focused: dialog) == 0 && Screens.front([window, window], focused: nil) == 0 && Screens.front([], focused: window) == nil,
+              "a screenshot: of the window in use, not of a browser's bar over it")
+        let pairs = Post.customData(Post.customData([("application/x-gist-more", "100"), ("odd", "é🐈")]))
+        check(pairs == ["application/x-gist-more": "100", "odd": "é🐈"], "what Gist tells a page can be read")
+    }
+
     /// What many apps put on the clipboard, with the types they use (recorded on GitHub's Mac, or as they document it), and what must become of it.
     @MainActor private func kindChecks(_ library: Library, _ downloads: Downloads) async throws {
         let capture = Capture(library: library, downloads: downloads) { _ in }
@@ -1530,6 +1654,13 @@ final class PretendWeb: URLProtocol {
             }
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: type.isEmpty ? 404 : 200, httpVersion: nil, headerFields: ["Content-Type": type, "Content-Length": "\(data.count)"])!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if url.host() == "pbs.twimg.com", url.path.hasPrefix("/media/") || url.path.hasPrefix("/profile_images/") {
+            while Self.slow, url.lastPathComponent == "wait.png" { Thread.sleep(forTimeInterval: 0.05) }
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Self.photo)
             client?.urlProtocolDidFinishLoading(self)
             return
         }

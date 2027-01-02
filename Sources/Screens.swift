@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -12,10 +13,11 @@ enum Screens {
 
     static func take(of app: pid_t) async -> Taken {
         guard isAllowed, let all = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return Taken() }
-        // Of that app's windows the frontmost; only this list is in that order.
+        // Of that app's windows in their order, which only this list has.
         let order = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? [])
             .filter { $0[kCGWindowOwnerPID] as? pid_t == app && $0[kCGWindowLayer] as? Int == 0 }.compactMap { $0[kCGWindowNumber] as? CGWindowID }
-        let window = order.lazy.compactMap { id in all.windows.first { $0.windowID == id && $0.frame.width > 100 && $0.frame.height > 60 } }.first
+        let windows = order.compactMap { id in all.windows.first { $0.windowID == id && $0.frame.width > 100 && $0.frame.height > 60 } }
+        let window = front(windows.map(\.frame), focused: focused(in: app)).map { windows[$0] }
         let display = all.displays.max { a, b in
             func shared(_ display: SCDisplay) -> CGFloat { window.map { let part = $0.frame.intersection(display.frame); return part.isNull ? 0 : part.width * part.height } ?? (display.displayID == CGMainDisplayID() ? 1 : 0) }
             return shared(a) < shared(b)
@@ -24,6 +26,24 @@ enum Screens {
         async let one = picture(window.map { SCContentFilter(desktopIndependentWindow: $0) })
         async let whole = picture(display.map { SCContentFilter(display: $0, excludingApplications: own, exceptingWindows: []) })
         return await Taken(app: one, screen: whole)
+    }
+    /// Which of them is the one in use. Browsers put windows of their own over theirs, for hidden toolbars and the address of a link: they are in
+    /// front, and nearly empty. So the one the app says has the keyboard, or else the first that isn't much smaller than the largest.
+    static func front(_ frames: [CGRect], focused: CGRect?) -> Int? {
+        func far(_ a: CGRect, _ b: CGRect) -> CGFloat { abs(a.minX - b.minX) + abs(a.minY - b.minY) + abs(a.width - b.width) + abs(a.height - b.height) }
+        if let focused, let nearest = frames.indices.min(by: { far(frames[$0], focused) < far(frames[$1], focused) }), far(frames[nearest], focused) < 20 { return nearest }
+        let largest = frames.map { $0.width * $0.height }.max() ?? 0
+        return frames.firstIndex { $0.width * $0.height >= largest * 0.3 }
+    }
+    private static func focused(in app: pid_t) -> CGRect? {
+        let element = AXUIElementCreateApplication(app)
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        func value(_ element: AXUIElement, _ name: String) -> AnyObject? { var value: AnyObject?; return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil }
+        guard let window = value(element, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID(),
+              let place = value(window as! AXUIElement, kAXPositionAttribute), let size = value(window as! AXUIElement, kAXSizeAttribute) else { return nil }
+        var frame = CGRect.zero
+        guard AXValueGetValue(place as! AXValue, .cgPoint, &frame.origin), AXValueGetValue(size as! AXValue, .cgSize, &frame.size) else { return nil }
+        return frame
     }
     private static func picture(_ filter: SCContentFilter?) async -> CGImage? {
         guard let filter else { return nil }

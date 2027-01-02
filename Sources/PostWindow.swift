@@ -95,12 +95,16 @@ final class PostWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
 /// The parts of a video player keep the scrolling over them for themselves, so a post would be stuck at its first video.
 class PostWindow: NSWindow {
+    static func scrolls(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard event.type == .scrollWheel, let content = window.contentView, let parent = content.superview else { return false }
+        var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
+        while let part = view, !(part is AVPlayerView) { view = part.superview }
+        guard let scroller = view?.enclosingScrollView else { return false }
+        scroller.scrollWheel(with: event)
+        return true
+    }
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .scrollWheel, let content = contentView, let parent = content.superview {
-            var view = content.hitTest(parent.convert(event.locationInWindow, from: nil))
-            while let part = view, !(part is AVPlayerView) { view = part.superview }
-            if let scroller = view?.enclosingScrollView { return scroller.scrollWheel(with: event) }
-        }
+        if Self.scrolls(event, in: self) { return }
         // A press on a picture or video becomes a drag as soon as it moves. Otherwise it goes on as the click it was.
         if event.type == .leftMouseDown, event.clickCount == 1, let content = contentView, let found = FileDrag.file(at: event.locationInWindow, in: content) {
             while let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {

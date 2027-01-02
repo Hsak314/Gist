@@ -209,22 +209,32 @@ final class Library {
         return true
     }
 
+    /// Begins to download a post or page before anyone has said that it's to be saved. Nil: it's something else.
+    func draft(_ thing: Dropped) -> Draft? {
+        switch thing {
+        case .post, .page: Draft(thing, in: staging, posts: posts, pages: pages)
+        default: nil
+        }
+    }
+
     /// `source`: where texts and pictures among them come from. `extras`: of each. `together`: of them all, which are then saved as one.
-    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, into folder: UUID? = nil, with extras: [Extras] = [], together: Extras? = nil) {
+    /// `draft`: of the only thing, if it has one.
+    func save(_ things: [Dropped], as given: [UUID] = [], from source: String? = nil, into folder: UUID? = nil, with extras: [Extras] = [], together: Extras? = nil, draft: Draft? = nil) {
         let ids = things.indices.map { given.indices.contains($0) ? given[$0] : UUID() }
         if let together, ids.count > 1 {
             // A folder knows what is in it before that's there.
             let group = Item(id: UUID(), created: nextStamp(), kind: .folder, title: "\(things[0].name.prefix(60).trimmingCharacters(in: CharacterSet(charactersIn: " .,;:"))) and \(ids.count - 1) more", entries: ids, together: true)
             if add(group, together), let folder { put([group.id], in: folder) }
         } else if let folder, !ids.isEmpty { put(ids, in: folder) }
+        draft?.accept(question(for: things.first?.name ?? ""))
         for (index, dropped) in things.enumerated() {
-            let stamp = nextStamp(), id = ids[index], progress = Progress(totalUnitCount: -1)   // how long only posts can tell
+            let stamp = nextStamp(), id = ids[index], progress = draft?.progress ?? Progress(totalUnitCount: -1)   // how long only posts can tell
             var arrival = dropped.arrival(id, stamp)
             arrival.progress = progress
             arriving.append(arrival)
             saving += 1
             work.addOperation { [self] in
-                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: source, extras.indices.contains(index) ? extras[index] : ids.count == 1 ? together : nil) }
+                let result = Result { try write(dropped, stamp, id, progress, allowance(for: dropped.name), from: source, extras.indices.contains(index) ? extras[index] : ids.count == 1 ? together : nil, draft) }
                 DispatchQueue.main.async {
                     self.arriving.removeAll { $0.item.id == id }
                     self.finish(result, dropped.name)
@@ -293,8 +303,9 @@ final class Library {
         }
     }
 
-    private func allowance(for name: String) -> Allowance {
-        Allowance { bytes, atLeast, answer in
+    private func allowance(for name: String) -> Allowance { Allowance(ask: question(for: name)) }
+    private func question(for name: String) -> Draft.Ask {
+        { bytes, atLeast, answer in
             DispatchQueue.main.async { [self] in
                 let id = UUID()
                 questions[id] = answer
@@ -317,13 +328,14 @@ final class Library {
 
     /// Runs off the main thread.
     private func write(_ dropped: Dropped, _ stamp: Date, _ id: UUID = UUID(), _ progress: Progress = Progress(), _ allowance: Allowance = Allowance(),
-                       from place: String? = nil, _ extras: Extras? = nil) throws -> Item {
+                       from place: String? = nil, _ extras: Extras? = nil, _ ahead: Draft? = nil) throws -> Item {
         let draft = staging.appending(path: id.uuidString, directoryHint: .isDirectory)
         let content = draft.appending(path: "Content", directoryHint: .isDirectory)
         try fm.createDirectory(at: content, withIntermediateDirectories: true)
         do {
             var item: Item
-            switch dropped {
+            let ready = try ahead?.finish()   // in the same folder
+            switch ready ?? dropped {
             case .file(let url):
                 let source = try original(of: url)
                 item = Item(id: id, created: stamp, kind: .file, title: source.lastPathComponent, file: source.lastPathComponent)
@@ -349,13 +361,13 @@ final class Library {
                 item = Item(id: id, created: stamp, kind: .link, title: title ?? url.host() ?? url.absoluteString, url: url.absoluteString)
                 try Self.webloc(url.absoluteString, in: content)
             case .post(let dragged):
-                let post = try posts.save(dragged, in: content, progress: progress, allowance: allowance)
+                let post = try ready == nil ? posts.save(dragged, in: content, progress: progress, allowance: allowance) : dragged
                 item = Item(id: id, created: stamp, kind: .link, title: String(post.headline.prefix(200)), file: post.main.media.lazy.compactMap(\.file).first,
                             url: post.url, snippet: String(post.main.text.prefix(600)), post: post.site.rawValue)
                 try Self.webloc(post.url, in: content)
                 try Data(post.plainText.utf8).write(to: content.appending(path: "Post.txt"))
             case .page(let dragged):
-                let page = try pages.save(dragged, in: content, progress: progress, allowance: allowance)
+                let page = try ready == nil ? pages.save(dragged, in: content, progress: progress, allowance: allowance) : dragged
                 item = Item(id: id, created: stamp, kind: .link, title: page.title, file: page.cover, url: page.url, snippet: String(page.plainText.prefix(600)), page: page.kind.rawValue)
                 item.bytes = try fm.subpathsOfDirectory(atPath: content.path).reduce(0) { sum, path in
                     sum + Int64((try? content.appending(path: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)

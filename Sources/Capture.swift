@@ -25,12 +25,18 @@ import UniformTypeIdentifiers
         /// Pictures downloaded for this.
         var temporary: URL?
         var refusal: String?
+        /// What is downloaded of it while the panel asks.
+        var draft: Draft?
+        /// It's a post or page with answers or comments, and the page can load more.
+        var canMore = false
     }
 
     private let library: Library, show: (UUID) -> Void
     private let overlay = CaptureOverlay()
     private let downloads: Downloads
     private var monitors: [Any] = [], isHeld = false, work: Task<Void, Never>?
+    /// What the panel shows, and how many answers it wants of it.
+    private var current: Found?, wanted: Int?, more: Task<Void, Never>?
 
     init(library: Library, downloads: Downloads = Downloads(), show: @escaping (UUID) -> Void) {
         self.library = library
@@ -116,12 +122,17 @@ import UniformTypeIdentifiers
                 }
             }
             work = nil
-            overlay.ask(found, folders: library.folderTree) { [self, found] answer in
+            if found.things.count == 1, let thing = found.things.first { found.draft = library.draft(thing) }
+            (current, wanted) = (found, nil)
+            overlay.onCount = { [weak self] in self?.ask(for: $0, of: id) }
+            overlay.ask(found, folders: library.folderTree) { [self] answer in
+                let found = current ?? found
+                current = nil
                 Task {
                     switch answer {
                     case .add(let added): await save(found, added)
                     case .show: if let id = found.already { show(id) }
-                    case .cancel: break
+                    case .cancel: found.draft?.drop()
                     }
                     guard let folder = found.temporary else { return }
                     library.whenWritten { try? FileManager.default.removeItem(at: folder) }   // saving moves the pictures out of it
@@ -139,7 +150,7 @@ import UniformTypeIdentifiers
             things = [.data([(UTType.png.identifier, data)], title: things[0].name, source: found.source)]
         }
         if things.count == 1 { all.raw = found.extras.first?.raw ?? [] }
-        library.save(things, as: added.ids, from: found.source, into: added.folder, with: things.count > 1 ? found.extras : [], together: all)
+        library.save(things, as: added.ids, from: found.source, into: added.folder, with: things.count > 1 ? found.extras : [], together: all, draft: found.draft)
     }
 
     private func look(in app: NSRunningApplication) async -> Found {
@@ -181,21 +192,86 @@ import UniformTypeIdentifiers
         return copy == size(CGImageSourceCreateWithURL(file as CFURL, nil))
     }
 
+    // MARK: More answers
+
+    private func ask(for count: Int, of app: pid_t) {
+        wanted = count
+        guard more == nil else { return }   // it sees that
+        more = Task { [self] in
+            while let count = wanted {
+                wanted = nil
+                let new = await answers(count, of: app)
+                guard wanted == nil, overlay.isAsking, var found = current else { continue }
+                if let new, new.things.count == 1, let thing = new.things.first, Self.isSame(thing, found.things.first) {
+                    (found.things, found.extras) = (new.things, new.extras)
+                    found.draft?.want(thing)
+                    current = found
+                    overlay.update(found)
+                } else { overlay.update(nil) }
+            }
+            more = nil
+        }
+    }
+    private static func isSame(_ new: Dropped, _ old: Dropped?) -> Bool {
+        switch (new, old) {
+        case (.post(let new), .post(let old)): new.url == old.url
+        case (.page(let new), .page(let old)): new.url == old.url
+        default: false
+        }
+    }
+    /// The browser still has its page in front, though the panel has the keyboard. So these keys go to that app only: a paste with the number,
+    /// then copies until the page has them all. What was on the clipboard is back after each.
+    private func answers(_ count: Int, of app: pid_t) async -> Found? {
+        let board = NSPasteboard.general
+        var kept = Self.content(of: board), last = board.changeCount, heard = Date()
+        func putBack() { Self.restore(kept, to: board); last = board.changeCount }
+        board.clearContents()
+        board.setData(Post.customData([(Self.moreType, String(count))]), forType: Post.pasteboardType)
+        Self.press(9, in: app)
+        try? await Task.sleep(for: .milliseconds(300))
+        putBack()
+        while wanted == nil, overlay.isAsking {
+            if board.changeCount != last { kept = Self.content(of: board) }   // the owner copied something meanwhile
+            let before = board.changeCount, end = Date().addingTimeInterval(3)
+            Self.press(8, in: app)
+            while board.changeCount == before, Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+            guard board.changeCount != before else {
+                if Date().timeIntervalSince(heard) > 8 { return nil }
+                continue
+            }
+            for _ in 0..<20 where board.pasteboardItems?.first?.types.isEmpty != false { try? await Task.sleep(for: .milliseconds(10)) }
+            try? await Task.sleep(for: .milliseconds(40))
+            let page = board.pasteboardItems?.first?.data(forType: Post.pasteboardType).map(Post.customData) ?? [:]
+            heard = Date()
+            if page[Self.wait] == nil {
+                let found = await read(board, page)
+                putBack()
+                return found
+            }
+            page[Self.countType].flatMap { Int($0) }.map(overlay.tell)
+            putBack()
+            for _ in 0..<6 where wanted == nil && overlay.isAsking { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        return nil
+    }
+
     // MARK: Copying
 
+    private static let moreType = "application/x-gist-more", countType = "application/x-gist-count"
+    private static func content(of board: NSPasteboard) -> [[(NSPasteboard.PasteboardType, Data)]] { (board.pasteboardItems ?? []).map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } } }
     private static let wait = "application/x-gist-wait", title = "application/x-gist-title", concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
     private func copied(_ place: Place) async -> Found {
         // The keys are still down. Most apps go by the copy's own keys, but not all.
         for _ in 0..<50 where !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskAlternate]) { try? await Task.sleep(for: .milliseconds(10)) }
         let board = NSPasteboard.general, before = board.changeCount
-        let kept = (board.pasteboardItems ?? []).map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } }
+        let kept = Self.content(of: board)
         defer { if board.changeCount != before { Self.restore(kept, to: board) } else { undoLate(kept, on: board, before) } }
         let end = Date().addingTimeInterval(12)
         var found = Found(), limit = place.copies == true ? 3 : place.web != nil ? 2.5 : 0.8   // a busy browser is slow
         while Date() < end {
             let count = board.changeCount
-            Self.pressCopy()
+            Self.press(8)
             let last = Date().addingTimeInterval(limit)
             while board.changeCount == count, Date() < last { try? await Task.sleep(for: .milliseconds(10)) }
             guard board.changeCount != count else { break }
@@ -219,6 +295,7 @@ import UniformTypeIdentifiers
         found.source = first?.string(forType: .init("org.chromium.source-url"))
         found.things = drop.ready + drop.promises.compactMap(\.fallback)   // only a drag makes the other app write its files
         found.extras = drop.extras(of: board)
+        found.canMore = page[Self.moreType] != nil
         if case .link(let url, nil)? = found.things.first, page[Self.title] != nil {   // the extension's, without the page
             found.things = [.link(url, title: page[Self.title].flatMap(Dropped.firstLine))]
             found.onlyLink = "Only the link"   // as on a timeline, with the pointer on no post
@@ -296,13 +373,13 @@ import UniformTypeIdentifiers
         board.writeObjects(items)
     }
 
-    /// ⌘C, with no other keys, whatever is held down.
-    private static func pressCopy() {
+    /// ⌘ and this key (8 is C, 9 is V), with no others, whatever is held down. `app`: only there, whatever has the keyboard.
+    private static func press(_ key: CGKeyCode, in app: pid_t? = nil) {
         let source = CGEventSource(stateID: .privateState)
         for isDown in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: 8, keyDown: isDown)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
             event?.flags = .maskCommand
-            event?.post(tap: .cghidEventTap)
+            if let app { event?.postToPid(app) } else { event?.post(tap: .cghidEventTap) }
         }
     }
 }

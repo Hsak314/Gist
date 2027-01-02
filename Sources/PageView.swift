@@ -4,14 +4,17 @@ import AppKit
 
 /// The whole page, scrolling; or only a comic's pages, opened from its site's own look.
 final class PageView: PartsView {
-    private let all: Page
+    private var all: Page
+    /// It's still being downloaded: what isn't there isn't missing.
+    private var isComing: Bool
     /// Without what was taken out.
     private var page: Page
     private(set) var texts: [Words] = [], comicPages: [SavedPicture] = []
     private let onBack: (() -> Void)?
 
     /// `onBack`: only its pages, and where esc or ⌘[ leads from them.
-    init(_ page: Page, without cut: [[String]] = [], folder: URL, onBack: (() -> Void)? = nil) {
+    init(_ page: Page, without cut: [[String]] = [], folder: URL, isComing: Bool = false, onBack: (() -> Void)? = nil) {
+        self.isComing = isComing
         all = page
         self.page = page.without(cut)
         self.onBack = onBack
@@ -19,6 +22,15 @@ final class PageView: PartsView {
         build()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// More of it is there. What is being read stays where it is.
+    func update(_ page: Page, isComing: Bool) {
+        let top = contentView.bounds.minY
+        (all, self.isComing) = (page, isComing)
+        forget()
+        rebuild(without: [])
+        scroll(to: top)
+    }
 
     // MARK: Its parts
 
@@ -50,6 +62,7 @@ final class PageView: PartsView {
         var parts: [Part] = []
         for (index, leaf) in page.leaves.enumerated() {
             guard let picture = leaf.picture, picture.file != nil else {
+                if isComing, leaf.picture?.problem == nil { parts.append(Coming(Post.Media(kind: .photo, url: "", width: 2, height: 3))); continue }
                 parts.append(note("Page \(index + 1) couldn’t be downloaded. \(leaf.picture?.problem ?? "")", Page.opens(leaf.page)))
                 continue
             }
@@ -108,6 +121,7 @@ final class PageView: PartsView {
     }
     private func media(_ media: Post.Media, _ description: String?, _ link: String?) -> Part {
         guard media.file != nil else {
+            if isComing, media.problem == nil { return Coming(media) }
             let what = [Post.Media.Kind.photo: "picture", .video: "video", .audio: "sound"][media.kind]!
             return note("This \(what) couldn’t be downloaded. \(media.problem ?? "")", Page.opens(media.url))
         }
@@ -124,6 +138,7 @@ final class PageView: PartsView {
             let small = leaf.miniature?.file != nil ? leaf.miniature : leaf.picture?.file != nil ? leaf.picture : nil
             let at = place
             if leaf.picture?.file != nil { place += 1 }
+            if small == nil, isComing { return Coming(Post.Media(kind: .photo, url: "", width: 2, height: 3)) }
             guard let small else { return words([Page.Paragraph(kind: .heading(3), pieces: [Page.Piece(text: "\(index + 1)")])]) }
             let part = picture(small, "Page \(index + 1)", corner: 4)
             name(part, "page:\(leaf.page)")
