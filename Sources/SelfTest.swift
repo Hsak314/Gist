@@ -1332,6 +1332,18 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         try draw("panel", dark: true, in: overlay.window, size: nil)
         try draw("panel-light", dark: false, in: overlay.window, size: nil)
 
+        overlay.model.wants = 0
+        overlay.model.count()
+        check(asked == [0] && overlay.model.loading == 0, "the panel: none at all is a number too (\(asked))")
+        var none = first
+        none.things = [.post(post(0))]
+        overlay.update(none)
+        check(overlay.model.has == 0 && overlay.model.wants == 0 && overlay.model.trouble == nil && overlay.model.canMore, "the panel: then it has none")
+        await settle()
+        try draw("panel-none", dark: true, in: overlay.window, size: nil)
+        overlay.update(first)
+        asked = []
+
         overlay.model.wants = 45
         overlay.accept()   // before it was asked for
         check(asked == [45] && overlay.isAsking && overlay.model.loading == 0, "the panel: adds only once the number just typed is there (\(asked))")

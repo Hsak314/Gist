@@ -125,6 +125,10 @@
 
   // X changes its data now and then. What it shows on the page is the second source, for whatever the first doesn't give.
   // X takes posts out of the page again when they scroll away, so they are noted as they appear.
+  // When a post is opened from a profile, the address changes first, and for a moment the profile is still there: what follows the post on it
+  // isn't an answer. So each is noted with the page on which it was first seen, and a click notes them before it changes anything.
+  const firstOn = new WeakMap();   // article -> the open post at that time
+  const see = () => { const on = pageID() ?? null; for (const a of document.querySelectorAll('article')) if (!firstOn.has(a)) firstOn.set(a, on); };
   const shown = new Map();   // id -> { entry, reposts, replyCount, quote, on: the open post at the time, below: a reply to it, beyond: after the replies }
   const words = element => {   // the text; X shows emoji as pictures
     if (!element) return '';
@@ -208,14 +212,17 @@
     } catch { /* no notes */ }
     return false;
   };
+  const headingAfter = (list, main) => [...list.querySelectorAll('h2, h3, [role="heading"]')].find(h => !h.closest('article')
+    && (list !== document || h.closest('[data-testid="cellInnerDiv"]')) && h.textContent.trim() && (!main || after(main, h)));
+  const after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   const note = () => {
     const on = pageID();
+    see();
     const articles = [...document.querySelectorAll('article')].filter(a => !a.parentElement.closest('article') && !isAdvert(a)).map(a => [statusID(a), a]).filter(([id]) => id);
-    const top = articles.findIndex(([id]) => id === on), after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const top = articles.findIndex(([id]) => id === on);
     // Under the replies comes a heading ("Discover more") with posts that aren't replies.
     const list = (articles[top] ?? articles[0])?.[1].closest('ul') ?? document;
-    const heading = [...list.querySelectorAll('h2, h3, [role="heading"]')].find(h => !h.closest('article')
-      && (list !== document || h.closest('[data-testid="cellInnerDiv"]')) && h.textContent.trim() && (top < 0 || after(articles[top][1], h)));
+    const heading = headingAfter(list, articles[top]?.[1]);
     let beyond = false;
     articles.forEach(([id, article], index) => {
       try {
@@ -229,15 +236,22 @@
         const views = [...article.querySelectorAll('a[href$="/analytics"]')].find(a => !quote?.contains(a));
         entry.views = views ? count(views.getAttribute('aria-label') ?? '') ?? count(views.textContent) : null;
         shown.set(id, { entry, reposts: entry.reposts, replyCount: entry.replyCount,
-                        quote: quote ? shownEntry(quote, quote.dataset.href?.match(STATUS)?.[1]) : null, on, beyond, below: index > top && !beyond });
+                        quote: quote ? shownEntry(quote, quote.dataset.href?.match(STATUS)?.[1]) : null, on, beyond, below: index > top && !beyond && firstOn.get(article) === (on ?? null) });
       } catch (error) { console.warn('Gist: a post on this page looks unfamiliar.', error); }
     });
   };
   if (onX) {
     let waiting;
     const soon = () => { waiting ??= setTimeout(() => { waiting = null; note(); if (pageID() && !handle.isConnected) place(); }, 400); };   // X draws its page anew and takes the handle out
+    for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, see, true);
     document.addEventListener('DOMContentLoaded', () => { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); soon(); });
   }
+  // The posts on the page that answer it. None is older than it (X's numbers rise), and there are none if X counts none.
+  const below = id => {
+    const counts = [number(seen.get(id)?.legacy.reply_count), shown.get(id)?.replyCount].filter(n => Number.isFinite(n));
+    if (counts.length && counts.every(n => n === 0)) return [];
+    return [...shown].filter(([other, p]) => other !== id && p.on === id && p.below && BigInt(other) > BigInt(id));
+  };
   const xPost = id => {
     let post = null;
     try { post = xData(id); if (post && !(post.main.author.handle.length > 1 && (post.main.text || post.main.media.length || post.quote))) post = null; } catch (error) { console.warn('Gist: X describes posts in a new way.', error); }
@@ -255,7 +269,7 @@
     }
     post ??= { site: 'x', url: `https://x.com/${page.entry.author.handle.slice(1) || 'i'}/status/${id}`, main: page.entry, reposts: page.reposts,
                replyCount: page.replyCount, quote: page.quote, replies: [] };
-    if (!post.replies.length) post.replies = [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).slice(0, gistWants).map(([, p]) => p.entry);
+    if (!post.replies.length) post.replies = below(id).slice(0, gistWants).map(([, p]) => p.entry);
     return post;
   };
 
@@ -315,7 +329,7 @@
   const tops = () => [...document.querySelectorAll('article')].filter(a => !a.parentElement.closest('article')).map(a => [statusID(a), a]).filter(([id]) => id);
   const answersTo = id => {   // as xPost chooses them
     const known = seen.has(id) ? [...seen.values()].filter(p => p.legacy.in_reply_to_status_id_str === id).map(p => p.rest_id) : [];
-    return known.length ? known : [...shown].filter(([other, p]) => other !== id && p.on === id && p.below).map(([other]) => other);
+    return known.length ? known : below(id).map(([other]) => other);
   };
   // For its own look: copies of the rows that X takes out of the page again.
   const rows = new Map();
@@ -333,9 +347,10 @@
     }
   };
   const moreOnX = async (id, count, going, tell) => {
+    rows.clear();
+    if (!count) return;
     const main = tops().find(([one]) => one === id)?.[1], box = scrollerOf(main), was = box.scrollTop, high = Math.max(300, Math.min(box.clientHeight, innerHeight));
     const start = main ? Math.max(0, was + main.getBoundingClientRect().top - 120) : 0, pressed = new Set();
-    rows.clear();
     for (let calm = Date.now(), before = ''; going();) {
       note(); keepRows(id);
       const answers = answersTo(id);
@@ -372,10 +387,24 @@
     }
     return () => jump(document.scrollingElement, was);
   };
+  // What follows the post in its column and isn't an answer to it: from the heading "Discover more" on, or all of it if no answers are wanted.
+  const others = id => {
+    const main = tops().find(([one]) => one === id)?.[1], column = pageID() === id && main?.closest('main, [data-testid="primaryColumn"]'), gone = new Set();
+    if (!column) return gone;
+    const heading = headingAfter(main.closest('ul') ?? document, main);
+    for (let part = main; part && part !== column; part = part.parentElement) for (let next = part.nextElementSibling; next; next = next.nextElementSibling)
+      if (!gistWants || heading && (next.contains(heading) || after(heading, next))) gone.add(next);
+    return gone;
+  };
   // With the copied rows back in their place, only until it's drawn: nothing of the page gets to run meanwhile.
   const withRows = (id, chosen, draw) => {
-    const list = rows.size && listOf(id);
-    if (!list) return draw();
+    const list = gistWants && rows.size && listOf(id);
+    if (!list) {
+      const gone = others(id), tall = gone.size && tops().find(([one]) => one === id)?.[1].closest('[style*="min-height"]'), was = tall && tall.getAttribute('style');
+      // X gives its list the height of everything in it: without the rest there would be an empty space.
+      if (tall) tall.style.minHeight = `${Math.ceil(Math.max(...[...tall.children].filter(row => !gone.has(row)).map(row => row.getBoundingClientRect().bottom)) - tall.getBoundingClientRect().top)}px`;
+      try { return draw(gone); } finally { if (tall) tall.setAttribute('style', was); }
+    }
     const there = [...list.children], written = [list, ...there].map(e => [e, e.getAttribute('style')]), added = [], gone = new Set();
     const main = there.findIndex(row => [...row.querySelectorAll('article')].some(a => statusID(a) === id));
     try {
@@ -416,7 +445,7 @@
       return all && { 'Post source.txt': all };
     }
     const data = [...seen.values()].filter(p => p.rest_id === id || p.legacy.in_reply_to_status_id_str === id || p.legacy.conversation_id_str === id);
-    const page = [...shown].filter(([other, p]) => other === id || p.on === id && p.below).map(([other, p]) => ({ id: other, ...p }));
+    const page = [...shown].filter(([other, p]) => other === id || p.on === id && p.below && BigInt(other) > BigInt(id)).map(([other, p]) => ({ id: other, ...p }));
     for (let n = data.length; n >= 0; n = n > 1 ? Math.floor(n / 2) : n - 1) {   // the post itself comes first
       const text = JSON.stringify({ data: data.sort((a, b) => (b.rest_id === id) - (a.rest_id === id)).slice(0, n), page });
       if (text.length <= most) return { 'Post data.json': text };

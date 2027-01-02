@@ -98,6 +98,7 @@
     for (const site of TALK) {
       const place = document.querySelector(site.all);
       if (!place) continue;
+      if (!gistWants && place.querySelector(site.one)) return { place, count: 0, all: null, content: [] };
       const list = [...place.querySelectorAll(site.one)].slice(0, gistWants).flatMap(e => {
         // Not what is in an answer inside it.
         const own = selector => [...e.querySelectorAll(selector)].filter(n => n.closest(site.one) === e), by = tidy(own(site.by)[0]?.textContent ?? ''), when = tidy(own(site.when)[0]?.textContent ?? '');
@@ -374,7 +375,7 @@
       takesAll = true;
       return describeAll(null);
     }
-    let replies = facts?.comments.length ? { count: facts.comments.length, all: Number(facts.count?.replace(/\D/g, '')) || null } : null;   // not "1.2K", which YouTube doesn't say here
+    let replies = facts && (facts.comments.length || !gistWants) ? { count: facts.comments.length, all: Number(facts.count?.replace(/\D/g, '')) || null } : null;   // not "1.2K", which YouTube doesn't say here
     if (apart) { const said = talk(add); content.push(...said.content); replies = { count: said.count, all: said.all }; }
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
@@ -388,7 +389,7 @@
   };
 
   // ---- Its own look (look.js) ----
-  const original = mail => gistLook({ web, alone: mail && mailLook(mail), film: filmID(), players: PLAYERS, skip: node => node === handle,
+  const original = mail => gistLook({ web, alone: mail && mailLook(mail), film: filmID(), players: PLAYERS, skip: node => node === handle || !gistWants && (node === apart || node.matches('ytd-comments')),
     source: img => (img.complete && img.naturalWidth > 1 && !isLarge(img) ? img.currentSrc || img.src : address(img)) });
 
   // ---- The handle ----

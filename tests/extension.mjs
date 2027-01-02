@@ -82,6 +82,7 @@ check(p3?.main.media[1].still === 'https://pbs.twimg.com/amplify_video_thumb/99/
 check(p3?.replies[0].replyCount === 3 && p3.replies[0].reposts === 0 && p3.replies[0].views === 1207 && p3.replies[0].url === 'https://x.com/reader1/status/2079000000000000010', 'X since late 2026: a reply has its own address, replies, retweets, views');
 check(p3?.quote?.url === 'https://x.com/bob/status/2079000000000000002', 'X since late 2026: the address of the quoted post');
 check(p3?.quote?.text === 'The quoted one' && p3.quote.author.name === 'Bob' && p3.quote.author.handle === '@bob' && p3.quote.created && p3.quote.media.length === 1, 'X since late 2026: quoted post with its picture');
+check(p3?.original?.html.includes('Reply number 5') && !/Discover more|Something else/.test(p3.original.html), "X's own look: the replies, without what is under “Discover more”");
 check(JSON.stringify(p3?.replies.map(r => r.text)) === JSON.stringify([1, 2, 3, 4, 5].map(i => `Reply number ${i}`)) && p3.replies[0].likes === 7 && p3.replies[0].author.handle === '@reader1', 'X since late 2026: the replies; no advert, no "Discover more"');
 await page.evaluate(() => {   // videos that never played: one that React knows, one in the page's own script
   const add = (id, react) => { const v = document.createElement('div'), i = document.createElement('img'); i.src = `https://pbs.twimg.com/amplify_video_thumb/${id}/img/z.jpg`; v.append(i); document.querySelector('#main').append(v);
@@ -134,12 +135,37 @@ await want(page, 5); many = JSON.parse((await copies(page)).at(-1)['application/
 check(many.replies?.length === 5 && !many.original?.html.includes('Reply number 6<'), `X: fewer answers, in both looks (${many.replies?.length})`);
 await want(page, 500); asks = await copies(page); many = JSON.parse(asks.at(-1)['application/x-gist-post'] ?? '{}');
 check(many.replies?.length === 70, `X: all there are, if that's less (${many.replies?.length})`);
+await want(page, 0); many = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
+const height = Number(many.original?.html.match(/id="?list[^>]*min-height:\s*(\d+)px/)?.[1] ?? 0);
+check(many.replies?.length === 0 && many.main?.text === 'Many answers' && many.original?.html.includes('Many answers') && !many.original.html.includes('Reply number') && height < 400, `X: none, if that's what is wanted, in both looks (${many.replies?.length}, ${height} high)`);
+check(await page.evaluate(() => parseInt(document.getElementById('list').style.minHeight) > 2000), 'X: and the page is as it was');
+await want(page, 3); many = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
+check(many.replies?.length === 3, `X: and then some again (${many.replies?.length})`);
+
+// A post opened from a profile: for a moment its address is there already, and the profile's other posts still are too.
+changed = '-many';
+for (const [said, real] of [['0 Replies. Reply', []], ['1 Reply. Reply', ['An answer']], ['', ['An answer']]]) {
+  await page.goto('https://x.com/ada'); await page.waitForFunction(() => document.title === 'Ready'); await page.waitForTimeout(600);
+  const draw = posts => page.evaluate(([posts, said]) => {
+    const one = all[1], main = document.querySelector('[data-testid="primaryColumn"]');
+    main.innerHTML = '<div>' + posts.map(([id, text]) => '<div data-testid="cellInnerDiv" style="position: static">' + one.replaceAll('/status/2000', '/status/' + id).replace('Reply number 1', text).replace('1,090 Replies. Reply', said) + '</div>').join('') + '</div>';
+  }, [posts, said]);
+  await page.evaluate(() => removeEventListener('scroll', draw));
+  await draw([['9000', 'Pinned'], ['5000', 'The one'], ['8000', 'Newer, put below it'], ['4000', 'Older'], ['3000', 'Oldest']]);
+  await page.mouse.click(5, 5);
+  await page.evaluate(() => history.pushState({}, '', '/ada/status/5000')); await page.evaluate(() => document.body.append('x')); await page.waitForTimeout(700);
+  await draw([['5000', 'The one'], ...real.map(text => ['7000', text])]); await page.waitForTimeout(700);
+  await press(page); const post = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
+  check(post.main?.text === 'The one' && JSON.stringify(post.replies?.map(r => r.text)) === JSON.stringify(real), `X, opened from a profile, "${said}": its answers and no other posts (${post.replies?.map(r => r.text)})`);
+}
 
 await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 await press(page);
 copied = (await copies(page)).at(-1);
 await want(page, 40); many = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
 check(copied['application/x-gist-more'] === '1' && many.replies?.length === 40 && many.replies[39].text === 'Comment 41', `Reddit: 40 comments, with the button below them (${many.replies?.length}, ${many.replies?.at(-1)?.text})`);
+await want(page, 0); many = JSON.parse((await copies(page)).at(-1)['application/x-gist-post'] ?? '{}');
+check(many.replies?.length === 0 && many.title === 'A cat', `Reddit: no comments, if none are wanted (${many.replies?.length})`);
 await page.goto('https://www.reddit.com/r/aww/comments/abc12/a_cat/');
 check(JSON.parse(copied['application/x-gist-post'] ?? '{}').title === 'A cat' && copied['text/plain'] === 'https://www.reddit.com/r/aww/comments/abc12/a_cat/', 'Reddit, the keys: the open post');
 check(JSON.parse(copied['application/x-gist-raw'] ?? '{}')['Post source.txt']?.includes('shreddit-comment'), 'Reddit: the source of the post and its comments is kept');

@@ -204,6 +204,8 @@ await page.evaluate(said => { const list = document.querySelector('#comment_modu
 await press(page); await copies(page);
 p = await again(60);
 check(p.replies?.count === 60 && p.replies.all === 8147 && p.content.at(-1).c.length === 61, `Webtoon: 60 comments, with the button below them (${JSON.stringify(p.replies)})`);
+p = await again(0);
+check(p.replies?.count === 0 && p.media.length === 5 && !JSON.stringify(p.content).includes('comments') && !p.original.html.includes('A legend'), `Webtoon: no comments, if none are wanted (${JSON.stringify(p.replies)})`);
 
 const post = n => `<li class="comment" id="comment-${n}"><b class=fn>Reader ${n}</b><time>May 1</time><div class="comment-content"><p>Comment number ${n}</p></div></li>`;
 const blog = (from, to, links) => `<!doctype html><title>A walk</title><main><article><h1>A walk</h1><p>${words}</p><p>${words}</p></article></main><section id=comments><h2>Comments</h2><ol class="comment-list">${Array.from({ length: to - from + 1 }, (_, i) => post(from + i)).join('')}</ol>${links.map(n => `<a href="/walk/comment-page-${n}/#comments">${n}</a>`).join('')}</section>`;
@@ -213,6 +215,10 @@ await press(page); p = JSON.parse((await copies(page)).at(-1)['application/x-gis
 check(p.replies?.count === 10 && text(p).includes('Comment number 10'), `an article on WordPress: the comments below it (${JSON.stringify(p.replies)})`);
 p = await again(25);
 check(p.replies?.count === 25 && text(p).includes('Comment number 25') && !text(p).includes('Comment number 26') && p.original?.html.includes('Comment number 25'), `WordPress: 25 comments, from its next pages (${JSON.stringify(p.replies)})`);
+p = await again(0);
+check(p.replies?.count === 0 && !text(p).includes('Comment number') && text(p).length > 100 && !p.original?.html.includes('Comment number'), `WordPress: no comments, if none are wanted (${JSON.stringify(p.replies)})`);
+p = await again(4);
+check(p.replies?.count === 4, `WordPress: and then some again (${JSON.stringify(p.replies)})`);
 
 await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
 await page.evaluate(() => { const all = document.createElement('ytd-comments'); all.id = 'comments'; all.style.display = 'block';
@@ -223,6 +229,8 @@ await press(page); await copies(page);
 p = await again(50);
 check(p.replies?.count === 50 && text(p).includes('Words 50') && !text(p).includes('Words 51'), `YouTube: 50 comments (${JSON.stringify(p.replies)})`);
 check(await page.evaluate(() => document.querySelector('ytd-comments').style.cssText === 'display: block;'), 'YouTube: the page is as it was afterwards');
+p = await again(0);
+check(p.replies?.count === 0 && !text(p).includes('Words 1') && !p.original?.html.includes('Words 1'), `YouTube: no comments, if none are wanted (${JSON.stringify(p.replies)})`);
 
 await browser.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS'); process.exit(failed ? 1 : 0);

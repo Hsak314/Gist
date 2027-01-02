@@ -26,8 +26,9 @@ var gistAsk = (make, prepare, more) => {
   addEventListener('keyup', event => held.delete(event.code), true);
   addEventListener('blur', () => held.clear());
   addEventListener('paste', event => {
-    const count = Math.min(Number(event.clipboardData?.getData('application/x-gist-more')) || 0, 2000);
-    if (!count) return;
+    const said = event.clipboardData?.getData('application/x-gist-more') ?? '';   // none at all is a number too
+    if (!/^\d+$/.test(said)) return;
+    const count = Math.min(Number(said), 2000);
     event.preventDefault(); event.stopImmediatePropagation();
     if (!more || !turn || Date.now() - asked > 3_600_000) return;
     const now = ++turn;
