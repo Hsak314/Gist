@@ -43,7 +43,8 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Library.swift` | Saving, deleting, moving, folders, hiding, failures, noticing changes from outside. |
 | `LibraryFolder.swift` | The folder's format, reading it, choosing and copying it. |
 | `Capture.swift` | Adding from any app: the keys, copying what is selected, the web page or document in front. |
-| `CaptureOverlay.swift` | The panel that shows it and asks: note, screenshot, folder. |
+| `CaptureOverlay.swift` | The panel that shows it and asks: note, screenshot, how many replies, folder. |
+| `Draft.swift` | A post or page the panel shows: downloaded before it's added, moved into the library or deleted. |
 | `Screens.swift` | Pictures of the app in front and of the whole screen. |
 | `Preview.swift` | The preview: one item, or what was added at once, and going through them. |
 | `PreviewSide.swift` | Beside it: notes, where it's from, its screenshot. |
@@ -82,7 +83,7 @@ file changed or `Search.version` went up; can be deleted at any time.
 
 **Posts:** a `link` whose `item.json` also says `post`, with `post.json` and the media in `Content/`; from X also `Original.html`. An older version shows it as a link.
 **Pages:** a `link` whose `item.json` also says `page`, with `page.json`, `Page.html`, `Page.txt` and folders with the files in `Content/`.
-The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else, `look.js` describes how either looks for `Original.html`, `ask.js` answers the keys in both. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
+The browser extension is in `extension/`: `post.js` for X and Reddit, `page.js` for everything else, `look.js` describes how either looks for `Original.html`, `ask.js` answers the keys in both, and has more replies loaded when the panel asks. In Helium, Extensions › Developer mode › Load unpacked. After an update, press its reload arrow there.
 
 **Only testable by hand:** AppKit delivers promised files (Photos, Mail, images from a browser) only during a real drag.
 `tests/sites/` compiles the app's own page code on Linux (`linux/` stands in for AppKit and the downloads) and saves real sites with it: `build.sh`, `run.mjs`, `sites.txt`.

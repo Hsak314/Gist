@@ -24,7 +24,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 ## State
 - 0.2. Works, tested in the cloud: saving every kind of drop, deleting, double-click to open,
   dragging one or several items into other apps, ⇧-click for a range, ⌘⌫ to delete. What hovers is shown first in the library; what is being saved shows its progress.
-- **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), up to 20 replies, in their own view. Confirmed on real
+- **Posts** dragged from X or Reddit: whole, with photos, videos (Redgifs too), 20 replies or as many as asked for, in their own view. Confirmed on real
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
   The view is AppKit (2026-12-31): large photos and several of them scroll smoothly. With extension 2.7 a post from X also has the two looks below, and its
   numbers again, which X had renamed. Both were tried on four public posts on the real X, signed out (2026-12-31); signed in, never. Replies X hasn't loaded yet are missing in its own look. Posts saved before have neither: save them again.
@@ -34,7 +34,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   stacks. Drag an item onto another, ⇧⌘N, or the menu makes one; double-click opens it, esc leads out. Anything can be dropped on one, there and in the sidebar; the panel of the keys offers them too.
   **Hiding** (⌘L): of the picture only a soft mix of its colours is left, and all words look the same. Only for the eye: what is hidden can still be opened, dragged and found.
 - **Any other page**, with the handle the extension puts on it: its words, pictures and videos without menus and adverts, opened in the
-  app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Below a chapter come its first 20 comments on Webtoon (tried on the real site) and WordPress (never tried); answers to them don't. Over 10 MB it asks first; so
+  app without the network. Comics: a chapter with all its pages, or miniatures, also on several pages, with the page behind each. Below a chapter or article come its comments (20, or as many as asked for) on Webtoon (the first 20 tried on the real site) and WordPress (never tried); on Webtoon answers to them don't. Over 10 MB it asks first; so
   do posts. The extension's half was tried on about 35 real sites (`node tests/page.mjs https://…` says what it takes from a page); real
   downloads, and miniatures of a real comic, never.
 - **Two looks** for a page saved with extension 2.3 or later: Reader (Gist's) and Original (the site's own styles, fonts and pictures, no scripts), switched in
@@ -44,13 +44,15 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   Reader is drawn with AppKit, no web view (Original uses one). Both looks pass on GitHub's Mac (macOS 27).
 - **Dragging out of an open page or post**: a picture or video goes as its file, a copy. A post's or page's tile still gives its link only. Passes on GitHub's Mac; particular apps never tried.
 - Known limits of pages: nothing behind a sign-in or a check for robots can be downloaded (the words still come along); a player that
-  puts its video together itself is a link, and on YouTube the miniature with title, channel, description and up to 20 comments; pictures a page hasn't loaded are counted and named.
+  puts its video together itself is a link, and on YouTube the miniature with title, channel, description and comments (20, or as many as asked for); pictures a page hasn't loaded are counted and named.
 - **Search** (⌘F): every word of titles, texts, PDFs, documents, posts, pages and names in folders; the words in pictures and what pictures show,
   as macOS names it (in English only). Best first. All words are read before any picture: a new build's first pictures
   take macOS about a minute, later ones well under a second. Not yet: by meaning, sound, videos. A text edited in another app is read again after the next save or start.
   Pictures can only be tested on a real Mac (`tests/signed.sh`): macOS reads none on GitHub's virtual ones.
 - **Adding from any app**: both ⌘ and both ⌥ keys at once. A panel shows what would be added: what is selected (text, files, pictures), or else the
   open web page or document. ⏎ or the same keys add it, esc doesn't. Files are saved as links to the original, unless they are only there for a while.
+  The panel shows all of a post, page or text, as wide as itself, while it is downloaded (a bar below it says how far); what isn't added is deleted. With extension 3.0 a field says how many replies or comments
+  come along, up to 2,000, on X, Reddit, YouTube, Webtoon and WordPress: the page then loads more by itself, scrolling behind the panel, and is put back. Only tried on made-up pages of these five, never on the real ones. A drag still takes 20.
   The panel takes a note, and keeps a screenshot of the app, of the full screen, or none; if nothing else can be added, the screenshot is the item. That needs Screen Recording, asked for only by its button; macOS asks again about monthly.
   A text remembers its document or web page (right-click). A web page comes whole with extension 2.6 (2.8 for its source), else only its link. An open email is only the email: in Gmail with extension 2.9 (made after how Gmail is known to mark it, never tried on the real one), in a mail app its words, with nothing selected. Needs Accessibility, which an administrator
   turns on (without it, the keys say so); works while the app is open. Tested on GitHub's Mac with TextEdit, Finder and Chromium; Helium 0.17 with hidden toolbars tells its address too. Never tested: other apps, other apps' full screens,
@@ -70,6 +72,10 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 
 ## Decisions
 Older ones: `DECISIONS.md`.
+- 2027-01-01 (the owner): the panel shows the real thing in full, not a tile, and everything in it shares the same two edges. The number of replies starts at 20 each time.
+- 2027-01-01: the panel asks the page for more through the clipboard (it pastes the number to the browser alone, and puts the clipboard back): no new permission, and nothing new listens.
+  A page stops loading when the panel hasn't asked for 5 seconds.
+- 2027-01-01: comments that are recognised are taken apart from the page, however many there are, so that the number always counts. Before, a page with more comments than words of its own had all of them.
 - 2027-01-01 (the owner): everything that came along is kept, in `Raw/`, so that old items can be shown in new ways. What macOS only converted, or is there already, isn't.
   Of a page's source, scripts and what was typed or is secret are left out.
 - 2027-01-01 (the owner): files stay linked; the alias finds them after they were moved. Screenshots not chosen are never written.
