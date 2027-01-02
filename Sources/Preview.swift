@@ -534,7 +534,7 @@ final class PreviewGrid: NSObject, NSCollectionViewDataSource, NSCollectionViewD
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let tile = grid.makeItem(withIdentifier: ItemTile.id, for: indexPath) as! ItemTile, item = items[indexPath.item]
-        tile.show(item, file: library.fileURL(of: item))
+        tile.show(item, file: library.fileURL(of: item), content: library.content(of: item))
         return tile
     }
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? { library.pasteboardWriter(for: items[indexPath.item]) }

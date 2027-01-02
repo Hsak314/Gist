@@ -114,6 +114,8 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         }
         check(several.map(\.title) == files.prefix(3).map(\.0).reversed(), "three files at once: order kept")
 
+        if UserDefaults.standard.string(forKey: "Only") == "tiles" { return try tileChecks() }
+        try tileChecks()
         if UserDefaults.standard.string(forKey: "Only") == "panel" { return await captureChecks(library) }   // `-Only panel`: quickly, while working on it
 
         // Things with no file
@@ -695,7 +697,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         await settle()
         let expected = before.flatMap { $0 == ids[0] ? [trip, $0] : [$0] }
         check(items.shown.map(\.id) == expected, "folder: in the place of the newest in it; All still has everything")
-        check(view(trip)?.detail.stringValue == "Folder · 3 items" && view(trip)?.behind == 2, "folder: a stack that says how many are in it (\(view(trip)?.detail.stringValue ?? "no tile"))")
+        check(view(trip)?.detail.stringValue == "Folder · 3 items" && view(trip).map { if case .folder(let inside) = $0.card.content { inside.count == 3 } else { false } } == true, "folder: a stack that says how many are in it (\(view(trip)?.detail.stringValue ?? "no tile"))")
         try await Task.sleep(for: .seconds(1))   // previews
         try draw("folder", dark: false)
         let second = try again("Folders 1")
@@ -800,6 +802,25 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         library.hide(some + [trip], true)
         await settle()
         check(view(trip)?.accessibilityLabel() == "Hidden folder", "hidden: a folder too")
+        /// The sharpest edge in what its card really shows, of 255: the eye sees what the marks don't tell.
+        func edge(_ id: UUID?) -> Int? {
+            guard let card = id.flatMap({ view($0) })?.card, let image = card.bitmapImageRepForCachingDisplay(in: card.bounds) else { return nil }
+            card.cacheDisplay(in: card.bounds, to: image)
+            func grey(_ x: Int, _ y: Int) -> Int? { image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB).map { Int(($0.redComponent + $0.greenComponent + $0.blueComponent) * 85) } }
+            var most = 0
+            for y in stride(from: image.pixelsHigh / 10, to: image.pixelsHigh * 9 / 10, by: 3) {
+                var last: Int?
+                for x in image.pixelsWide / 10..<image.pixelsWide * 9 / 10 {
+                    let now = grey(x, y)
+                    if let now, let last { most = max(most, abs(now - last)) }
+                    last = now
+                }
+            }
+            return most
+        }
+        let veiled = items.shown.filter { view($0.id)?.isVeiled == true }, open = items.shown.first { $0.kind == .text && view($0.id)?.isVeiled == false }
+        let edges = veiled.compactMap { edge($0.id) }, plain = edge(open?.id) ?? 0
+        check(edges.count >= 5 && edges.allSatisfy { $0 < 8 } && plain > 40, "hidden: nothing on the tiles themselves can be made out (\(edges), a shown text \(plain))")
         check(straight.flatMap { view($0.id) }?.isVeiled == true, "hidden: what is in a hidden folder is blurred in All")
         try draw("hidden", dark: false)
         try draw("hidden-dark", dark: true)
@@ -1379,6 +1400,69 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
               "a screenshot: of the window in use, not of a browser's bar over it")
         let pairs = Post.customData(Post.customData([("application/x-gist-more", "100"), ("odd", "é🐈")]))
         check(pairs == ["application/x-gist-more": "100", "odd": "é🐈"], "what Gist tells a page can be read")
+    }
+
+    /// Every kind of tile, as a picture to look at, and that none of them draws outside of its place.
+    @MainActor private func tileChecks() throws {
+        func picture(_ size: CGSize, _ hue: CGFloat) -> Picture {
+            let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            let colors = [NSColor(hue: hue, saturation: 0.55, brightness: 0.95, alpha: 1).cgColor, NSColor(hue: hue + 0.12, saturation: 0.8, brightness: 0.55, alpha: 1).cgColor] as CFArray
+            context.drawLinearGradient(CGGradient(colorsSpace: nil, colors: colors, locations: nil)!, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            context.setFillColor(.init(red: 1, green: 1, blue: 1, alpha: 0.8))
+            context.fillEllipse(in: CGRect(x: size.width * 0.6, y: size.height * 0.55, width: min(size.width, size.height) * 0.25, height: min(size.width, size.height) * 0.25))
+            return Picture(image: context.makeImage()!)
+        }
+        func page(_ size: CGSize) -> Picture {
+            let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.setFillColor(.white)
+            context.fill(CGRect(origin: .zero, size: size))
+            context.setFillColor(gray: 0.45, alpha: 1)
+            for n in 0..<18 { context.fill(CGRect(x: size.width * 0.12, y: size.height * (0.9 - CGFloat(n) * 0.045), width: size.width * (n % 5 == 4 ? 0.4 : 0.76), height: size.height * (n == 0 ? 0.03 : 0.012))) }
+            return Picture(image: context.makeImage()!)
+        }
+        let wide = CGSize(width: 640, height: 400), face = picture(CGSize(width: 80, height: 80), 0.05), words = "Having coffee with the people who made the thing you use every day is a strange and wonderful experience. You should try it, if only once in your life."
+        var post = PostFace(site: .x, name: "Ada Lovelace", handle: "@ada", title: nil, text: words, likes: 12_345, replies: 89, avatar: face)
+        let plain = post
+        post.media = [picture(wide, 0.55)]
+        let one = post
+        post.media = [picture(wide, 0.3), picture(wide, 0.8)]
+        post.isVideo = true
+        let reddit = PostFace(site: .reddit, name: "r/macapps", handle: "u/someone_there", title: "I made an app that keeps everything in one place", text: "It took me a while.", likes: 820, replies: 140)
+        let text = Art.text("Milk, eggs, a loaf of bread, and the good olive oil.\n\nAsk about the plums on Friday."), pdf = Art.document(page(CGSize(width: 420, height: 594)), "PDF"), photo = Art.photo(picture(wide, 0.6)), browser = Art.browser(host: "example.com", picture(wide, 0.1), title: "A walk", text: words)
+        let all: [(String, Art)] = [("post", .post(plain)), ("post, picture", .post(one)), ("post, two, video", .post(post)), ("post on Reddit", .post(reddit)), ("only a picture", .post(PostFace(site: .x, name: "Ada", handle: "@ada", title: nil, text: "", avatar: face, media: [picture(wide, 0.9)]))),
+            ("photo", photo), ("high photo", .photo(picture(CGSize(width: 300, height: 500), 0.4))), ("long picture", .photo(picture(CGSize(width: 200, height: 3000), 0.4))), ("film", .film(picture(wide, 0.7))), ("high film", .film(picture(CGSize(width: 270, height: 480), 0.15))),
+            ("sound", .sound(nil)), ("sound with cover", .sound(picture(CGSize(width: 300, height: 300), 0.95))), ("PDF", pdf), ("lying document", .document(page(CGSize(width: 640, height: 400)), "KEY")), ("text", text),
+            ("link", .link(title: "example.com", address: "a/long/address?of=something")), ("web page", browser), ("page without picture", .browser(host: "news.example", nil, title: "What the town decided", text: words)), ("comic", .book(picture(CGSize(width: 400, height: 560), 0.02), title: "Episode 1")), ("comic, no cover", .book(nil, title: "The Night Train")),
+            ("YouTube", .screen(picture(wide, 0.5))), ("colour", .color(.systemTeal)), ("folder", .folder([photo, pdf, text])), ("folder of one", .folder([.post(one)])), ("empty folder", .folder([])),
+            ("at once", .pile([browser, photo, pdf])), ("two at once", .pile([.post(plain), photo])), ("nothing", .empty)]
+        for (name, size) in [("small", CGSize(width: 184, height: 138)), ("large", CGSize(width: 280, height: 210))] {
+            for dark in [false, true] {
+                let columns = 7, gap: CGFloat = 20, whole = CGSize(width: CGFloat(columns) * (size.width + gap) + gap, height: CGFloat((all.count + columns - 1) / columns) * (size.height + 2 * gap) + gap)
+                let context = CGContext(data: nil, width: Int(whole.width), height: Int(whole.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.translateBy(x: 0, y: whole.height)
+                context.scaleBy(x: 1, y: -1)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    CGRect(origin: .zero, size: whole).fill()
+                    for (index, (label, art)) in all.enumerated() {
+                        let box = CGRect(x: gap + CGFloat(index % columns) * (size.width + gap), y: gap + CGFloat(index / columns) * (size.height + 2 * gap), width: size.width, height: size.height)
+                        art.draw(in: box.insetBy(dx: 2, dy: 2))
+                        (label as NSString).draw(at: CGPoint(x: box.minX, y: box.maxY + 3), withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+                        if dark, !box.insetBy(dx: -7, dy: -7).contains(art.outline(in: box.insetBy(dx: 2, dy: 2)).bounds) { check(false, "a tile of “\(label)” stays in its place") }
+                    }
+                }
+                NSGraphicsContext.restoreGraphicsState()
+                try NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!.write(to: folder.appending(path: "tiles-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        check(true, "tiles: \(all.count) kinds drawn")
+        // What the library itself makes of a file
+        let start = Date()
+        for _ in 0..<40 { _ = Blur.picture(CGSize(width: 184, height: 138), strength: 1) { for (_, art) in all.prefix(5) { art.draw(in: CGRect(x: 0, y: 0, width: 184, height: 138)) } } }
+        let each = Date().timeIntervalSince(start) / 200
+        check(each < 0.008, "tiles: a post is drawn in \(String(format: "%.1f", each * 1000)) ms")
     }
 
     /// The panel in every size, with everything in it; what is dropped on it; and only the link of a page.

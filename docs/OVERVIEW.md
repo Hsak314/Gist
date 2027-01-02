@@ -55,7 +55,8 @@ Contains no Capd code so far. Also has the Calls panel (§4). Open: what comes n
 | `Arrival.swift` | What hovers or is being saved, for its tile. |
 | `ItemsWindow.swift` | Window, grid, opening, folders, drop target and outline, empty state, error sheets. |
 | `Sidebar.swift` | All and the folders in folders: going there, dropping on them, naming, their menu. |
-| `ItemTile.swift` | The tile: Quick Look preview, icon, text, link or colour, with name and kind; a folder's stack; the blur of a hidden one. |
+| `ItemTile.swift` | The tile: reads what an item looks like, with name and kind; the blur of a hidden one. |
+| `TileArt.swift` | How each kind is drawn, each in a shape of its own: bubble, browser window, book, film, record, sheet, capsule, folder. |
 | `App.swift` | Launch, menus; quitting waits for copies in progress. |
 | `Calls/` | The Calls panel (§4). |
 | `SelfTest.swift` | `Gist --selftest <new folder>`: checks through the real drop path plus PNGs of the window, in a throwaway library. |

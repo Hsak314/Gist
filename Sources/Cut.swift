@@ -367,14 +367,17 @@ extension WKWebView: Cuttable {
       };
       const close = (names, cut, calm) => {
         const gone = all.get(names[0]) ? [all.get(names[0])] : names.flatMap(find);
-        if (calm || gone.length !== 1) return show(cut);
+        if (calm || document.hidden || gone.length !== 1) return show(cut);
         const [e] = gone, s = getComputedStyle(e), parent = up(e), r = e.getBoundingClientRect(), p = parent && getComputedStyle(parent);
         if (!parent || /^(table|inline)/.test(s.display) || p.display.includes('flex') && p.flexDirection.startsWith('row') || p.display.includes('grid')) { e.style.visibility = 'hidden'; setTimeout(() => show(cut), 350); return; }
         const was = e.getAttribute('style');
         e.style.visibility = 'hidden'; e.style.overflow = 'hidden'; e.style.boxSizing = 'border-box'; e.style.minHeight = '0';
         const from = { height: `${r.height}px`, marginTop: s.marginTop, marginBottom: s.marginBottom, paddingTop: s.paddingTop, paddingBottom: s.paddingBottom };
         const move = e.animate([from, { height: '0px', marginTop: '0px', marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px' }], { duration: 380, delay: 220, easing: 'cubic-bezier(.3, 0, .2, 1)', fill: 'both' });
-        move.onfinish = () => { move.cancel(); if (was === null) e.removeAttribute('style'); else e.setAttribute('style', was); show(cut); };
+        // In a window that others cover, nothing moves and it would never finish: the timer then does it.
+        let isOver = false;
+        const end = () => { if (isOver) return; isOver = true; move.cancel(); if (was === null) e.removeAttribute('style'); else e.setAttribute('style', was); show(cut); };
+        move.onfinish = end; setTimeout(end, 800);
       };
       return { at, show, close };
     })();

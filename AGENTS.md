@@ -27,6 +27,8 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
   pages by the owner. Only tested on made-up data: the post a Reddit post passes on; long X posts since their texts were corrected.
   The view is AppKit (2026-12-31): large photos and several of them scroll smoothly. With extension 2.7 a post from X also has the two looks below, and its
   numbers again, which X had renamed. Both were tried on four public posts on the real X, signed out (2026-12-31); signed in, never. Replies X hasn't loaded yet are missing in its own look. Posts saved before have neither: save them again.
+- **Tiles** say by their shape what they are: a post is a speech bubble with its author, words, picture and likes; a page a browser's window, a comic a book, a YouTube page a screen; a link a capsule; a text a sheet with a folded corner, a document its first page
+  with its kind; a photo has its own proportions, a video is film, a sound a record, a colour round; a folder is a folder that things look out of, what was added at once a pile. Hidden ones all have the same shape. `-Only tiles` draws them all into pictures (`tiles-*.png`).
 - **Preview** (space, ⌘Y, or double-click on all but folders, pages, posts and links): the thing itself as macOS shows it, beside it notes that can be written there, where it's from and its screenshot.
   ←/→ go on, ⌘O opens it in its app, ⌘R or right-click shows it in Finder. What was added at once with the keys is one tile and is shown together, with one note for all, then one by one.
 - **Folders**: in the sidebar (⌃⌘S), in each other as deep as the owner likes, by name. At the top is All: every item, whatever folder it's in, and the outermost folders as
@@ -74,6 +76,7 @@ Keep `func applicationDidFinishLaunching(` and its `{` on one line in `App.swift
 ## Decisions
 Older ones: `DECISIONS.md`.
 - 2027-01-01 (the owner): the panel shows the real thing in full, not a tile, and everything in it shares the same two edges. The number of replies starts at 20 each time.
+- 2027-01-02 (the owner): every kind of tile has its own shape, so that it's recognised at a glance. Drawn in code, not with views: fast to scroll, and the same when dragged or blurred.
 - 2027-01-02 (the owner): the panel stays until Add, Cancel or esc. The keys again add only if the panel has the keyboard; else they give it back.
 - 2027-01-01: the panel asks the page for more through the clipboard (it pastes the number to the browser alone, and puts the clipboard back): no new permission, and nothing new listens.
   A page stops loading when the panel hasn't asked for 5 seconds.

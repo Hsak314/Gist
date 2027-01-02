@@ -7,6 +7,8 @@ struct Arrival {
     /// Where it is now.
     var file: URL?
     var image: NSImage?
+    /// It's a post.
+    var post: PostFace?
     /// A picture of it on the web.
     var web: URL?
     /// Nil while it only hovers.
@@ -34,7 +36,7 @@ extension Dropped {
             link.url = post.url
             link.post = post.site.rawValue
             link.snippet = String(post.main.text.prefix(600))
-            return Arrival(item: link, web: post.preview)
+            return Arrival(item: link, post: PostFace(post), web: post.preview)
         case .page(let page):
             var link = item(.link, page.title)
             link.url = page.url
@@ -75,7 +77,7 @@ enum Stills {
         if let picture = kept.object(forKey: url as NSURL) { return then(picture) }
         session.dataTask(with: url) { data, _, _ in
             guard let image = data.flatMap(NSImage.init(data:))?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-            let picture = Picture(image: image, style: .fill)
+            let picture = Picture(image: image)
             DispatchQueue.main.async { kept.setObject(picture, forKey: url as NSURL); then(picture) }
         }.resume()
     }

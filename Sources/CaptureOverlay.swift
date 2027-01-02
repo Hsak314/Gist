@@ -765,7 +765,9 @@ struct CaptureView: View {
     @ViewBuilder private var thing: some View {
         let one = model.arrivals.count == 1 ? model.arrivals.first.map(seen) : nil
         if let one, model.isLink, let url = one.item.url.flatMap(URL.init(string:)) {
-            Tile(arrival: Dropped.link(url, title: one.item.title).arrival()).frame(width: 280, height: ItemTile.height(for: 280)).id("link")
+            Address(title: one.item.title, url: url).frame(height: 58)
+        } else if let one, one.item.kind == .link, model.draft == nil, let url = one.item.url.flatMap(URL.init(string:)) {
+            Address(title: one.item.title, url: url).frame(height: 58)
         } else if let one, model.draft != nil || one.item.kind == .text {
             Whole(draft: model.draft, words: words(one), step: model.step, width: model.width, tallest: model.tallest)
                 .id(one.item.id)
@@ -884,6 +886,13 @@ struct CaptureView: View {
         var arrival = arrival
         if model.isScreen, let picture = model.screen == .screen ? model.screens?.screen : model.screens?.app { arrival.image = NSImage(cgImage: picture, size: .zero) }
         return arrival
+    }
+
+    /// A link, over all of the width: its title and its address.
+    private struct Address: NSViewRepresentable {
+        let title: String, url: URL
+        func makeNSView(context: Context) -> CardView { CardView() }
+        func updateNSView(_ view: CardView, context: Context) { view.content = .link(title: title, address: url.absoluteString.replacing(#/^https?://(www\.)?/#, with: "")) }
     }
 
     /// The library's own tile: what you see is what will be there.

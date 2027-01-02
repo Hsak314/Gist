@@ -250,7 +250,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
 
     static func layout() -> NSCollectionViewLayout {
         NSCollectionViewCompositionalLayout { _, environment in
-            let margin: CGFloat = 20, gap: CGFloat = 18, smallest: CGFloat = 160
+            let margin: CGFloat = 20, gap: CGFloat = 18, smallest: CGFloat = 184
             let width = max(smallest, environment.container.effectiveContentSize.width - margin * 2)
             let columns = max(1, Int((width + gap) / (smallest + gap)))
             let tile = ((width - gap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
@@ -318,7 +318,7 @@ final class ItemsViewController: NSViewController, NSMenuItemValidation, NSMenuD
     private func fill(_ tile: ItemTile, _ id: UUID) {
         if let item = byID[id] {
             let look = look(of: item)
-            tile.show(item, file: library.fileURL(of: item), inside: look.first.map { ItemTile.Inside(item: $0, file: library.fileURL(of: $0)) }, count: look.count, isVeiled: look.isVeiled)
+            tile.show(item, file: library.fileURL(of: item), content: library.content(of: item), inside: look.first.map { ItemTile.Inside(item: $0, file: library.fileURL(of: $0), content: library.content(of: $0)) }, count: look.count, isVeiled: look.isVeiled)
         } else if let arrival = arriving[id] { tile.show(arrival) }
         tile.isTarget = id == target
     }
