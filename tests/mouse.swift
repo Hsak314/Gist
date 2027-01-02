@@ -18,6 +18,12 @@ enum Mouse {
             window.contentView = web
             web.loadHTMLString("<h1>Plums on Friday</h1><p>Hello <b>Bob</b>, the plums are <a href='https://example.com'>ripe</a>.</p><p>Ada</p>", baseURL: nil)
             window.makeKeyAndOrderFront(nil)
+            // As browsers have: a nearly empty window over their own
+            let over = NSWindow(contentRect: CGRect(x: 60, y: 440, width: 700, height: 90), styleMask: .borderless, backing: .buffered, defer: false)
+            over.backgroundColor = .clear
+            over.isOpaque = false
+            over.ignoresMouseEvents = true
+            window.addChildWindow(over, ordered: .above)
             app.activate(ignoringOtherApps: true)
             return withExtendedLifetime(window) { app.run() }
         }
@@ -363,7 +369,7 @@ final class Test {
     }
 
     func capture(_ pid: pid_t) {
-        func panel() -> CGRect? { windows(of: pid).first { $0.width == 640 && $0.height == 600 } }
+        func panel() -> CGRect? { windows(of: pid).first { $0.width == 640 && $0.height == 720 } }
         func front(_ id: String) -> Bool { until { DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id } } }
         func open(_ file: URL) { DispatchQueue.main.sync { NSWorkspace.shared.open([file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) }; pause(2) }
         /// Presses the keys and waits for the panel and what it found.
@@ -401,7 +407,7 @@ final class Test {
         open(report)
         check(front("com.apple.TextEdit"), "TextEdit is in front")
         press(0, .maskCommand)   // ⌘A
-        let frames = film("glass", CGRect(x: 240, y: 120, width: 544, height: 430)) {
+        let frames = film("glass", CGRect(x: 220, y: 60, width: 584, height: 620)) {
             pressKeys()
             _ = until(5) { panel() != nil }
             pause(1.5)
@@ -492,6 +498,27 @@ final class Test {
             check(add { records(post).count == had + 1 }, "the keys in a browser: the page is added")
             let newest = records(post).max { ($0.item["created"] as? Double ?? 0) < ($1.item["created"] as? Double ?? 0) }
             check(newest?.item["post"] as? String == "x", "the keys in a browser: the post itself, not only its link")
+            func answers(_ one: (item: [String: Any], folder: URL)?) -> Int? {
+                guard let data = one.flatMap({ try? Data(contentsOf: $0.folder.appending(path: "Content/post.json")) }) else { return nil }
+                return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).flatMap { ($0["replies"] as? [Any])?.count }
+            }
+            check(answers(newest) == 20, "the keys in a browser: with 20 answers (\(answers(newest) ?? -1))")
+            // Another number of them, typed while the panel is there
+            ask("more")
+            let field = part(pid, 15) { role, words in role == kAXTextFieldRole && words.contains("20") }
+            check(field != nil, "the panel: a field for how many answers (\(field ?? .zero))")
+            if let field {
+                click(CGPoint(x: field.midX, y: field.midY))
+                press(0, .maskCommand)
+                for key: CGKeyCode in [19, 23] { press(key, [], rest: 0.1) }   // 25
+                press(36, [])
+                pause(3)
+                shot("capture-more-asked", CGRect(x: 0, y: 0, width: 1100, height: 760))
+                check(panel() != nil && records(post).count == had + 1, "⏎ after a new number asks for them, and adds nothing yet")
+                check(add { records(post).count == had + 2 }, "then ⏎ adds the post")
+                let largest = records(post).max { ($0.item["created"] as? Double ?? 0) < ($1.item["created"] as? Double ?? 0) }
+                check(until { answers(largest) == 25 }, "with as many answers as were asked for (\(answers(largest) ?? -1))")
+            } else { press(53, []) }
             press(0, .maskCommand)
             ask("selection")
             check(add { records("Dec 28").contains { $0.item["kind"] as? String == "text" && ($0.item["url"] as? String)?.hasPrefix("https://x.com/") == true } }, "the keys in a browser: selected words, and the page they are from")
@@ -525,6 +552,8 @@ final class Test {
         let email = records("Plums on Friday").first
         let message = email.flatMap { one in (one.item["file"] as? String).flatMap { try? String(contentsOf: one.folder.appending(path: "Content/\($0)"), encoding: .utf8) } }
         check(message == "Plums on Friday\nHello Bob, the plums are ripe.\nAda" && email?.item["screenshot"] != nil, "its words, line by line, and a picture of it (\(message ?? "none"))")
+        let seen = email.flatMap { one in (one.item["screenshot"] as? String).flatMap { NSImage(contentsOf: one.folder.appending(path: $0)) } }
+        check((seen?.size.height ?? 0) > 350, "the picture is of its window, not of the empty one over it (\(seen?.size ?? .zero))")
         NSRunningApplication.runningApplications(withBundleIdentifier: "local.gist.letters").forEach { $0.terminate() }
 
         // Last, as it changes the document
@@ -670,7 +699,7 @@ final class Test {
         let before = shown().count
         pressKeys()
         check(until(5) { shown().count == before + 1 && front() == Bundle(url: app)?.bundleIdentifier }, "the keys without Accessibility: Bin comes to the front and says something")
-        check(!shown().contains { $0.width == 640 && $0.height == 600 }, "the keys without Accessibility: not that there is nothing to add")
+        check(!shown().contains { $0.width == 640 && $0.height == 720 }, "the keys without Accessibility: not that there is nothing to add")
         pause(1)
         shot("blocked", CGRect(x: 0, y: 0, width: 1100, height: 760))
         press(53, [])   // esc

@@ -23,7 +23,7 @@ final class PostSaver {
         progress.totalUnitCount = max(1, wanted.reduce(0) { $0 + ($1.kind == .video ? 20 : 1) } + looks)
         if looks > 0 { progress.addChild(dressing, withPendingUnitCount: looks) }
         let bare = post
-        var told = Date()
+        var tells = false, isOver = false   // tells: soon
         for (index, one) in wanted.enumerated() {
             all.enter()
             let part = Progress(totalUnitCount: 1000)
@@ -31,17 +31,24 @@ final class PostSaver {
             Task.detached { [self] in
                 let media = await downloads.patiently(one.url, one.kind, as: "\(round)\(index + 1)", in: folder, part, terms)
                 part.completedUnitCount = part.totalUnitCount
-                let soFar = lock.withLock { () -> [String: Post.Media]? in
+                let isFirst = lock.withLock { () -> Bool in
                     got[one.url] = media
-                    guard partly != nil, Date().timeIntervalSince(told) > 0.4 else { return nil }
-                    told = Date()
-                    return got
+                    defer { tells = true }
+                    return !tells
                 }
-                if let soFar { partly?(Self.filled(bare, soFar)) }
+                if let partly, isFirst {   // with what comes right after it
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+                        lock.withLock {   // never after all of it
+                            tells = false
+                            if !isOver { partly(Self.filled(bare, got)) }
+                        }
+                    }
+                }
                 all.leave()
             }
         }
         all.wait()
+        lock.withLock { isOver = true }
         if var look = post.original {
             // Its pictures are there already, larger than the page showed them.
             let here = Dictionary(got.compactMap { url, media in URL(string: url).flatMap { link in media.file.map { (Self.picture(link), $0) } } }, uniquingKeysWith: { first, _ in first })

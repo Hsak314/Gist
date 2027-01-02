@@ -1264,6 +1264,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
                  replies: (1...max(answers, 1)).prefix(answers).map { person($0, "Answer number \($0), with a few words more so that it looks like one.") })
         }
         let overlay = CaptureOverlay()
+        overlay.isTested = true
         var said: CaptureOverlay.Answer?, asked: [Int] = []
         overlay.onCount = { asked.append($0) }
         let screen = CGContext(data: nil, width: 1424, height: 854, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue).flatMap { context -> CGImage? in
@@ -1289,8 +1290,10 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         check(await pages { _ in if case .post(let now)? = draft?.shown { now.entries.contains { $0.author.file != nil } } else { false } }, "the panel: what is there of a post shows before all of it is")
         await settle()
         let coming = view(PostView.self)
-        check(coming != nil && coming!.frame.width == 464 && view(Coming.self) != nil && view(NSProgressIndicator.self) != nil, "the panel: the whole post, as wide as the panel, with its progress (\(coming?.frame.size ?? .zero))")
+        check(coming != nil && coming!.frame.width == 480 && view(Coming.self) != nil && view(NSProgressIndicator.self) != nil, "the panel: the whole post, as wide as the panel, with its progress (\(coming?.frame.size ?? .zero))")
         try draw("panel-coming", dark: true, in: overlay.window, size: nil)
+        func widest(_ view: NSView) -> CGFloat { max(view is NSControl ? view.convert(view.alignmentRect(forFrame: view.bounds), to: nil).maxX : 0, view.subviews.map(widest).max() ?? 0) }
+        check(overlay.window.contentView.map { widest($0) <= 320 + 240 + 1 } == true, "the panel: everything ends where the post does (\(overlay.window.contentView.map(widest) ?? 0))")
         check(overlay.model.wants == 20 && overlay.model.has == 20 && overlay.model.all == 1204, "the panel: how many answers there are")
         PretendWeb.slow = false
         check(await pages { _ in draft?.isDone == true }, "the panel: all of it is there")
@@ -1331,6 +1334,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
         await settle()
         func number(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable && $0.accessibilityLabel() == "How many" ? $0 : nil } ?? view.subviews.lazy.compactMap(number).first }
         if let field = overlay.window.contentView.flatMap(number) {
+            try? await Task.sleep(for: .milliseconds(1100))   // at first, what is typed goes to the note; a click ends that
             overlay.window.makeFirstResponder(field)
             func type(_ key: String, _ code: UInt16) {
                 NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber, context: nil,
@@ -1361,7 +1365,7 @@ final class SelfTest: NSObject, NSFilePromiseProviderDelegate {
             overlay.ask(found(thing, more: false)) { said = $0 }
             await settle()
             try draw("panel-\(name)", dark: true, in: overlay.window, size: nil)
-            if name == "text" { check((view(PartsView.self)?.frame.width ?? 0) == 464 && (view(PartsView.self)?.frame.height ?? 999) < 200, "the panel: a text as wide as the panel, and only as high as it is (\(view(PartsView.self)?.frame.size ?? .zero))") }
+            if name == "text" { check((view(PartsView.self)?.frame.width ?? 0) == 480 && (view(PartsView.self)?.frame.height ?? 999) < 200, "the panel: a text as wide as the panel, and only as high as it is (\(view(PartsView.self)?.frame.size ?? .zero))") }
             overlay.model.cancel()
             try? await Task.sleep(for: .milliseconds(700))
         }

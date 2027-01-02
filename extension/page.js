@@ -35,13 +35,14 @@
   const JUNK = /(^|[-_\s])(ads?|adverts?|advertisements?|adsense|adslot|sponsored|promo|cookies?|consent|gdpr|newsletter|subscribe|paywall|share|sharing|social|related|recommended|recommendations?|recirculation|sidebar|popup|modal|overlay|breadcrumbs?|navbar|navigation|toolbar|menu|outbrain|taboola|disqus)($|[-_\s])/i;
   const ELSEWHERE = /^(you (may|might) (also )?(like|enjoy)|related|recommended|more (from|like|stories|articles)|most (read|popular|viewed)|read (next|more)|up next|trending|discover more|popular (now|posts)|also on)\b/i;
   const weights = new Map();
+  let apart = null;   // what people say below it: taken by itself, as much of it as is wanted
   // Some sites put the whole page in a form.
   const never = e => NEVER.has(e.localName) && !(e.localName === 'form' && e.querySelector('h1, article, main'));
   const weigh = element => {   // how much there is to read or see
     let sum = 0;
     for (const node of kids(element)) {
       if (node.nodeType === Node.TEXT_NODE) sum += element.localName === 'a' ? tidy(node.data).length / 4 : tidy(node.data).length;
-      else if (node.nodeType === Node.ELEMENT_NODE && !never(node)) sum += node.localName === 'img' ? (isLarge(node) ? 300 : 0) : node.localName === 'video' ? 600 : weigh(node);
+      else if (node.nodeType === Node.ELEMENT_NODE && !never(node) && node !== apart) sum += node.localName === 'img' ? (isLarge(node) ? 300 : 0) : node.localName === 'video' ? 600 : weigh(node);
     }
     weights.set(element, sum);
     return sum;
@@ -69,7 +70,7 @@
     const names = `${e.id} ${e.getAttribute('class') ?? ''}`.replace(/(^|[-_\s])(overlay|modal|popup)(?=$|[-_\s])/gi, /fixed|absolute/.test(getComputedStyle(e).position) ? '$&' : ' ');   // what is called so, but stands in its place
     return JUNK.test(names);
   };
-  const skips = e => never(e) || e === handle || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') && !((weights.get(e) ?? 0) > whole * 0.4) || !shows(e) || isAside(e);
+  const skips = e => never(e) || e === handle || e === apart || e.getAttribute('aria-hidden') === 'true' && !e.querySelector('img, picture') && !((weights.get(e) ?? 0) > whole * 0.4) || !shows(e) || isAside(e);
 
   // A chapter: large pictures below each other, that lead nowhere, with hardly a word between them.
   const strip = () => {
@@ -108,7 +109,7 @@
           ...(/^\d+$/.test(likes) && likes !== '0' ? [{ t: 'div', s: 'small', c: [`${Number(likes).toLocaleString('en')} ${likes === '1' ? 'like' : 'likes'}`] }] : [])] }];
       });
       const count = site.count && tidy(document.querySelector(site.count)?.textContent ?? '');
-      if (list.length) return { count: list.length, all: Number(count?.replace(/\D/g, '')) || null, content: [{ t: 'div', c: [{ t: 'h2', c: [count ? `${count} comments` : 'Comments'] }, ...list] }] };   // together, as a page that starts with a person is a film
+      if (list.length) return { place, count: list.length, all: Number(count?.replace(/\D/g, '')) || null, content: [{ t: 'div', c: [{ t: 'h2', c: [count ? `${count} comments` : 'Comments'] }, ...list] }] };   // together, as a page that starts with a person is a film
     }
     return null;
   };
@@ -123,7 +124,7 @@
     let root = main?.[0] ?? document.body;
     for (let next = root; next;) {   // as deep as everything still is
       root = next;
-      const parts = [...kids(root)].filter(n => n.nodeType === Node.ELEMENT_NODE && !never(n) && !isAside(n));
+      const parts = [...kids(root)].filter(n => n.nodeType === Node.ELEMENT_NODE && !never(n) && n !== apart && !isAside(n));
       const sum = parts.reduce((s, p) => s + (weights.get(p) ?? 0), 0);
       next = parts.find(p => weights.has(p) && weights.get(p) === sum && weights.get(p) > 0 && !['p', 'table', 'ul', 'ol', 'a', 'picture', 'figure'].includes(p.localName)) ?? null;
     }
@@ -282,6 +283,8 @@
     try { return describeAll(mail); } finally { takesAll = false; }
   };
   const describeAll = mail => {
+    apart = mail || takesAll || filmID() ? null : talk(() => null)?.place ?? null;
+    if (apart?.querySelector('h1, main')) apart = null;   // the page itself
     const root = rootOf(), media = [], known = new Map(), group = mail ? null : miniatures();
     const inside = group && group.links.length >= 3 ? new Set(group.links) : new Set();
     let unread = 0, galleryPlaced = false;
@@ -372,11 +375,7 @@
       return describeAll(null);
     }
     let replies = facts?.comments.length ? { count: facts.comments.length, all: Number(facts.count?.replace(/\D/g, '')) || null } : null;   // not "1.2K", which YouTube doesn't say here
-    if (!film && !mail && !takesAll) {
-      const had = media.length, said = talk(add), first = said?.content[0].c[1].c.find(n => n.t === 'p')?.c.find(n => typeof n === 'string'), words = n => (typeof n === 'string' ? n : (n.c ?? []).map(words).join(''));
-      // On some pages the comments were in what was taken already, all of them.
-      if (said && !(first && tidy(content.map(words).join(' ')).includes(tidy(first)))) { content.push(...said.content); replies = { count: said.count, all: said.all }; } else media.length = had;
-    }
+    if (apart) { const said = talk(add); content.push(...said.content); replies = { count: said.count, all: said.all }; }
     // Miniatures outside what was taken for the page.
     if (inside.size && !galleryPlaced) content.push(...gallery());
     const headings = [...document.querySelectorAll('h1')].filter(h => shows(h) && tidy(h.textContent));

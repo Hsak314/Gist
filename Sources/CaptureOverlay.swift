@@ -85,6 +85,7 @@ import SwiftUI
     var window: NSWindow { panel }
 
     var isAsking: Bool { answer != nil }
+    var isTested = false   // by the self-test, while someone uses the Mac
 
     private func animate(_ change: () -> Void) {
         withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .bouncy(duration: 0.45, extraBounce: 0.05), change)
@@ -243,7 +244,7 @@ import SwiftUI
         answer(said)
     }
     /// A click elsewhere, or another app.
-    func windowDidResignKey(_ notification: Notification) { if !staysOpen { finish(.cancel) } }
+    func windowDidResignKey(_ notification: Notification) { if !staysOpen, !isTested { finish(.cancel) } }
     func windowDidBecomeKey(_ notification: Notification) { if model.canAllow { staysOpen = false } }
 
     /// What the tiles don't say.
@@ -458,6 +459,7 @@ private struct Whole: NSViewRepresentable {
     final class Text: PartsView {
         private let text: String
         override var above: CGFloat { 18 }
+        override var below: CGFloat { 18 }
         init(_ text: String, _ size: CGSize) {
             self.text = text
             super.init(folder: URL(filePath: "/"), size: size)
@@ -520,11 +522,19 @@ private struct Large: View {
     @State private var picture: NSImage?
     @State private var isIcon = false
 
+    /// As large as there is room for.
+    private func size(_ picture: NSImage) -> CGSize {
+        let size = picture.size, most = isIcon ? 128 : tallest - 40
+        guard size.width > 0, size.height > 0 else { return CGSize(width: width, height: 200) }
+        let scale = min(width / size.width, most / size.height)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             Group {
                 if let shown = arrival.image ?? picture {
-                    Image(nsImage: shown).resizable().interpolation(.high).scaledToFit().clipShape(.rect(cornerRadius: isIcon ? 0 : 8)).frame(maxHeight: isIcon ? 128 : tallest - 40)
+                    Image(nsImage: shown).resizable().interpolation(.high).clipShape(.rect(cornerRadius: isIcon ? 0 : 8)).frame(width: size(shown).width, height: size(shown).height)
                 } else { Color.clear.frame(height: 200) }
             }
             .frame(maxWidth: width)
@@ -541,7 +551,7 @@ private struct Large: View {
 
 struct CaptureView: View {
     @Bindable var model: CaptureOverlay.Model
-    private static let most = 3, width: CGFloat = 464
+    private static let most = 3, width: CGFloat = 480
 
     /// The spinner and the panel are two glasses: one dissolves while the other materializes in its place. One that grew out of the other would
     /// have its words beside it on the way. Only in a container does glass materialize; elsewhere SwiftUI just fades it.
@@ -623,10 +633,10 @@ struct CaptureView: View {
                         .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator) }
                         .frame(width: 88, height: 55)
                 }
-                Text("Screenshot").foregroundStyle(.secondary).fixedSize()
-                Spacer(minLength: 8)
+                Text("Screenshot").foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
                 Picker("Screenshot", selection: $model.screen) {
-                    if !isThere || screens.app != nil { Text(model.app.count > 12 ? "Window" : model.app).tag(Screens.Choice.app) }
+                    if !isThere || screens.app != nil { Text(model.app.count > 11 ? "Window" : model.app).tag(Screens.Choice.app) }
                     if !isThere || screens.screen != nil { Text("Full Screen").tag(Screens.Choice.screen) }
                     if !model.isScreen { Text("None").tag(Screens.Choice.none) }
                 }

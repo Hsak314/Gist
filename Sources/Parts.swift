@@ -15,6 +15,7 @@ class PartsView: NSScrollView {
     private var places: [CGRect] = [], filmPlaces: [CGRect] = []
     /// Room above the first part.
     var above: CGFloat { 24 }
+    var below: CGFloat { 48 }
     static let widest: CGFloat = 680
 
     init(folder: URL, size: CGSize) {
@@ -93,7 +94,7 @@ class PartsView: NSScrollView {
         // without it pictures are larger, and then it's needed.
         if bounds.width > 60 {
             if full.width != bounds.width {
-                full = CGSize(width: bounds.width, height: whole.height(for: column(in: bounds.width)) + above + 48)
+                full = CGSize(width: bounds.width, height: whole.height(for: column(in: bounds.width)) + above + below)
                 width = 0   // measuring left the texts arranged for that
             }
             if hasVerticalScroller != (full.height > bounds.height) { hasVerticalScroller.toggle() }
@@ -105,7 +106,7 @@ class PartsView: NSScrollView {
         let into = at.map { $0.frame.height > 0 ? (top - $0.frame.minY) / $0.frame.height : 0 }
         width = contentSize.width
         let column = column(in: width), height = whole.height(for: column)
-        paper.setFrameSize(CGSize(width: width, height: max(height + above + 48, contentSize.height)))
+        paper.setFrameSize(CGSize(width: width, height: max(height + above + below, contentSize.height)))
         whole.frame = CGRect(x: ((width - column) / 2).rounded(), y: above, width: column, height: height)
         places = pictures.map { $0.convert($0.bounds, to: paper) }
         filmPlaces = films.map { $0.convert($0.bounds, to: paper) }
