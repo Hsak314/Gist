@@ -198,11 +198,11 @@ check([1, 2, 3, 4, 5].every(n => p.original.files.includes(`https://toon.example
 check(talk[0].c[0] === '8,147 comments' && talk.length === 21 && ada.includes('"Ada"') && ada.includes('"A legend.",{"t":"br"},"Second line"') && ada.includes('72,396 likes') && !/TOP|Replies|335/.test(ada) && !p.content.some(n => n.s === 'person'), `and the first 20 comments, as people (${ada})`);
 
 // More of them than are loaded: a button on Webtoon, pages on WordPress, scrolling on YouTube
-const asked = async count => { await want(page, count); return JSON.parse((await copies(page)).at(-1)['application/x-gist-page'] ?? '{}'); };
+const again = async count => { await want(page, count); return JSON.parse((await copies(page)).at(-1)['application/x-gist-page'] ?? '{}'); };
 await page.evaluate(said => { const list = document.querySelector('#comment_module ul'), more = document.createElement('div'); more.className = 'wcc_CommentMore__root'; more.innerHTML = '<button>More</button>';
   more.firstChild.onclick = () => setTimeout(() => { for (let n = 0; n < 20; n++) list.insertAdjacentHTML('beforeend', said); }, 200); list.after(more); }, said('Cleo', 'Later', 1));
 await press(page); await copies(page);
-p = await asked(60);
+p = await again(60);
 check(p.replies?.count === 60 && p.replies.all === 8147 && p.content.at(-1).c.length === 61, `Webtoon: 60 comments, with the button below them (${JSON.stringify(p.replies)})`);
 
 const post = n => `<li class="comment" id="comment-${n}"><b class=fn>Reader ${n}</b><time>May 1</time><div class="comment-content"><p>Comment number ${n}</p></div></li>`;
@@ -211,7 +211,7 @@ await context.route('https://blog.example/**', route => { const n = Number(route
 await page.goto('https://blog.example/walk/'); await page.evaluate(script);
 await press(page); p = JSON.parse((await copies(page)).at(-1)['application/x-gist-page'] ?? '{}');
 check(p.replies?.count === 10 && text(p).includes('Comment number 10'), `an article on WordPress: the comments below it (${JSON.stringify(p.replies)})`);
-p = await asked(25);
+p = await again(25);
 check(p.replies?.count === 25 && text(p).includes('Comment number 25') && !text(p).includes('Comment number 26') && p.original?.html.includes('Comment number 25'), `WordPress: 25 comments, from its next pages (${JSON.stringify(p.replies)})`);
 
 await page.goto('https://www.youtube.com/watch?v=one'); await page.evaluate(script);
@@ -220,7 +220,7 @@ await page.evaluate(() => { const all = document.createElement('ytd-comments'); 
   document.querySelectorAll('ytd-comments').forEach(e => e.remove()); document.body.append(all); more(); let busy = false;
   all.addEventListener('scroll', () => { if (!busy && all.scrollTop + all.clientHeight > all.scrollHeight - 50) { busy = true; setTimeout(() => { busy = false; more(); }, 200); } }); });
 await press(page); await copies(page);
-p = await asked(50);
+p = await again(50);
 check(p.replies?.count === 50 && text(p).includes('Words 50') && !text(p).includes('Words 51'), `YouTube: 50 comments (${JSON.stringify(p.replies)})`);
 check(await page.evaluate(() => document.querySelector('ytd-comments').style.cssText === 'display: block;'), 'YouTube: the page is as it was afterwards');
 
